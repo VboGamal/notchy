@@ -15,6 +15,14 @@ use crate::{
 pub const WIN_W: f64 = 640.0;
 pub const WIN_H: f64 = 320.0;
 const HOVER_INTENT_MS: u128 = 280;
+/// My version: the thin line over the browser opens only after the cursor rests on it this long.
+const LINE_INTENT_MS: u128 = 2000;
+
+/// My version: the left mouse button is down (a click on the closed island opens it at once).
+fn left_button_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000 != 0 }
+}
 /// (1.8.7) the thin line stays this long after it last looked over the browser's tabs
 const LINE_KEEP: std::time::Duration = std::time::Duration::from_millis(1500);
 /// how much of the browser window's top is its tab strip, DIPs (a maximized window starts 8px
@@ -123,8 +131,10 @@ impl Core {
     fn vertical(&self) -> bool {
         self.pref_bool("vertical")
     }
+    /// My version: at its own place (not moved by the user) the island is a notch stuck to the
+    /// top edge; dragged elsewhere it floats as before.
     fn docked(&self) -> bool {
-        self.pref_bool("docked")
+        self.pref_bool("docked") || (!self.pref_bool("placed") && !self.vertical())
     }
     fn side(&self) -> String {
         self.prefs.get("side").and_then(Value::as_str).unwrap_or("right").to_string()
@@ -132,7 +142,7 @@ impl Core {
 
     fn default_anchor() -> Point {
         let b = screen::primary().bounds;
-        Point { x: b.x + b.width / 2.0, y: b.y + FLOAT_TOP }
+        Point { x: b.x + b.width / 2.0, y: b.y } // my version: flush with the top edge (a notch)
     }
 
     // --- the address bar slot ---
@@ -606,7 +616,11 @@ impl Core {
         if !now {
             self.suppress_until_leave = false;
             self.set_active(false);
-        } else if !self.active && !self.suppress_until_leave && (!self.ghost || self.clickable) && self.entered_at.elapsed().as_millis() >= HOVER_INTENT_MS {
+        } else if !self.active && !self.suppress_until_leave && (!self.ghost || self.clickable) && {
+            // my version: the line waits 2 s; the notch opens on a short rest or at once on a click
+            let intent = if self.line { LINE_INTENT_MS } else { HOVER_INTENT_MS };
+            self.entered_at.elapsed().as_millis() >= intent || (!self.line && left_button_down())
+        } {
             self.set_active(true);
         }
     }

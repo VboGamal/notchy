@@ -168,10 +168,14 @@ body[data-theme="madar"] .pr-row.next { background: rgba(147, 228, 200, .12); bo
    bar): 120 x 4, solid in the theme's text colour so it is seen over any tab strip */
 #island.addr-line:not(.vertical).idle, #island.addr-line:not(.vertical).compact,
 #island.addr-line:not(.vertical).compact.c-wide { --w: 120px; --h: 4px; --r: 2px; }
-#island.addr-line:not(.vertical).idle .clip, #island.addr-line:not(.vertical).compact .clip { background: var(--text-1, #fff) !important; opacity: .85; }
+/* my version: the line takes the theme's highlight colour */
+#island.addr-line:not(.vertical).idle .clip, #island.addr-line:not(.vertical).compact .clip { background: var(--th-hi, var(--text-1, #fff)) !important; opacity: .95; }
 #island.addr-line:not(.vertical).idle .tint, #island.addr-line:not(.vertical).compact .tint,
 #island.addr-line:not(.vertical).idle .sheen, #island.addr-line:not(.vertical).compact .sheen { opacity: 0; }
 #island.addr-line:not(.vertical).idle #bd, #island.addr-line:not(.vertical).compact #bd { display: none; }
+
+/* my version: a smaller notch at rest (was 236 x 32) */
+#island.idle:not(.vertical):not(.addr-line):not(.addr-slim) { --w: 190px; --h: 28px; --r: 14px; }
 
 /* (1.8.7) the open island's top row: no clock and date (the closed island and the taskbar show
    the time); the bell and the gear stay on the right, and the tabs take the room it leaves */
