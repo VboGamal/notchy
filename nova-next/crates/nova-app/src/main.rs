@@ -256,7 +256,9 @@ fn data_dir() -> PathBuf {
             return target.join("data");
         }
     }
-    nova_core::settings::dir()
+    // My version: its own folder, so it never shares settings with the original Nova installed on
+    // the same PC (%APPDATA%\dynamic-nova).
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("nova-my-version")
 }
 
 pub fn schedule_capture(hwnd: HWND, ms: u32) {
@@ -839,7 +841,8 @@ fn run() -> Result<(), String> {
     // doesn't join the installed app's browser, which would ignore the port)
     let (web_dir, web_args) = match arg("--devtools-port") {
         Some(port) => (format!("{}\\Nova Island\\EBWebView-test", std::env::var("LOCALAPPDATA").unwrap_or_default()), format!("--autoplay-policy=no-user-gesture-required --disable-features=HardwareMediaKeyHandling --remote-debugging-port={port}")),
-        None => (format!("{}\\Nova Island\\EBWebView", std::env::var("LOCALAPPDATA").unwrap_or_default()), "--autoplay-policy=no-user-gesture-required --disable-features=HardwareMediaKeyHandling".to_string()),
+        // my version: its own WebView2 folder, apart from the installed Nova's
+        None => (format!("{}\\Nova My Version\\EBWebView", std::env::var("LOCALAPPDATA").unwrap_or_default()), "--autoplay-policy=no-user-gesture-required --disable-features=HardwareMediaKeyHandling".to_string()),
     };
     let env = nova_web::environment(&web_dir, &web_args).map_err(|e| format!("WebView2: {e}"))?;
     nova_core::log::info("startup: webview2");
