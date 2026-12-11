@@ -14,7 +14,9 @@ use sha2::{Digest, Sha512};
 
 use crate::ctx::{now_ms, Ctx, Wake};
 
-pub const FEED: &str = "https://github.com/NOVA-TECH-KIT/nova-island/releases/latest/download/";
+/// My version: updates from the original project are turned off for good.
+const UPDATES_OFF: bool = true;
+pub const FEED: &str ="https://github.com/NOVA-TECH-KIT/nova-island/releases/latest/download/";
 const FIRST_MS: u64 = 60 * 1000;
 const EVERY_MS: u64 = 6 * 60 * 60 * 1000;
 const DAY_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
@@ -165,6 +167,10 @@ impl Updater {
     }
 
     fn check(&self) {
+        // My version: never check GitHub for updates, so the original Nova never replaces it.
+        if UPDATES_OFF {
+            return;
+        }
         // a ready update is offered again on every check until it is installed
         let ready = self.st.lock().unwrap().ready.as_ref().map(|r| r.0.clone());
         if let Some(v) = ready {
