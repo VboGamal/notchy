@@ -154,13 +154,22 @@ pub fn pick(obj: &Value, defaults: &Map<String, Value>) -> Map<String, Value> {
 }
 
 /// (1.8.7) The companion's features: no longer in Settings, always on.
-pub const FIXED_ON: &[&str] = &["netToasts", "welcomeBack", "morningBrief", "wellbeing", "smartClipboard", "novaEyes", "novaPrayer", "novaFocus", "celebrate"];
+pub const FIXED_ON: &[&str] = &["netToasts", "smartClipboard"];
+/// My version: removed features (downloads, shelf, apps, other apps' notifications, the Nova
+/// character and her reminders), off whatever was saved.
+pub const FIXED_OFF: &[&str] = &[
+    "tabApps", "tabShelf", "downloads", "dlToasts", "folderDownloads", "shotAutoShelf", "appNotify",
+    "welcomeBack", "morningBrief", "wellbeing", "novaEyes", "novaPrayer", "novaFocus", "celebrate", "water",
+];
 
 /// What 1.8.7 settles whatever was saved: the companion on, the taskbar strip off (coming soon), and
 /// Address bar (off Settings) as the thin line.
 fn settle(values: &mut Map<String, Value>) {
     for k in FIXED_ON {
         values.insert(k.to_string(), json!(true));
+    }
+    for k in FIXED_OFF {
+        values.insert(k.to_string(), json!(false));
     }
     // the taskbar strip: "Coming soon" in Settings, off until it ships
     values.insert("taskbarStrip".into(), json!(false));
@@ -213,6 +222,7 @@ impl Features {
 
     pub fn reset(&mut self) {
         self.values = self.defaults.clone();
+        settle(&mut self.values);
         let _ = self.store.save("features.json", &Value::Object(self.values.clone()));
     }
 }

@@ -65,3 +65,8 @@ html.i18n-wait body { visibility: hidden; }
 #adhan-name, .adhan-row .adhan-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; display: block; }
 /* (1.8.7) a feature that isn't out yet */
 .row.soon { opacity: .55; cursor: default; }
+
+/* my version: the removed features (forced off in nova-core features.rs FIXED_OFF) leave Settings */
+.group:has([data-feature="downloads"]), .group:has([data-feature="water"]),
+.chip:has([data-feature="tabApps"]), .chip:has([data-feature="tabShelf"]),
+.row:has([data-feature="appNotify"]), .row:has([data-feature="shotAutoShelf"]) { display: none !important; }
