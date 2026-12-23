@@ -62,6 +62,7 @@ const TIMER_DRAG: usize = 2;
 const TIMER_CAPTURE: usize = 3;
 const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
 const HOTKEY_TOGGLE: i32 = 1;
+const HOTKEY_NOTE: i32 = 2; // my version: Ctrl+Alt+N, a quick note (pages/views/notes.js)
 
 /// (1.8.7) WM_SHOW_ISLAND's answer from a copy that's fine (its page alive).
 const SHOWN_OK: usize = 0x4e4f5641; // "NOVA"
@@ -412,6 +413,11 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             WM_HOTKEY if w.0 as i32 == HOTKEY_TOGGLE => {
                 if let Some(a) = app() {
                     a.borrow_mut().core.toggle();
+                }
+            }
+            WM_HOTKEY if w.0 as i32 == HOTKEY_NOTE => {
+                if let Some(a) = app() {
+                    (a.borrow().core.send)("note-now", Value::Null);
                 }
             }
             bus::WM_BUS => {
@@ -926,6 +932,9 @@ fn run() -> Result<(), String> {
             unsafe {
                 if RegisterHotKey(Some(hwnd), HOTKEY_TOGGLE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'I' as u32).is_err() {
                     nova_core::log::warn("Ctrl+Alt+I is taken by another app");
+                }
+                if RegisterHotKey(Some(hwnd), HOTKEY_NOTE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'N' as u32).is_err() {
+                    nova_core::log::warn("Ctrl+Alt+N is taken by another app");
                 }
             }
             schedule_cursor(hwnd, 40);

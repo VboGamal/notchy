@@ -439,8 +439,8 @@ const PATCHES: &[(&str, &str, &str)] = &[
     // glass, the lyrics notch), not the 1.7 table, or it sits off centre
     ("renderer.js", "  if (lastMode === 'reminder') [w, h] = state.reminderSize;\n", "  { const cs = getComputedStyle(island); w = parseFloat(cs.getPropertyValue('--w')) || w; h = parseFloat(cs.getPropertyValue('--h')) || h; }\n  if (lastMode === 'reminder') [w, h] = state.reminderSize;\n"),
     // my version: synced lyrics (pages/views/lyrics.js, router.rs lyrics-get)
-    ("preload.js", "  stripCard: (c) => ipcRenderer.send('strip-card', c),\n", "  stripCard: (c) => ipcRenderer.send('strip-card', c),\n  lyrics: (q) => ipcRenderer.invoke('lyrics-get', q),\n"),
-    ("index.html", "  <script src=\"views/reminders-copy.js\"></script>\n", "  <script src=\"views/reminders-copy.js\"></script>\n  <script src=\"views/lyrics.js\"></script>\n"),
+    ("preload.js", "  stripCard: (c) => ipcRenderer.send('strip-card', c),\n", "  stripCard: (c) => ipcRenderer.send('strip-card', c),\n  lyrics: (q) => ipcRenderer.invoke('lyrics-get', q),\n  onNoteNow: on('note-now'),\n"),
+    ("index.html", "  <script src=\"views/reminders-copy.js\"></script>\n", "  <script src=\"views/reminders-copy.js\"></script>\n  <script src=\"views/lyrics.js\"></script>\n  <script src=\"views/system-cc.js\"></script>\n  <script src=\"views/notes.js\"></script>\n"),
 ];
 
 /// The file's bytes with this file's PATCHES made (each must match exactly once).

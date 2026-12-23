@@ -241,3 +241,51 @@ body[data-theme="liquid"] .topbar .wx-mini:not([hidden]) { display: flex !import
 .m-lyrics .now { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .m-lyrics .next { font-size: 12px; color: var(--text-3); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #island.expanded.lyrics-tall:not(.vertical) { --h: 290px; }
+
+/* my version: the System tab like Control Center (views/system-cc.js) and the Notes tab
+   (views/notes.js): room between the pieces, big light numbers, cards raised off the glass */
+#island.expanded:is(.tab-system, .tab-notes):not(.vertical) { --h: 330px; }
+#v-system .sys { display: block; }
+.cc { display: grid; grid-template-columns: 1.15fr 1fr; gap: 12px; height: 100%; }
+.cc-mods { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.cc-mod, .cc-n, .nt-card, .nt-write, #v-notes .clips {
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .13), rgba(255, 255, 255, .06));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12), inset 0 1px 0 rgba(255, 255, 255, .26), 0 6px 18px rgba(6, 8, 24, .22);
+}
+.cc-mod { flex: 1; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.cc small, .nt-card small { display: block; font-size: 12px; font-weight: 500; color: var(--text-2); }
+.cc-slider { display: flex; align-items: center; gap: 12px; color: var(--text-2); }
+.cc-slider > svg { width: 17px; height: 17px; flex: none; }
+.cc-slider .slider { flex: 1; }
+.cc-slider > b { min-width: 40px; text-align: right; font-size: 13px; font-weight: 500; color: var(--text-1); font-variant-numeric: tabular-nums; }
+.cc-use { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-1); min-height: 20px; }
+.cc-use #pv-apps { font-weight: 500; }
+.cc-use #pv-apps::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; background: #30d158; box-shadow: 0 0 8px #30d158; vertical-align: 1px; }
+.cc-quiet { color: var(--text-3); }
+.cc-nums { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.cc-n { padding: 14px 14px 12px; display: flex; flex-direction: column; justify-content: space-between; min-width: 0; }
+.cc-big, .cc-n b.cc-big { display: block; font-size: 26px; font-weight: 300; letter-spacing: -.6px; line-height: 1.05; color: var(--text-1); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#cc-rx { font-size: 20px; letter-spacing: -.3px; }
+.cc-sub { font-size: 12px; color: var(--text-3); margin-top: 6px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cc-sub em { font-style: normal; }
+.cc-sub em[data-grade="good"] { color: #4ade80; } .cc-sub em[data-grade="ok"] { color: #facc15; } .cc-sub em[data-grade="bad"] { color: #f87171; }
+.cc-n .bar { margin-top: 8px; }
+
+#v-notes { flex-direction: column; gap: 12px; }
+.nt-write { display: flex; align-items: center; gap: 10px; padding: 0 14px; height: 44px; cursor: text; }
+.nt-write input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--text-1); font: inherit; font-size: 14px; }
+.nt-write input::placeholder { color: var(--text-3); }
+.nt-write kbd { font: 12px var(--font, "Segoe UI"); color: var(--text-2); padding: 2px 8px; border-radius: 6px; background: rgba(255, 255, 255, .10); white-space: nowrap; }
+.nt-cols { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.nt-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+#nt-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.nt-row { display: flex; align-items: center; gap: 6px; }
+.nt-item { flex: 1; min-width: 0; text-align: start; background: none; border: 0; color: var(--text-1); font: inherit; font-size: 13px; padding: 7px 8px; border-radius: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.nt-item:hover { background: rgba(255, 255, 255, .08); }
+.nt-item.copied { color: #4ade80; }
+.nt-empty { font-size: 13px; color: var(--text-3); padding: 4px 0; }
+#v-notes .clips { padding: 14px 12px 10px 16px; min-height: 0; }
+/* six tabs and the clock in one row: tighter tabs, the time without the date, no news bell */
+body[data-theme="liquid"] .topbar .tab { padding: 0 9px; gap: 5px; }
+body[data-theme="liquid"] .topbar #x-date, body[data-theme="liquid"] .topbar #open-news { display: none; }

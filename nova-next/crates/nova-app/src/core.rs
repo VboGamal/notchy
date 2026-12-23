@@ -13,7 +13,7 @@ use crate::{
 };
 
 pub const WIN_W: f64 = 640.0;
-pub const WIN_H: f64 = 320.0;
+pub const WIN_H: f64 = 360.0; // my version: room for the taller System tab (was 320)
 const HOVER_INTENT_MS: u128 = 280;
 /// My version: the thin line over the browser opens only after the cursor rests on it this long.
 const LINE_INTENT_MS: u128 = 2000;
