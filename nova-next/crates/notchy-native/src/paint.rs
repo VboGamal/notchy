@@ -208,6 +208,12 @@ impl Kit {
         }
     }
 
+    /// How many lines a text takes when it may wrap at `width`.
+    pub fn lines(&self, s: &str, f: Font, width: f32) -> u32 {
+        let mut m = DWRITE_TEXT_METRICS::default();
+        self.layout(s, f, width, true).map_or(0, |l| if unsafe { l.GetMetrics(&mut m) }.is_ok() { m.lineCount } else { 0 })
+    }
+
     /// The width a line of text takes, in the browser's steps of 1/64 device px.
     pub fn measure(&self, s: &str, f: Font) -> f32 {
         let mut m = DWRITE_TEXT_METRICS::default();

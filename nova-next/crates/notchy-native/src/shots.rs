@@ -1,7 +1,7 @@
 //! The same states as ref/ref.mjs, drawn here, against the page's own pictures.
 use windows::core::Result;
 
-use crate::{blur, card::{self, Card, Kind}, paint::*, prayer::{Row, State, View}, scene::*, sound, system, timer::{self, Chip, Phase}};
+use crate::{blur, card::{self, Card, Kind}, paint::*, prayer::{Row, State, View}, lists, scene::*, sound, system, timer::{self, Chip, Phase}};
 
 const K: f32 = 1.25;
 
@@ -135,6 +135,23 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
         let on = |b: bool| if b { Layer::IN } else { Layer::OUT };
         let f = Facts { mic_off, playing: !idle, has: !idle, sys: system::View { used: zoom(true, true), ..Default::default() }, ..none.clone() };
         states.push((name, Frame { info: on(idle), compact: on(!idle), mark: mic_off, dots: Dots::Closed, ..still((size.0 + wider(idle, mic_off, true), size.1, size.2)) }, f, true));
+    }
+    // the Notes and Clipboard tabs
+    let words = ["Buy the cable for the monitor", "اشتري هدية يوم الجمعة", "A longer note that does not fit in one line of the island, so it ends with three dots", "Call the bank", "Room 12"].map(String::from);
+    let clip = |text: &str, pinned, long| lists::Clip { text: text.into(), pinned, long };
+    let clips = vec![clip("Pinned address, 12 Main Street", true, false), clip(&words[2], false, false), clip("First line Second line Third line", false, true), clip(&words[1], false, false)];
+    let full = lists::Full { at: 2, text: "First line\nSecond line\nThird line".into(), chars: 33, ..Default::default() };
+    for (name, tab, lists) in [
+        ("notes-empty", 5, lists::View::default()),
+        ("notes", 5, lists::View { notes: words.to_vec(), ..Default::default() }),
+        ("notes-typing", 5, lists::View { notes: words.to_vec(), write: lists::Field { text: "Milk and bread".into(), at: 14, from: 14 }, typing: true, ..Default::default() }),
+        ("clip-empty", 6, lists::View::default()),
+        ("clip", 6, lists::View { clips: clips.clone(), ..Default::default() }),
+        ("clip-full", 6, lists::View { clips, full: Some(full), ..Default::default() }),
+    ] {
+        let looks = tab_looks(tab);
+        let f = Facts { tab, lists, ..none.clone() };
+        states.push((name, Frame { tabs: looks, thumb: Places::new(&kit, r, &f, &looks).thumb(tab), ..opened(0.0) }, f, true));
     }
     let mut cards = std::collections::HashMap::new();
     for (kind, short, long) in [(Kind::Ayah, "card-ayah-short", "card-ayah-long"), (Kind::Dhikr, "card-dhikr-short", "card-dhikr-long"), (Kind::Dua, "card-dua-short", "card-dua-long")] {

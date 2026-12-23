@@ -52,7 +52,7 @@ const server = createServer((q, s) => {
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const PORT = 9357;
-const edge = spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', ['--headless=new', '--force-device-scale-factor=1.25', `--remote-debugging-port=${PORT}`, `--user-data-dir=${mkdtempSync(join(tmpdir(), 'notchy-ref-'))}`, '--no-first-run', ...(only === 'sound' ? [] : ['--hide-scrollbars']), 'about:blank'], { stdio: 'ignore' });
+const edge = spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', ['--headless=new', '--force-device-scale-factor=1.25', `--remote-debugging-port=${PORT}`, `--user-data-dir=${mkdtempSync(join(tmpdir(), 'notchy-ref-'))}`, '--no-first-run', ...(only === 'sound' || only === 'notes' ? [] : ['--hide-scrollbars']), 'about:blank'], { stdio: 'ignore' });
 
 let t;
 for (let i = 0; i < 60 && !t; i++) {
@@ -277,6 +277,27 @@ async function system() {
   await js(`window.__art = '${await js(ART)}'; void 0`); await js(song({})); await js(`state.toastUntil = 0; render()`); await shot('compact-used-mic');
   await js(`fire('onMicMuted', { on: false }); state.toastUntil = 0; render()`); await shot('compact-used');
   await go('system-plain', { stats: { cpu: .05, ram: .5, ramUsed: 8e9, ramTotal: 16e9, rx: 20, tx: 20, ping: null }, bright: -1, pv: { mic: ['Zoom'], cam: ['Camera'] } });
+}
+// the Notes and Clipboard tabs, full and empty, a long clip open, and the form of a new countdown
+async function notes() {
+  const texts = ['Buy the cable for the monitor', 'اشتري هدية يوم الجمعة', 'A longer note that does not fit in one line of the island, so it ends with three dots', 'Call the bank', 'Room 12'];
+  const go = async (tab, more = '') => { await fresh(); await js("window.__art = ''; void 0"); await js(song({ has: false })); if (more) await js(more); await js(`selectTab('${tab}'); fire('onHover', true)`); await sleep(1200); };
+  await go('notes'); await shot('notes-empty');
+  await js(`localStorage.setItem('my-notes', '${JSON.stringify(texts.map((text) => ({ text, at: 1 })))}')`);
+  await go('notes'); await shot('notes');
+  await js("$('#nt-text').focus({ preventScroll: true }); $('#nt-text').value = 'Milk and bread'; void 0"); await sleep(200); await shot('notes-typing');
+  await js("localStorage.removeItem('my-notes')");
+  await go('clip', "fire('onClipboard', [])"); await shot('clip-empty');
+  const clips = [{ text: 'Pinned address, 12 Main Street', pinned: true, long: false, chars: 30 }, { text: texts[2], pinned: false, long: false, chars: 84 }, { text: 'First line\nSecond line\nThird line', pinned: false, long: true, chars: 33 }, { text: texts[1], pinned: false, long: false, chars: 21 }];
+  await go('clip', `fire('onClipboard', ${JSON.stringify(clips)})`); await shot('clip');
+  await js("document.querySelectorAll('.clip-row')[2].querySelector('[data-act=full], .clip-tools button').click()"); await sleep(400); await shot('clip-full');
+  await go('timer'); await js("$('.cd-add').click()"); await sleep(500); await shot('timer-form');
+  await js("document.querySelector('.cd-form').name.value = 'Exam'; document.querySelector('.cd-form').date.value = '2027-01-15'; void 0"); await sleep(200); await shot('timer-form-filled');
+}
+if (only === 'notes') {
+  await notes();
+  ws.close(); edge.kill(); server.close();
+  process.exit(0);
 }
 if (only === 'system') {
   await system();

@@ -4,7 +4,7 @@
 use windows::{core::Result, Win32::Graphics::Direct2D::ID2D1Bitmap};
 use windows_numerics::{Matrix3x2, Vector2};
 
-use crate::{blur, card, card::Card, paint::*, prayer, sound, system, timer::{self, Phase}};
+use crate::{blur, card, card::Card, paint::*, lists, prayer, sound, system, timer::{self, Phase}};
 
 pub const WIN_W: f32 = 640.0;
 pub const WIN_H: f32 = 360.0;
@@ -51,6 +51,10 @@ const fn black(a: f32) -> Rgba {
 const NOTE: &[&str] = &["M9 18V5l12-2v13", "M9 18a3 3 0 1 1-6 0a3 3 0 1 1 6 0Z", "M21 16a3 3 0 1 1-6 0a3 3 0 1 1 6 0Z"];
 const SUN: &[&str] = &["M16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0Z", "M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"];
 const CAMERA: &[&str] = &["m16 13 5.2 3.1a.5.5 0 0 0 .8-.4V8.3a.5.5 0 0 0-.8-.4L16 11", "M4 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"];
+const PIN: &[&str] = &["M12 17v5", "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"];
+const WHOLE: &[&str] = &["M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"];
+const BACK: &[&str] = &["m15 18-6-6 6-6"];
+const COPIES: &[&str] = &["M11 9h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Z", "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"];
 const MIC: &[&str] = &["M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3Z", "M5 10a7 7 0 0 0 14 0M12 17v4"];
 const MIC_OFF: &[&str] = &["M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3Z", "M5 10a7 7 0 0 0 11.5 5.4M19 10a7 7 0 0 1-.6 2.8M12 17v4", "M3 3l18 18"];
 const CHEVRON: &[&str] = &["m6 9 6 6 6-6"];
@@ -162,6 +166,7 @@ pub struct Facts {
     pub mic_off: bool,
     pub sound: sound::View,
     pub sys: system::View,
+    pub lists: lists::View,
     /// the open tab, 0 Media .. 6 Clipboard
     pub tab: usize,
     /// None: the times are not known yet
@@ -247,7 +252,7 @@ impl Default for Touch {
         Self { hover: [0.0; TARGETS], press: [0.0; TARGETS] }
     }
 }
-pub const TARGETS: usize = 53;
+pub const TARGETS: usize = 70;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
     Tab(usize), // 0 Media .. 6 Clipboard
@@ -277,6 +282,16 @@ pub enum Target {
     /// a device in the open list
     Device(usize),
     Bright,
+    /// the line a note is written in
+    Write,
+    /// a note or a clip, its button on the right, and the one that shows it whole
+    Row(usize),
+    RowEnd(usize),
+    RowWhole(usize),
+    Clear,
+    Back,
+    FullPin,
+    FullCopy,
 }
 impl Target {
     pub fn index(self) -> usize {
@@ -305,6 +320,14 @@ impl Target {
             Target::App(i) => 35 + i % 8,
             Target::Device(i) => 43 + i % 8,
             Target::Bright => 51,
+            Target::Write => 52,
+            Target::Row(i) => 53 + i % 4,
+            Target::RowEnd(i) => 57 + i % 4,
+            Target::RowWhole(i) => 61 + i % 4,
+            Target::Clear => 65,
+            Target::Back => 66,
+            Target::FullPin => 67,
+            Target::FullCopy => 68,
         }
     }
 }
@@ -508,6 +531,9 @@ impl Places {
             let (bx, by, w) = bright_line(Rect::new(self.art.x - 16.0, 0.0, OPEN.0, OPEN.1));
             return (f.sys.bright.is_some() && Rect::new(bx, by - 9.0, w, 18.0).has(x, y)).then_some(Target::Bright);
         }
+        if f.tab >= 5 {
+            return lists_hit(self.art.x, f.tab == 6, &f.lists, x, y);
+        }
         if f.tab == 3 {
             return sound_hit(Rect::new(self.art.x - 16.0, 0.0, OPEN.0, OPEN.1), &f.sound, x, y);
         }
@@ -637,6 +663,88 @@ fn full_bars(s: &Surface, r: Rect, v: &system::View) -> [Rect; 4] {
         s.snap_rect(Rect::new(x, y, w * v.bars[i].clamp(0.0, 1.0), 5.0))
     })
 }
+/// A list of the Notes or Clipboard tab: its box, how much longer it is, and where a row starts.
+struct Rows {
+    b: Rect,
+    n: usize,
+    /// a little more room under the pinned clips
+    gap: usize,
+    over: f32,
+    down: f32,
+}
+impl Rows {
+    fn new(x: f32, clips: bool, v: &lists::View) -> Rows {
+        let n = if clips { v.clips.len() } else { v.notes.len() };
+        let pins = if clips { v.clips.iter().filter(|c| c.pinned).count() } else { 0 };
+        let gap = if pins < n { pins } else { 0 };
+        let mut r = Rows { b: Rect::new(x, if clips { 82.0 } else { 102.0 }, 468.0, 130.0), n, gap, over: 0.0, down: 0.0 };
+        r.over = (r.top(n) - 8.0 - r.b.h).max(0.0);
+        r.down = r.top(v.scroll[clips as usize]).min(r.over);
+        r
+    }
+    fn top(&self, i: usize) -> f32 {
+        i as f32 * 46.0 + if self.gap > 0 && i >= self.gap { 3.0 } else { 0.0 }
+    }
+    fn row(&self, i: usize) -> Rect {
+        Rect::new(self.b.x, self.b.y + self.top(i) - self.down, self.b.w - if self.over > 0.0 { BAR } else { 0.0 }, 38.0)
+    }
+}
+/// How far a list goes, when the mouse is over it: its last first row.
+pub fn rows_over(clips: bool, v: &lists::View, x: f32, y: f32) -> usize {
+    let r = Rows::new((WIN_W - OPEN.0) / 2.0 + 16.0, clips, v);
+    if r.b.has(x, y) { r.n.saturating_sub(3) } else { 0 }
+}
+/// The whole clip's text, and how much longer it is than its box.
+pub const WHOLE_TEXT: Font = font(12.0, 400);
+const WHOLE_LINE: f32 = 17.4;
+fn whole_box(x: f32) -> Rect {
+    Rect::new(x + 10.0, 98.0, 450.0, 138.0)
+}
+pub fn whole_over(kit: &Kit, text: &str) -> f32 {
+    (kit.lines(text, WHOLE_TEXT, 444.0 - BAR) as f32 * WHOLE_LINE + 4.0 - 138.0).max(0.0)
+}
+fn row_end(row: Rect, clips: bool) -> Rect {
+    if clips { Rect::new(row.x + row.w - 28.0, row.y + 8.0, 22.0, 22.0) } else { Rect::new(row.x + row.w - 36.0, row.y + 4.0, 30.0, 30.0) }
+}
+fn lists_hit(x0: f32, clips: bool, v: &lists::View, x: f32, y: f32) -> Option<Target> {
+    if clips && v.full.is_some() {
+        return [(Target::Back, 10.0), (Target::FullPin, 396.0), (Target::FullCopy, 430.0)].into_iter().find(|(_, at)| Rect::new(x0 + at, 62.0, 30.0, 30.0).has(x, y)).map(|(t, _)| t);
+    }
+    if clips && Rect::new(x0 + 434.0, 50.0, 30.0, 30.0).has(x, y) {
+        return Some(Target::Clear);
+    }
+    if !clips && Rect::new(x0, 54.0, 468.0, 40.0).has(x, y) {
+        return Some(Target::Write);
+    }
+    let rows = Rows::new(x0, clips, v);
+    let i = (0..rows.n).find(|i| rows.b.has(x, y) && rows.row(*i).has(x, y))?;
+    let end = row_end(rows.row(i), clips);
+    if end.has(x, y) {
+        return Some(Target::RowEnd(i));
+    }
+    let whole = clips && v.clips[i].long && Rect { x: end.x - 23.0, ..end }.has(x, y);
+    Some(if whole { Target::RowWhole(i) } else { Target::Row(i) })
+}
+/// The words being written: where they start (they move left when they are too long) and the caret.
+fn written(kit: &Kit, f: &lists::Field) -> (f32, f32) {
+    let w = kit.measure(&f.text, WRITTEN);
+    // shortcut: in a line that mixes Arabic and Latin the caret is placed as if it were all the first one
+    let part = kit.measure(&f.text[..f.at], WRITTEN);
+    let at = if rtl(&f.text) { w - part } else { part };
+    ((ROOM - 1.0 - at).min(0.0), at)
+}
+const WRITTEN: Font = font(14.0, 400);
+const ROOM: f32 = 345.0;
+/// The letter of the written line at `x`.
+pub fn letter_at(kit: &Kit, f: &lists::Field, x: f32) -> usize {
+    let x = x - (WIN_W - OPEN.0) / 2.0 - 32.0 - written(kit, f).0;
+    let (w, back) = (kit.measure(&f.text, WRITTEN), rtl(&f.text));
+    let off = |i: usize| {
+        let p = kit.measure(&f.text[..i], WRITTEN);
+        ((if back { w - p } else { p }) - x).abs()
+    };
+    f.text.char_indices().map(|(i, _)| i).chain([f.text.len()]).min_by(|a, b| off(*a).total_cmp(&off(*b))).unwrap_or(0)
+}
 /// Where on a slider of the Sound or System tab `x` is, 0..1.
 pub fn along_slider(t: Target, v: &sound::View, x: f32) -> f32 {
     let cards = still_cards();
@@ -657,6 +765,20 @@ fn panel(kit: &Kit, s: &Surface, b: Rect, r: f32) -> Result<()> {
     s.ring(kit, b.inset(-4.0), r + 4.0, Rect { y: b.y + 1.0, ..b }, r, white(0.26))?;
     s.pop();
     s.ring(kit, b, r, b.inset(1.0), r - 1.0, white(0.12))
+}
+
+/// A list's scrollbar, if it is longer than its box.
+fn scrollbar(s: &Surface, b: Rect, over: f32, down: f32) -> Result<()> {
+    if over <= 0.0 {
+        return Ok(());
+    }
+    let h = b.h * b.h / (b.h + over);
+    s.fill(s.snap_rect(Rect::new(b.x + b.w - BAR, b.y + (b.h - h) * down / over, BAR, h)), 3.0, white(0.18))
+}
+/// 12345 -> "12,345"
+fn thousands(n: usize) -> String {
+    let d = n.to_string();
+    d.char_indices().flat_map(|(i, c)| (i > 0 && (d.len() - i) % 3 == 0).then_some(',').into_iter().chain([c])).collect()
 }
 
 /// A slider's line, from `x` along `w` with its middle at `y`; it grows a knob under the mouse.
@@ -1052,6 +1174,9 @@ impl Scene {
         if f.tab == 3 {
             return self.sound(kit, s, r, f, t);
         }
+        if f.tab >= 5 {
+            return self.lists(kit, s, r, f.tab == 6, &f.lists, t);
+        }
         if f.tab == 4 {
             return self.system(kit, s, r, &f.sys, t, fr.wave.is_some());
         }
@@ -1360,10 +1485,7 @@ impl Scene {
             slider(kit, s, line, a.vol, t.hover[Target::App(i).index()])?;
             self.to_right(kit, s, &format!("{:.0}%", a.vol * 100.0), digits, line.0 + line.2 + 44.0, line.1 - 8.8, 0.0, WHITE)?;
         }
-        if over > 0.0 {
-            let h = b.h * b.h / (b.h + over);
-            s.fill(s.snap_rect(Rect::new(b.x + b.w - BAR, b.y + (b.h - h) * v.scroll / over, BAR, h)), 3.0, white(0.18))?;
-        }
+        scrollbar(s, b, over, v.scroll)?;
         s.pop_box();
 
         // the open list, over both cards on the left
@@ -1464,6 +1586,103 @@ impl Scene {
         s.fill(dot, 4.0, c)?;
         s.pop_box();
         s.text(kit, &who.join(" · "), font(13.0, 500), at + 16.0, line.1 - 8.79, 0.0, x + 448.0 - at, false, WHITE)
+    }
+
+    fn lists(&self, kit: &Kit, s: &Surface, r: Rect, clips: bool, v: &lists::View, t: &Touch) -> Result<()> {
+        let x = r.x + 16.0;
+        let hover = |t_: Target| t.hover[t_.index()];
+        // a round button and its icon
+        let button = |b: Rect, icon: &'static [&'static str], size: f32, c: Rgba, h: f32| -> Result<()> {
+            s.fill(s.snap_rect(b), b.w / 2.0, FILL_1.alpha(h))?;
+            s.icon(kit, icon, b.inset((b.w - size) / 2.0), S, c)
+        };
+        if let Some(f) = v.full.as_ref().filter(|_| clips) {
+            let on = v.clips.get(f.at).is_some_and(|c| c.pinned);
+            let head = |at: f32| Rect::new(x + at, 62.0, 30.0, 30.0);
+            let ink = |t_: Target| SOFT.mix(WHITE, hover(t_));
+            button(head(10.0), BACK, 17.0, ink(Target::Back), hover(Target::Back))?;
+            s.text(kit, &format!("{} characters", thousands(f.chars)), font(11.0, 400), x + 44.0, 69.8, 0.0, 1000.0, false, DIM)?;
+            button(head(396.0), PIN, 17.0, if on { MINT } else { ink(Target::FullPin) }, hover(Target::FullPin))?;
+            button(head(430.0), COPIES, 17.0, if f.copied { GREEN } else { ink(Target::FullCopy) }, hover(Target::FullCopy))?;
+            let b = whole_box(x);
+            let over = whole_over(kit, &f.text);
+            s.push_box(b);
+            s.text(kit, &f.text, WHOLE_TEXT, b.x + 2.0, b.y + 2.0 - f.scroll.min(over), WHOLE_LINE, 444.0 - BAR, true, WHITE)?;
+            scrollbar(s, b, over, f.scroll.min(over))?;
+            s.pop_box();
+            return Ok(());
+        }
+        if clips {
+            s.text(kit, "Copied", font(12.0, 400), x + 4.0, 57.0, 0.0, 1000.0, false, SOFT)?;
+            button(Rect::new(x + 434.0, 50.0, 30.0, 30.0), CROSS, 17.0, SOFT.mix(WHITE, hover(Target::Clear)), hover(Target::Clear))?;
+        } else {
+            panel(kit, s, s.snap_rect(Rect::new(x, 54.0, 468.0, 40.0)), 12.0)?;
+            let (key, small) = ("Ctrl + Alt + N", font(12.0, 400));
+            let kw = kit.measure(key, small);
+            s.fill(s.snap_rect(Rect::new(x + 444.0 - kw, 64.0, kw + 16.0, 20.0)), 6.0, FILL_1)?;
+            s.text(kit, key, small, x + 452.0 - kw, 66.0, 0.0, 1000.0, false, SOFT)?;
+            let (f, left, y) = (&v.write, x + 16.0, 64.8);
+            s.push_box(Rect::new(left, 63.8, ROOM, 20.4));
+            if f.text.is_empty() {
+                s.text(kit, "Write a note", WRITTEN, left, y, 0.0, 1000.0, false, DIM)?;
+            }
+            let (from, caret) = written(kit, f);
+            let picked = f.selected();
+            if v.typing && !picked.is_empty() {
+                let w = kit.measure(&f.text, WRITTEN);
+                let [a, b] = [picked.start, picked.end].map(|i| kit.measure(&f.text[..i], WRITTEN));
+                let (a, b) = if rtl(&f.text) { (w - b, w - a) } else { (a, b) };
+                s.fill(s.snap_rect(Rect::new(left + from + a, y, b - a, 18.4)), 0.0, Rgba(0.0, 120.0, 215.0, 0.75))?;
+            }
+            // Arabic too starts at the left here, as in the page
+            self.to_right(kit, s, &f.text, WRITTEN, left + from + kit.measure(&f.text, WRITTEN), y, 0.0, WHITE)?;
+            if v.typing && v.caret {
+                s.fill(s.snap_rect(Rect::new(left + from + caret, y, 1.0, 18.4)), 0.0, WHITE)?;
+            }
+            s.pop_box();
+        }
+        let rows = Rows::new(x, clips, v);
+        if rows.n == 0 {
+            return if clips { s.text(kit, "Copied text shows up here", font(12.0, 400), x + 2.0, 88.0, 0.0, 1000.0, false, DIM) } else { s.text(kit, "Your notes show up here", font(13.0, 400), x, 106.0, 0.0, 1000.0, false, DIM) };
+        }
+        s.push_box(rows.b);
+        for i in (0..rows.n).filter(|i| rows.row(*i).y < rows.b.y + rows.b.h && rows.row(*i).y > rows.b.y - 38.0) {
+            let row = rows.row(i);
+            let box_ = s.snap_rect(row);
+            let over = hover(Target::Row(i)).max(hover(Target::RowEnd(i))).max(hover(Target::RowWhole(i)));
+            s.fill(box_, 12.0, white(0.06 + if clips { 0.04 * over } else { 0.0 }))?;
+            s.ring(kit, box_, 12.0, box_.inset(1.0), 11.0, white(0.10))?;
+            let end = row_end(row, clips);
+            let (text, width) = if clips {
+                let c = &v.clips[i];
+                let shown = if c.pinned { 1.0 } else { over };
+                let h = hover(Target::RowEnd(i));
+                if c.pinned {
+                    s.icon(kit, &PIN[1..], end.inset(5.0), None, MINT)?;
+                }
+                button(end, PIN, 12.0, if c.pinned { MINT } else { SOFT.mix(WHITE, h).alpha(shown) }, h)?;
+                if c.long && over > 0.0 {
+                    let h = hover(Target::RowWhole(i));
+                    button(Rect { x: end.x - 23.0, ..end }, WHOLE, 12.0, SOFT.mix(WHITE, h).alpha(over), h)?;
+                }
+                (&c.text, row.w - 54.0 - if c.long && (!c.pinned || over > 0.0) { 23.0 } else { 0.0 })
+            } else {
+                s.fill(s.snap_rect(Rect::new(row.x, row.y + 0.8, row.w - 42.0, 36.4)), 10.0, white(0.08 * hover(Target::Row(i))))?;
+                let h = hover(Target::RowEnd(i));
+                button(end, CROSS, 17.0, SOFT.mix(WHITE, h), h)?;
+                (&v.notes[i], row.w - 66.0)
+            };
+            let c = if !clips && v.copied.contains(&i) { GOOD } else { WHITE };
+            if clips && rtl(text) && kit.measure(text, WRITTEN) <= width {
+                // the page keeps the clips on the left
+                self.to_right(kit, s, text, WRITTEN, row.x + 12.0 + kit.measure(text, WRITTEN), row.y + 9.8, 0.0, c)?;
+            } else {
+                s.text(kit, text, WRITTEN, row.x + 12.0, row.y + 9.8, 0.0, width, false, c)?;
+            }
+        }
+        scrollbar(s, rows.b, rows.over, rows.down)?;
+        s.pop_box();
+        Ok(())
     }
 
     /// An alert in the notch.

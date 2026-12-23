@@ -6,6 +6,8 @@ mod app;
 mod blur;
 mod card;
 mod grab;
+mod leveldb;
+mod lists;
 mod motion;
 mod paint;
 mod prayer;

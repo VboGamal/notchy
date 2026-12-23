@@ -4,6 +4,8 @@ use std::{path::Path, time::{Duration, Instant}};
 
 use serde_json::{json, Value};
 
+use crate::leveldb;
+
 const STEP: f32 = 5.0; // minutes a press of - and +
 const MAX: f32 = 180.0;
 
@@ -191,25 +193,35 @@ pub fn load(dir: &Path) -> Vec<Day> {
     if let Ok(b) = std::fs::read(dir.join("countdowns.json")) {
         return list(&b).unwrap_or_default();
     }
-    let found = theirs().unwrap_or_default();
+    let found = theirs("my-countdowns").and_then(|t| list(t.as_bytes())).unwrap_or_default();
     if !found.is_empty() {
         save(dir, &found);
     }
     found
 }
 
-/// Its page keeps them in the browser's storage, a LevelDB: the last value written is in the log.
-/// shortcut: a value already packed away into an .ldb file isn't found; the user adds it again then
-fn theirs() -> Option<Vec<Day>> {
+/// Its page keeps them in the browser's storage, a LevelDB: the last value written is in the log, or
+/// packed away in a table since.
+pub fn theirs(key: &str) -> Option<String> {
     let dir = Path::new(&std::env::var_os("LOCALAPPDATA")?).join(r"notchy\EBWebView\EBWebView\Default\Local Storage\leveldb");
-    let logs = std::fs::read_dir(dir).ok()?.flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "log"));
-    logs.max().and_then(|p| from_log(&std::fs::read(p).ok()?))
+    let files: Vec<_> = std::fs::read_dir(dir).ok()?.flatten().map(|f| f.path()).collect();
+    let of = |kind: &'static str| files.iter().filter(move |p| p.extension().is_some_and(|e| e == kind));
+    let log = of("log").max().and_then(|p| from_log(&std::fs::read(p).ok()?, key));
+    log.or_else(|| {
+        let (_, v) = of("ldb").filter_map(|p| leveldb::find(&std::fs::read(p).ok()?, key)).max_by_key(|f| f.0)?;
+        text(&v)
+    })
 }
 
-fn from_log(b: &[u8]) -> Option<Vec<Day>> {
-    const KEY: &[u8] = b"my-countdowns";
-    let mut rest = &b[b.windows(KEY.len()).rposition(|w| w == KEY)? + KEY.len()..];
-    // the length, 7 bits a byte, then how the text is written: 1 Latin-1, 0 UTF-16
+/// How a text is written: 1 Latin-1, 0 UTF-16, then its letters.
+fn text(v: &[u8]) -> Option<String> {
+    let (kind, t) = v.split_first()?;
+    Some(if *kind == 1 { t.iter().map(|c| *c as char).collect() } else { String::from_utf16_lossy(&t.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()) })
+}
+
+fn from_log(b: &[u8], key: &str) -> Option<String> {
+    let mut rest = &b[b.windows(key.len()).rposition(|w| w == key.as_bytes())? + key.len()..];
+    // the length, 7 bits a byte, then the text
     let (mut len, mut shift) = (0usize, 0);
     while shift < 28 {
         let c = *rest.first()?;
@@ -220,9 +232,7 @@ fn from_log(b: &[u8]) -> Option<Vec<Day>> {
             break;
         }
     }
-    let (kind, text) = rest.get(..len)?.split_first()?;
-    let text: String = if *kind == 1 { text.iter().map(|c| *c as char).collect() } else { String::from_utf16_lossy(&text.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()) };
-    list(text.as_bytes())
+    text(rest.get(..len)?)
 }
 
 #[cfg(test)]
@@ -285,18 +295,19 @@ mod tests {
 
     #[test]
     fn the_current_notchys_list() {
+        let days = |b: &[u8]| from_log(b, "my-countdowns").and_then(|t| list(t.as_bytes()));
         let v = r#"[{"name":"b","date":"2027-02-02"},{"name":"a","date":"2027-01-01"}]"#;
         let mut b = b"my-countdowns\x03\x01[]_my-countdowns".to_vec();
         b.extend([(v.len() + 1) as u8, 1]);
         b.extend(v.bytes());
         b.extend(b"more");
-        assert_eq!(from_log(&b).unwrap(), [("a".into(), "2027-01-01".into()), ("b".into(), "2027-02-02".into())]);
+        assert_eq!(days(&b).unwrap(), [("a".into(), "2027-01-01".into()), ("b".into(), "2027-02-02".into())]);
         let v = "[{\"name\":\"امتحان\",\"date\":\"2027-01-01\"}]";
         let w: Vec<u8> = v.encode_utf16().flat_map(u16::to_le_bytes).collect();
         let mut b = b"my-countdowns".to_vec();
         b.extend([(w.len() + 1) as u8, 0]);
         b.extend(w);
-        assert_eq!(from_log(&b).unwrap()[0].0, "امتحان");
-        assert_eq!(from_log(b"my-countdowns\xff"), None);
+        assert_eq!(days(&b).unwrap()[0].0, "امتحان");
+        assert_eq!(days(b"my-countdowns\xff"), None);
     }
 }

@@ -19,7 +19,7 @@ use windows::{
     },
 };
 
-use crate::{blur, card, card::Card, grab, motion::*, paint::*, prayer, prayer::Prayer, scene::*, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}};
+use crate::{blur, card, card::Card, grab, lists::{self, Key, Lists}, motion::*, paint::*, prayer, prayer::Prayer, scene::*, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}};
 
 const HOVER_INTENT: Duration = Duration::from_millis(280);
 const LINE_INTENT: Duration = Duration::from_millis(2000);
@@ -30,7 +30,7 @@ const TAB_BAND: f32 = 56.0;
 const WAVE_STEP: Duration = Duration::from_millis(16);
 const WAKE: u32 = WM_APP; // something is waiting in the channel
 const MOVED: u32 = WM_APP + 1; // the displays changed
-const TRY: u32 = WM_APP + 2; // hidden runs only: 1 a card now, 2 a prayer's alert now, 3 to 9 a tab, 10 the timer ends in lParam ms, 11 the microphone, 12 the volume, 13 made-up apps, 14 the microphone (1) and camera (2) in use, 15 the graphics card at lParam °C
+const TRY: u32 = WM_APP + 2; // hidden runs only: 1 a card now, 2 a prayer's alert now, 3 to 9 a tab, 10 the timer ends in lParam ms, 11 the microphone, 12 the volume, 13 made-up apps, 14 the microphone (1) and camera (2) in use, 15 the graphics card at lParam °C, 16 five made-up copies
 
 enum Event {
     System(String),
@@ -73,6 +73,8 @@ const BRIGHT_EVERY: Duration = Duration::from_millis(150);
 /// the bars on their way are drawn at most this often
 const BARS_EVERY: Duration = Duration::from_millis(33);
 const HOT: f32 = 85.0; // °C
+const BLINK: Duration = Duration::from_millis(530);
+const NOTE_LENGTH: usize = 500;
 const HOT_AGAIN: Duration = Duration::from_secs(600);
 
 /// How far the island is shaken aside after `t` seconds: twice .45s, eased between each stop.
@@ -292,6 +294,16 @@ struct App {
     bright_sent: Instant,
     bright_until: Instant,
     hot_at: Option<Instant>,
+    lists: Lists,
+    /// the system's count of copies, once it is known
+    copies: Option<f64>,
+    /// when the caret last came or went
+    blinked: Instant,
+    half: u16,
+    /// Ctrl+Alt+N opened the island: it closes with the note
+    noting: bool,
+    /// the window that had the keyboard before the island took it
+    keys_from: isize,
 
     song: Song,
     song_at: Instant,
@@ -438,7 +450,7 @@ pub fn run(trial: Trial) -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _one = CreateMutexW(None, true, w!("NotchyNative.one"))?;
-        if GetLastError() == ERROR_ALREADY_EXISTS {
+        if GetLastError() == ERROR_ALREADY_EXISTS && !trial.hidden {
             return Ok(());
         }
         let inst = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -480,8 +492,9 @@ pub fn run(trial: Trial) -> Result<()> {
         // the page's own switch for the dots; shortcut: read once, until Settings is brought over
         let dots = Features::load(Store::new(own_folder(&trial))).bool("privacyDots");
         std::thread::Builder::new().name("numbers".into()).spawn(move || system::work(told, dots, |n| send(&t, Event::Numbers(n))))?;
-        // Ctrl+Alt+K, unless the current Notchy runs and has it
+        // Ctrl+Alt+K and Ctrl+Alt+N, unless the current Notchy runs and has them
         if !trial.hidden {
+            let _ = RegisterHotKey(Some(hwnd), 2, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'N' as u32);
             let _ = RegisterHotKey(Some(hwnd), 3, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'K' as u32);
         }
 
@@ -495,6 +508,7 @@ pub fn run(trial: Trial) -> Result<()> {
         let mut app = App {
             hwnd, trial, times: Vec::new(), sent: Vec::new(), place, kit, s, scene: Scene::new(), m: Moves::new(), tx, system, glass, sound, sound_at: now, vol_due: None, app_due: None, vol_sent: now, slide: None,
             seen, seen_now: (false, true), bright_due: None, bright_sent: now, bright_until: now, hot_at: None,
+            lists: Lists::load(Store::new(dir.clone()), Store::new(theirs())), copies: None, blinked: now, half: 0, noting: false, keys_from: 0,
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None,
@@ -502,6 +516,10 @@ pub fn run(trial: Trial) -> Result<()> {
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
         };
+        app.show_lists();
+        if !app.trial.hidden {
+            app.lists.known(nova_sys::clip::read_text());
+        }
         app.schedule(false);
         app.live(rx)
     }
@@ -523,7 +541,10 @@ impl App {
                 if msg.hwnd == self.hwnd {
                     self.input(&msg)?;
                 }
-                unsafe { DispatchMessageW(&msg) };
+                unsafe {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
             }
             while let Ok(e) = rx.try_recv() {
                 self.event(e)?;
@@ -549,6 +570,9 @@ impl App {
             self.run_timer(now);
             self.run_sound(now);
             self.run_numbers(now);
+            if self.facts.lists.typing && now - self.blinked >= BLINK {
+                (self.facts.lists.caret, self.blinked, self.dirty) = (!self.facts.lists.caret, now, true);
+            }
             if self.out_at.is_some_and(|t| now - t >= HOVER_OUT) {
                 (self.out_at, self.hover) = (None, false);
             }
@@ -577,6 +601,9 @@ impl App {
             }
             if self.vol_due.is_some() || self.app_due.is_some() {
                 until = until.min(self.vol_sent + SEND_EVERY);
+            }
+            if self.facts.lists.typing {
+                until = until.min(self.blinked + BLINK);
             }
             if self.bright_due.is_some() {
                 until = until.min(self.bright_sent + BRIGHT_EVERY);
@@ -788,6 +815,105 @@ impl App {
                 }
             }
         }
+    }
+
+    // ---- the Notes and Clipboard tabs ----
+    fn show_lists(&mut self) {
+        let v = &mut self.facts.lists;
+        (v.notes, v.clips) = (self.lists.notes(), self.lists.clips());
+        v.copied.clear();
+        v.full = None;
+        v.scroll = [v.scroll[0].min(v.notes.len().saturating_sub(3)), v.scroll[1].min(v.clips.len().saturating_sub(3))];
+        self.dirty = true;
+    }
+
+    /// The keyboard to the island while a note is written, then back to where it was.
+    fn type_here(&mut self, now: Instant, on: bool) {
+        if on == self.facts.lists.typing {
+            return;
+        }
+        (self.facts.lists.typing, self.facts.lists.caret, self.blinked, self.dirty) = (on, on, now, true);
+        if self.trial.hidden {
+            return;
+        }
+        unsafe {
+            let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+            let quiet = WS_EX_NOACTIVATE.0 as isize;
+            SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, if on { ex & !quiet } else { ex | quiet });
+            let front = GetForegroundWindow();
+            if on {
+                self.keys_from = front.0 as isize;
+                let _ = SetForegroundWindow(self.hwnd);
+                let _ = SetFocus(Some(self.hwnd));
+            } else if front == self.hwnd {
+                let _ = SetForegroundWindow(HWND(self.keys_from as *mut _));
+            }
+        }
+    }
+
+    fn done_noting(&mut self, now: Instant) {
+        self.type_here(now, false);
+        if std::mem::take(&mut self.noting) {
+            (self.pinned, self.hover) = (false, false);
+        }
+    }
+
+    fn put_copy(&mut self, text: &str) -> bool {
+        if self.trial.hidden {
+            self.sent.push(format!("copy {} letters", text.chars().count()));
+            return true;
+        }
+        // its own copies are not news
+        self.lists.known(text.into());
+        copy_text(self.hwnd, text).is_ok()
+    }
+
+    /// A key while a note is written.
+    fn key(&mut self, now: Instant, vk: VIRTUAL_KEY) {
+        let held = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
+        let (ctrl, shift) = (held(VK_CONTROL) && !held(VK_MENU), held(VK_SHIFT));
+        let f = &mut self.facts.lists.write;
+        let back = rtl(&f.text);
+        match vk {
+            VK_LEFT => f.key(if back { Key::Right } else { Key::Left }, shift),
+            VK_RIGHT => f.key(if back { Key::Left } else { Key::Right }, shift),
+            VK_HOME => f.key(Key::Home, shift),
+            VK_END => f.key(Key::End, shift),
+            VK_BACK => f.key(Key::Back, false),
+            VK_DELETE => f.key(Key::Delete, false),
+            VK_A if ctrl => f.all(),
+            VK_V if ctrl => f.insert(&nova_sys::clip::read_text(), NOTE_LENGTH),
+            VK_C | VK_X if ctrl && !f.selected().is_empty() => {
+                let text = f.text[f.selected()].to_string();
+                if vk == VK_X {
+                    f.insert("", NOTE_LENGTH);
+                }
+                self.put_copy(&text);
+            }
+            VK_ESCAPE => return self.done_noting(now),
+            VK_RETURN => {
+                let text = f.text.trim().to_string();
+                if text.is_empty() {
+                    return;
+                }
+                *f = Default::default();
+                self.lists.add(&text, now_ms());
+                self.show_lists();
+                if self.noting {
+                    self.done_noting(now);
+                }
+            }
+            _ => return,
+        }
+        (self.facts.lists.caret, self.blinked, self.dirty) = (true, now, true);
+    }
+
+    fn open_clip(&mut self, i: usize) {
+        let Some((text, _)) = self.lists.clip(i) else { return };
+        let chars = text.chars().count();
+        // shortcut: only the first 4000 letters are shown (copying takes all), draw the seen lines alone if more is ever needed
+        self.facts.lists.full = Some(lists::Full { at: i, text: text.chars().take(4000).collect::<String>().replace('\r', ""), chars, ..Default::default() });
+        self.dirty = true;
     }
 
     // ---- the System tab ----
@@ -1061,6 +1187,13 @@ impl App {
         }
         let px = |k: &str| v["browser"][k].as_i64().unwrap_or(0) as i32;
         self.browser = v["browser"].is_object().then(|| RECT { left: px("x"), top: px("y"), right: px("x") + px("w"), bottom: px("y") + px("h") });
+        if let Some(n) = v["clip"].as_f64() {
+            // private copies (from password managers) are never read, and a trial reads none
+            let new = self.copies.replace(n).is_some_and(|was| was != n) && v["clipPriv"] != true && !self.trial.hidden;
+            if new && self.features.bool("clipboardHistory") && self.lists.copied(nova_sys::clip::read_text()) {
+                self.show_lists();
+            }
+        }
         self.full = v["fs"] == true && self.features.bool("hideFullscreen") && !self.trial.hidden;
         let rec = v["rec"] == true;
         self.dirty |= rec != self.recording;
@@ -1131,6 +1264,10 @@ impl App {
             return;
         }
         let (x, y) = self.cursor();
+        // another window took the keyboard
+        if self.facts.lists.typing && !self.trial.hidden && unsafe { GetForegroundWindow() } != self.hwnd {
+            self.type_here(now, false);
+        }
         let r = self.island(now);
         let (fx, fy) = ((r.x - x).max(x - r.x - r.w).max(0.0), (r.y - y).max(y - r.y - r.h).max(0.0));
         self.far = fx.hypot(fy) > 400.0;
@@ -1240,6 +1377,19 @@ impl App {
                 if let Some(t) = self.down {
                     self.m.press[t.index()].go(now, 1.0, 0.25, 0.0, SPRING);
                 }
+                if self.down == Some(Target::Write) {
+                    self.type_here(now, true);
+                    let f = &mut self.facts.lists.write;
+                    if m.message == WM_LBUTTONDBLCLK {
+                        f.all();
+                    } else {
+                        f.at = letter_at(&self.kit, f, x);
+                        f.from = f.at;
+                    }
+                    (self.facts.lists.caret, self.blinked, self.dirty) = (true, now, true);
+                } else if self.facts.lists.typing {
+                    self.done_noting(now);
+                }
                 if matches!(self.down, Some(Target::Volume | Target::App(_) | Target::Bright)) {
                     unsafe { SetCapture(self.hwnd) };
                     self.slide = self.down;
@@ -1289,6 +1439,31 @@ impl App {
                 v.scroll = (v.scroll - (m.wParam.0 >> 16) as i16 as f32 / 1.2).clamp(0.0, most);
                 self.dirty = true;
             }
+            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == 6 && self.facts.lists.full.is_some() => {
+                let f = self.facts.lists.full.as_mut().unwrap();
+                f.scroll = (f.scroll - (m.wParam.0 >> 16) as i16 as f32 / 1.2).clamp(0.0, whole_over(&self.kit, &f.text));
+                self.dirty = true;
+            }
+            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab >= 5 && rows_over(self.facts.tab == 6, &self.facts.lists, self.cursor().0, self.cursor().1) > 0 => {
+                // the page's 100 px a notch settle on the second row on
+                let clips = self.facts.tab == 6;
+                let most = rows_over(clips, &self.facts.lists, self.cursor().0, self.cursor().1);
+                let row = &mut self.facts.lists.scroll[clips as usize];
+                *row = if (m.wParam.0 >> 16) as i16 > 0 { row.saturating_sub(2) } else { (*row + 2).min(most) };
+                self.dirty = true;
+            }
+            WM_KEYDOWN if self.facts.lists.typing => self.key(now, VIRTUAL_KEY(m.wParam.0 as u16)),
+            WM_CHAR if self.facts.lists.typing => {
+                // letters outside the first plane come in two halves
+                let unit = m.wParam.0 as u16;
+                if (0xD800..0xDC00).contains(&unit) {
+                    self.half = unit;
+                } else if unit >= 32 && unit != 127 {
+                    let text = String::from_utf16_lossy(&[std::mem::take(&mut self.half), unit][if unit >> 10 == 0x37 { 0 } else { 1 }..]);
+                    self.facts.lists.write.insert(&text, NOTE_LENGTH);
+                    (self.facts.lists.caret, self.blinked, self.dirty) = (true, now, true);
+                }
+            }
             WM_MOUSEWHEEL if self.active => {
                 // one notch is 3%
                 let step = ((m.wParam.0 >> 16) as i16 as f32 / 120.0 * 0.03).clamp(-0.05, 0.05);
@@ -1299,6 +1474,11 @@ impl App {
             }
             WM_RBUTTONUP => self.menu(),
             WM_HOTKEY if m.wParam.0 == 3 => self.ask(Ask::Mic),
+            WM_HOTKEY if m.wParam.0 == 2 => {
+                (self.noting, self.pinned) = (true, true);
+                self.select(now, 5);
+                self.type_here(now, true);
+            }
             WM_HOTKEY => {
                 self.pinned = !self.pinned;
                 self.hover &= self.pinned;
@@ -1322,6 +1502,13 @@ impl App {
                 }
                 14 => self.number(now, system::Told::Used([m.lParam.0 & 1, m.lParam.0 & 2].map(|on| if on != 0 { vec!["An app".into()] } else { vec![] }))),
                 15 => self.number(now, system::Told::Gpu(0.9, m.lParam.0 as f32)),
+                16 => {
+                    // made-up copies
+                    for i in 0..5 {
+                        self.lists.copied(format!("Copy {i}\nand its second line"));
+                    }
+                    self.show_lists();
+                }
                 n => self.select(now, n - 3),
             },
             MOVED => {
@@ -1367,7 +1554,7 @@ impl App {
                 self.play_lock = Some((self.song.playing, now + Duration::from_millis(1800)));
                 self.take_song();
             }
-            Target::Tab(i) if i < 5 => self.select(now, i),
+            Target::Tab(i) => self.select(now, i),
             Target::Preset(i) => self.change(now, |t, _| t.set(PRESETS[i] as f32, None)),
             Target::Focus => self.change(now, |t, len| t.focus(now, len)),
             Target::Reset => self.change(now, |t, _| *t = Timer::default()),
@@ -1405,7 +1592,45 @@ impl App {
                 }
                 (self.facts.copied, self.copied_until, self.dirty) = (true, Some(now + Duration::from_millis(1600)), true);
             }
-            // the other tabs, Settings, the mini player and a new day's form are the next pieces
+            Target::Row(i) if self.facts.tab == 5 => {
+                if let Some(t) = self.facts.lists.notes.get(i).cloned() {
+                    if self.put_copy(&t) {
+                        self.facts.lists.copied.push(i);
+                    }
+                    self.dirty = true;
+                }
+            }
+            Target::RowEnd(i) if self.facts.tab == 5 => {
+                self.lists.remove(i);
+                self.show_lists();
+            }
+            // from the full view too, the copy goes to the top of the list, which shows again as in the page
+            Target::Row(_) | Target::FullCopy => {
+                let i = if let Target::Row(i) = t { i } else { self.facts.lists.full.as_ref().map_or(0, |f| f.at) };
+                if let Some((text, pinned)) = self.lists.clip(i) {
+                    if self.put_copy(&text) && !pinned {
+                        self.lists.first(text);
+                    }
+                    self.show_lists();
+                }
+            }
+            Target::RowEnd(i) => {
+                self.lists.pin(i);
+                self.show_lists();
+            }
+            Target::RowWhole(i) => self.open_clip(i),
+            Target::Clear => {
+                self.lists.clear();
+                self.show_lists();
+            }
+            Target::Back => (self.facts.lists.full, self.dirty) = (None, true),
+            Target::FullPin => {
+                if let Some(f) = self.facts.lists.full.take() {
+                    self.lists.pin(f.at);
+                    self.show_lists();
+                }
+            }
+            // Settings, the mini player and a new day's form are the next pieces
             _ => {}
         }
     }
@@ -1414,6 +1639,9 @@ impl App {
         if tab != self.facts.tab {
             (self.facts.tab, self.dirty) = (tab, true);
             self.facts.sound.menu = None;
+            if tab != 5 {
+                self.type_here(now, false);
+            }
             self.m.tab(now, tab);
             self.sound_at = now - LOOK_EVERY;
             self.show_times();
@@ -1465,6 +1693,10 @@ impl App {
             self.show_times();
             // the list closes with the island; the devices are looked at as it opens
             self.facts.sound.menu = None;
+            if next != Mode::Open {
+                self.noting = false;
+                self.type_here(now, false);
+            }
             if next == Mode::Open {
                 self.sound_at = now - LOOK_EVERY;
             }
