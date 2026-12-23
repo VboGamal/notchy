@@ -40,6 +40,7 @@ const QUIET: &[&str] = &[
 struct State {
     asleep: bool,
     waking: bool,
+    waking_since: Instant,
     mode: String,
     mode_since: Instant,
     /// the page's next timer (ms since 1970), 0 for none; and whether it may sleep at all now
@@ -54,7 +55,7 @@ struct State {
 
 thread_local! {
     static S: RefCell<State> = RefCell::new(State {
-        asleep: false, waking: false, mode: String::new(), mode_since: Instant::now(), next_ms: 0.0, may_sleep: false,
+        asleep: false, waking: false, waking_since: Instant::now(), mode: String::new(), mode_since: Instant::now(), next_ms: 0.0, may_sleep: false,
         kept: Vec::new(), sig: String::new(), privacy: (false, false), notch: None, clock24: false,
     });
 }
@@ -144,11 +145,25 @@ pub fn tick(app: &Rc<RefCell<App>>) {
         let wake = s.asleep && !s.waking && s.next_ms > 0.0 && now_ms() >= s.next_ms - EARLY_MS;
         (sleep, wake)
     });
+    // a page made again that never said it was ready: let the next wake try again
+    S.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.waking && s.waking_since.elapsed() > Duration::from_secs(10) {
+            nova_core::log::error("sleep: the page made again never got ready");
+            s.waking = false;
+        }
+    });
     // (not while a test drives the page through devtools, unless it tests this: --test-sleep)
     let allowed = crate::arg("--devtools-port").is_none() || crate::arg("--test-sleep").is_some();
-    if sleep && allowed && !app.borrow().core.active() {
+    // only the Liquid notch stuck to the top is drawn here; floating, vertical or other themes stay awake
+    let fits = {
+        let a = app.borrow();
+        a.core.features.get()["theme"] == "liquid" && a.core.docked() && a.core.prefs.get("vertical") != Some(&json!(true))
+    };
+    if sleep && allowed && fits && !app.borrow().core.active() {
         go_to_sleep(app);
     } else if wake {
+        nova_core::log::info("sleep: woken for the page's next timer");
         wake_up(app);
     } else {
         draw(app);
@@ -181,6 +196,9 @@ pub fn wake_up(app: &Rc<RefCell<App>>) {
         let mut s = s.borrow_mut();
         let go = s.asleep && !s.waking;
         s.waking |= go;
+        if go {
+            s.waking_since = Instant::now();
+        }
         go
     });
     if !go {
@@ -206,6 +224,7 @@ pub fn wake_up(app: &Rc<RefCell<App>>) {
             let p = Rc::new(p);
             p.pin_scale(unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd) } as f64 / 96.0);
             let _ = p.on_console(|line| nova_core::log::error(&format!("[renderer] {line}")));
+            crate::watch_page(&p);
             let _ = p.navigate(&format!("{}index.html", nova_web::ORIGIN));
             app.borrow_mut().page = Some(p.clone());
             crate::set_page_slot(p);
@@ -257,7 +276,7 @@ fn draw(app: &Rc<RefCell<App>>) {
         let (wx, wy) = a.core.win.pos();
         let r = a.core.island_rect;
         let line = a.core.is_line();
-        n.show(wx + r.x + r.width / 2.0, wy, line, s.privacy, s.clock24);
+        n.show(wx + r.x + r.width / 2.0, wy + r.y, line, s.privacy, s.clock24);
     });
 }
 
@@ -391,5 +410,19 @@ mod tests {
         assert!(!wakes("privacy", &json!({ "mic": [], "cam": [] }), false));
         assert!(wakes("privacy", &json!({ "mic": ["Zoom"], "cam": [] }), false));
         assert!(wakes("hover", &json!(true), false) && !wakes("hover", &json!(false), false));
+    }
+
+    // asleep, the page's events are kept: the latest of each, in the order they first came; awake,
+    // nothing is kept and nothing is swallowed
+    #[test]
+    fn keeps_the_latest_of_each() {
+        assert!(!intercept("stats", &json!(1)));
+        S.with(|s| s.borrow_mut().asleep = true);
+        assert!(intercept("stats", &json!(1)));
+        assert!(intercept("hover", &json!(true)));
+        assert!(intercept("stats", &json!(2)));
+        assert!(intercept("hover", &json!(false)));
+        let kept = S.with(|s| s.borrow().kept.clone());
+        assert_eq!(kept, vec![("stats".to_string(), json!(2)), ("hover".to_string(), json!(false))]);
     }
 }

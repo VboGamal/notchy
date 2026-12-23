@@ -440,7 +440,9 @@ const PATCHES: &[(&str, &str, &str)] = &[
     ("renderer.js", "  if (lastMode === 'reminder') [w, h] = state.reminderSize;\n", "  { const cs = getComputedStyle(island); w = parseFloat(cs.getPropertyValue('--w')) || w; h = parseFloat(cs.getPropertyValue('--h')) || h; }\n  if (lastMode === 'reminder') [w, h] = state.reminderSize;\n"),
     // my version: synced lyrics (pages/views/lyrics.js, router.rs lyrics-get)
     ("preload.js", "  stripCard: (c) => ipcRenderer.send('strip-card', c),\n", "  stripCard: (c) => ipcRenderer.send('strip-card', c),\n  lyrics: (q) => ipcRenderer.invoke('lyrics-get', q),\n  onNoteNow: on('note-now'),\n  audioDevices: () => ipcRenderer.invoke('audio-devices'),\n  audioSet: (id) => ipcRenderer.invoke('audio-set', id),\n  islandMode: (m) => ipcRenderer.send('island-mode', m),\n"),
-    // my version: the page sleeps while nothing is on it (pages/views/sleep.js, nova-app sleep.rs)
+    // my version: the page sleeps while nothing is on it (pages/views/sleep.js, nova-app sleep.rs).
+    // The next dhikr card's time is kept across it, or each page made again would start over
+    ("views/reminders.js", "    nextAt = Date.now() + everyMs();\n", "    let kept = 0;\n    try { kept = +localStorage.getItem('my-remind-at') || 0; } catch { /* none */ }\n    nextAt = kept > Date.now() && kept - Date.now() <= everyMs() ? kept : Date.now() + everyMs();\n    try { localStorage.setItem('my-remind-at', String(nextAt)); } catch { /* not kept */ }\n"),
     ("views/prayer.js", "  window.nextPrayerText = () => {\n", "  window.nextPrayerAt = () => {\n    const d = days();\n    const n = d && nextPrayer(d, new Date());\n    return n ? n.time.getTime() : 0;\n  };\n  window.nextPrayerText = () => {\n"),
     ("index.html", "  <script src=\"views/reminders-copy.js\"></script>\n", "  <script src=\"views/reminders-copy.js\"></script>\n  <script src=\"views/lyrics.js\"></script>\n  <script src=\"views/system-cc.js\"></script>\n  <script src=\"views/notes.js\"></script>\n  <script src=\"views/countdown.js\"></script>\n  <script src=\"views/sleep.js\"></script>\n"),
 ];

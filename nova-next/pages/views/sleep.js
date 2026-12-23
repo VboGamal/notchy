@@ -12,7 +12,8 @@
       prayer ? prayer - 10 * 60e3 - 5e3 : 0, // the "in 10 minutes" toast
       prayer,
     ].filter((t) => t > now);
-    const busy = timerActive() || state.radio?.on || state.sceneUntil > now || state.reminderUntil > now || state.pinned;
+    // a song playing keeps it awake: in a player in front it shows nothing, yet would wake it again
+    const busy = timerActive() || state.radio?.on || state.media?.playing || state.sceneUntil > now || state.reminderUntil > now || state.pinned;
     bridge.islandMode?.({ mode: mode || lastMode, next: times.length ? Math.min(...times) : 0, may: !busy });
   }
   window.addEventListener('island:mode', (e) => { mode = e.detail.mode; report(); });

@@ -133,7 +133,7 @@ impl Core {
     }
     /// My version: at its own place (not moved by the user) the island is a notch stuck to the
     /// top edge; dragged elsewhere it floats as before.
-    fn docked(&self) -> bool {
+    pub fn docked(&self) -> bool {
         self.pref_bool("docked") || (!self.pref_bool("placed") && !self.vertical())
     }
     fn side(&self) -> String {

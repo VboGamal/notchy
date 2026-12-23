@@ -902,27 +902,7 @@ fn run() -> Result<(), String> {
     // copy of Nova and close this one (a page can't be made again without it). The page's own
     // crashes and hangs (a GPU driver, an antivirus ending msedgewebview2.exe, no memory left)
     // used to leave an invisible island until the PC restarted.
-    {
-        let pg = Rc::downgrade(&page);
-        let reloads = Cell::new(0u32);
-        page.on_process_failed(move |kind, gone| {
-            nova_core::log::error(&format!("[webview] {kind}"));
-            if !kind.starts_with("GPU") && !kind.starts_with("a helper") {
-                set_page_alive(false);
-            }
-            if gone || reloads.get() >= 5 {
-                restart_self(if gone { "WebView2 stopped" } else { "the page kept failing" });
-                return;
-            }
-            // GPU / helper processes come back by themselves; the page's own need a reload
-            if kind.starts_with("page") || kind.starts_with("frame") {
-                reloads.set(reloads.get() + 1);
-                if let Some(p) = pg.upgrade() {
-                    p.reload();
-                }
-            }
-        })?;
-    }
+    watch_page(&page);
     if let Some(bg) = arg("--bg").and_then(|h| u32::from_str_radix(&h, 16).ok()) {
         page.set_background((bg >> 16) as u8, (bg >> 8) as u8, bg as u8, 255)?;
     }
@@ -1183,4 +1163,28 @@ pub fn report(a: &Rc<RefCell<App>>) -> String {
             ("calendar", if s.calendar.has_url() { "linked" } else { "none" }.to_string()),
         ],
     )
+}
+
+/// The page's process failed: load it again (5 times at most); the whole of WebView2 gone: start
+/// a new copy of Nova and close this one. My version: also for the page made again after sleeping.
+pub fn watch_page(page: &Rc<Page>) {
+    let pg = Rc::downgrade(page);
+    let reloads = Cell::new(0u32);
+    let _ = page.on_process_failed(move |kind, gone| {
+        nova_core::log::error(&format!("[webview] {kind}"));
+        if !kind.starts_with("GPU") && !kind.starts_with("a helper") {
+            set_page_alive(false);
+        }
+        if gone || reloads.get() >= 5 {
+            restart_self(if gone { "WebView2 stopped" } else { "the page kept failing" });
+            return;
+        }
+        // GPU / helper processes come back by themselves; the page's own need a reload
+        if kind.starts_with("page") || kind.starts_with("frame") {
+            reloads.set(reloads.get() + 1);
+            if let Some(p) = pg.upgrade() {
+                p.reload();
+            }
+        }
+    });
 }
