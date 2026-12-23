@@ -1,0 +1,12 @@
+[{"el":"div#island.dl-indet.docked.shrinking.compact","x":235,"y":0,"w":170,"h":30},
+{"el":"div.clip","x":235,"y":0,"w":170,"h":30,"bg":"rgba(20, 20, 26, 0.6)","sh":"rgba(0, 0, 0, 0.45) 0px 6px 18px -6px","br":"0px 0px 12px 12px"},
+{"el":"canvas#bd","x":0,"y":0,"w":640,"h":360,"tf":"matrix(1, 0, 0, 1, -235, 0)"},
+{"el":"div.tint","x":235,"y":0,"w":170,"h":30,"bg":"rgb(0, 0, 0)"},
+{"el":"div.sheen","x":235,"y":0,"w":170,"h":30,"bgi":"linear-gradient(rgba(255, 255, 255, 0.06), rgba(0, 0, 0, 0) 45%)","br":"0px 0px 12px 12px"},
+{"el":"div.pv-dots","x":393,"y":15,"w":0,"h":0,"tf":"matrix(1, 0, 0, 1, 0, 0)"},
+{"el":"div.layer.l-compact.timer","x":235,"y":0,"w":170,"h":30},
+{"el":"div.side","x":235,"y":6,"w":22,"h":18},
+{"el":"svg","x":239,"y":6,"w":18,"h":18,"color":"rgb(255, 159, 10)","stroke":"1.9px","svg":"<circle cx=\"12\" cy=\"13\" r=\"8\"></circle><path d=\"M12 9v4l2 2M"},
+{"el":"div.side","x":347.288,"y":6.2,"w":43.713,"h":17.6},
+{"el":"span#c-time.c-time","x":347.288,"y":6.2,"w":43.713,"h":17.6,"text":"1:30:00","tx":[347.288,6.2,43.712,17.6],"font":"\"SF Pro Display\", \"Segoe UI Variable Dis | 13.5px | 600 | normal | tabular-nums","color":"rgb(255, 159, 10)"},
+{"el":"div.sc","x":235,"y":0,"w":170,"h":30}]

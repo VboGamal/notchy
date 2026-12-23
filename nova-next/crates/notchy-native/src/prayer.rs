@@ -143,20 +143,26 @@ fn left(ms: f64) -> String {
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
 }
 
-/// The alert's soft descending bell (renderer.js playTones): three sines, each fading out.
+/// The alert's soft descending bell.
 pub fn chime() {
-    std::thread::spawn(|| {
+    play(&[(0.0, 784.0), (0.35, 659.0), (0.7, 523.0)], 0.18, 0.03, 1.4);
+}
+
+/// Sines that each fade out, (start, pitch) (renderer.js playTones).
+pub fn play(notes: &'static [(f32, f32)], peak: f32, attack: f32, decay: f32) {
+    std::thread::spawn(move || {
         use windows::Win32::Media::Audio::*;
         const RATE: f32 = 44100.0;
         let tone = |t: f32, f: f32| {
             let ramp = |a: f32, b: f32, k: f32| a * (b / a).powf(k);
-            let g = if t < 0.0 || t > 1.4 { 0.0 } else if t < 0.03 { ramp(0.0001, 0.18, t / 0.03) } else { ramp(0.18, 0.0001, (t - 0.03) / 1.37) };
+            let g = if t < 0.0 || t > decay { 0.0 } else if t < attack { ramp(0.0001, peak, t / attack) } else { ramp(peak, 0.0001, (t - attack) / (decay - attack)) };
             g * (std::f32::consts::TAU * f * t).sin()
         };
-        let pcm: Vec<u8> = (0..(2.15 * RATE) as u32)
+        let last = notes.last().map_or(0.0, |n| n.0);
+        let pcm: Vec<u8> = (0..((last + decay + 0.05) * RATE) as u32)
             .flat_map(|i| {
                 let t = i as f32 / RATE;
-                ((tone(t, 784.0) + tone(t - 0.35, 659.0) + tone(t - 0.7, 523.0)) * 32767.0).to_le_bytes_i16()
+                (notes.iter().map(|(at, f)| tone(t - at, *f)).sum::<f32>() * 32767.0).to_le_bytes_i16()
             })
             .collect();
         let mut wav = Vec::with_capacity(44 + pcm.len());

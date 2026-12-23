@@ -1,7 +1,7 @@
 //! The same states as ref/ref.mjs, drawn here, against the page's own pictures.
 use windows::core::Result;
 
-use crate::{blur, card::{self, Card, Kind}, paint::*, prayer::{Row, State, View}, scene::*};
+use crate::{blur, card::{self, Card, Kind}, paint::*, prayer::{Row, State, View}, scene::*, timer::{self, Chip, Phase}};
 
 const K: f32 = 1.25;
 
@@ -64,7 +64,32 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
     }
     for (name, now, label, value) in [("toast-prayer", true, "حان الآن موعد صلاة العشاء", "6:24 PM"), ("toast-soon", false, "العصر بعد 10 دقائق", "2:43 PM")] {
         let fr = Frame { toast: Layer::IN, look: if now { Look::Alert } else { Look::Closed }, glow: now as u8 as f32, ..still(TOAST) };
-        states.push((name, fr, Facts { toast: Toast { now, label: label.into(), value: value.into() }, ..none.clone() }, true));
+        states.push((name, fr, Facts { toast: Toast { now, label: label.into(), value: value.into(), ..Default::default() }, ..none.clone() }, true));
+    }
+    // the timer: minutes, seconds left, running, phase
+    let looks = tab_looks(2);
+    let at = |min: f32, left: f32, running: bool, phase: Option<Phase>| timer::View { total: min * 60.0, left, part: if min > 0.0 { left / (min * 60.0) } else { 0.0 }, running, phase, chips: timer::chips(&[], timer::days(2026, 12, 23)), ..Default::default() };
+    let chip = |name: &str, big: &str, after, own| Chip { name: name.into(), big: big.into(), after, own, ..Default::default() };
+    let mut views = [
+        ("timer-empty", at(0.0, 0.0, false, None)),
+        ("timer-ready", at(25.0, 1500.0, false, None)),
+        ("timer-running", at(10.0, 437.0, true, None)),
+        ("timer-paused", at(10.0, 437.0, false, None)),
+        ("timer-long", at(120.0, 5400.0, true, None)),
+        ("timer-focus", at(25.0, 1031.0, true, Some(Phase::Focus))),
+        ("timer-break", at(5.0, 200.0, true, Some(Phase::Break))),
+        ("timer-countdowns", at(0.0, 0.0, false, None)),
+    ];
+    views[7].1.chips = vec![chip("Ramadan", "47", " days", None), chip("امتحان الفيزياء", "Tomorrow", "", Some(0)), chip("A trip with a long name", "23", " days", Some(1)), chip("Exam", "68", " days", Some(2))];
+    for (name, timer) in views {
+        let f = Facts { tab: 2, timer, ..none.clone() };
+        states.push((name, Frame { tabs: looks, thumb: Places::new(&kit, r, &f, &looks).thumb(2), ..opened(0.0) }, f, true));
+    }
+    for (name, v) in [("compact-timer", at(120.0, 5400.0, true, None)), ("compact-focus", at(25.0, 1031.0, true, Some(Phase::Focus))), ("compact-break", at(5.0, 200.0, true, Some(Phase::Break)))] {
+        states.push((name, Frame { compact: Layer::IN, ..still(COMPACT) }, Facts { timer: timer::View { notch: true, ..v }, ..none.clone() }, true));
+    }
+    for (name, label, value) in [("toast-done", "Timer Done", ""), ("toast-focus", "Focus 1 done", "Break 5 min")] {
+        states.push((name, Frame { toast: Layer::IN, ..still(TOAST) }, Facts { toast: Toast { done: true, label: label.into(), value: value.into(), ..Default::default() }, ..none.clone() }, true));
     }
     let mut cards = std::collections::HashMap::new();
     for (kind, short, long) in [(Kind::Ayah, "card-ayah-short", "card-ayah-long"), (Kind::Dhikr, "card-dhikr-short", "card-dhikr-long"), (Kind::Dua, "card-dua-short", "card-dua-long")] {
@@ -117,6 +142,21 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
         }
         kit.write_png(&format!("{out}/{name}.diff.png"), &Pixels { px: heat, ..ours })?;
         println!("{name:<16} {:>9.3} {max:>6} {far:>9}   {ms:.1} ms", sum as f64 / n.max(1) as f64);
+    }
+    // a second of the timer drawn over a still picture: the same as drawn whole
+    for tab in [true, false] {
+        let f = |left: f32| Facts { tab: 2, timer: timer::View { notch: !tab, ..at(10.0, left, true, None) }, ..none.clone() };
+        let fr = if tab { Frame { tabs: looks, ..opened(0.0) } } else { Frame { compact: Layer::IN, ..still(COMPACT) } };
+        let mut scene = Scene::new();
+        scene.set_glass(Some(glass.clone()));
+        let t = Touch::default();
+        scene.draw(&kit, &s, &fr, &f(437.0), &t)?;
+        let whole = s.pixels().to_vec();
+        scene.draw(&kit, &s, &fr, &f(598.0), &t)?;
+        let b = scene.timer_box(&fr);
+        let at = std::time::Instant::now();
+        scene.draw_in(&kit, &s, &fr, &f(437.0), &t, Some(b))?;
+        println!("the timer's box alone: {:.1} ms, {} bytes off", at.elapsed().as_secs_f32() * 1000.0, whole.iter().zip(s.pixels()).filter(|(a, b)| a != b).count());
     }
     speed(&kit, &s, &glass, &art)
 }

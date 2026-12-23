@@ -13,6 +13,7 @@ mod scene;
 mod shots;
 mod song;
 mod text;
+mod timer;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

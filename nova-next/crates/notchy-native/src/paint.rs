@@ -446,6 +446,15 @@ impl Surface {
             self.rt.Clear(Some(&D2D1_COLOR_F::default()));
         }
     }
+    /// Draws over the picture that is there, in this box only.
+    pub fn begin_in(&self, r: Rect) {
+        unsafe {
+            self.rt.BeginDraw();
+            self.rt.SetTransform(&Matrix3x2::identity());
+            self.rt.PushAxisAlignedClip(&self.snap_rect(r).d2d(), D2D1_ANTIALIAS_MODE_ALIASED);
+            self.rt.Clear(None);
+        }
+    }
     pub fn end(&self) -> Result<()> {
         unsafe {
             self.rt.EndDraw(None, None)?;
@@ -624,6 +633,36 @@ impl Surface {
             }
             self.rt.SetTransform(&was);
             self.rt.PopAxisAlignedClip();
+        }
+        Ok(())
+    }
+
+    /// Scales what follows about a point, on top of the transform already there, which is given back.
+    pub fn scale_about(&self, x: f32, y: f32, k: f32) -> Matrix3x2 {
+        let mut was = Matrix3x2::identity();
+        unsafe {
+            self.rt.GetTransform(&mut was);
+            self.rt.SetTransform(&(Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: x - x * k, M32: y - y * k } * was));
+        }
+        was
+    }
+
+    /// A part of a circle's line, clockwise from its top, with round ends.
+    pub fn arc(&self, kit: &Kit, (cx, cy): (f32, f32), r: f32, width: f32, part: f32, c: Rgba) -> Result<()> {
+        unsafe {
+            let b = self.brush(c)?;
+            if part >= 0.9999 {
+                self.rt.DrawEllipse(&D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy }, radiusX: r, radiusY: r }, &b, width, None);
+                return Ok(());
+            }
+            let (sin, cos) = (part.max(1e-4) * std::f32::consts::TAU).sin_cos();
+            let g = kit.d2d.CreatePathGeometry()?;
+            let s = g.Open()?;
+            s.BeginFigure(Vector2 { X: cx, Y: cy - r }, D2D1_FIGURE_BEGIN_HOLLOW);
+            s.AddArc(&D2D1_ARC_SEGMENT { point: Vector2 { X: cx + r * sin, Y: cy - r * cos }, size: D2D_SIZE_F { width: r, height: r }, rotationAngle: 0.0, sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE, arcSize: if part > 0.5 { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL } });
+            s.EndFigure(D2D1_FIGURE_END_OPEN);
+            s.Close()?;
+            self.rt.DrawGeometry(&g, &b, width, &kit.round);
         }
         Ok(())
     }

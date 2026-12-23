@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 
 // With a third argument "motion" it writes only motion.txt: the island's values moment by moment while
 // it opens, closes, and closes again before it has opened (app.rs tests against it). "prayer": only the
-// Prayer tab, its alerts and the reminder cards. "tabs": only tabs.txt, a tab switch as it runs.
+// Prayer tab, its alerts and the reminder cards. "timer": only the timer. "tabs": only tabs.txt, a tab switch as it runs.
 const [pages, out, only] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
 const BW = 213, BH = 120;
@@ -215,6 +215,31 @@ async function prayer() {
     await shot(name);
   }
 }
+// the Timer tab, the notch while it runs, its end, and countdowns (made-up ones)
+async function timer() {
+  const open = `selectTab('timer'); fire('onHover', true);`;
+  const run = (min, left, phase, on = true) => `setTimer(${min}, ${phase ? `'${phase}'` : null}); Object.assign(state.timer, { remaining: ${left}, endAt: Date.now() + ${left} * 1000, running: ${on} }); drawTimer(); render();`;
+  await fresh(); await js(open); await shot('timer-empty');
+  await js(run(25, 1500, null, false)); await shot('timer-ready');
+  await js(run(10, 437, null)); await shot('timer-running');
+  await js(run(10, 437, null, false)); await shot('timer-paused');
+  await js(run(120, 5400, null)); await shot('timer-long');
+  await js(run(25, 1031, 'focus')); await shot('timer-focus');
+  await js(run(5, 200, 'break')); await shot('timer-break');
+  await js(`fire('onHover', false)`); await shot('compact-break');
+  await js(run(25, 1031, 'focus')); await shot('compact-focus');
+  await js(run(120, 5400, null)); await shot('compact-timer');
+  await js(`document.getElementById('tm-reset').click(); showToast('done', 'Timer Done', '', 0, 30000)`); await shot('toast-done');
+  await js(`showToast('done', 'Focus 1 done', 'Break 5 min', 0, 30000)`); await shot('toast-focus');
+  await js(`localStorage.setItem('my-countdowns', JSON.stringify([{ name: 'امتحان الفيزياء', date: '2026-12-24' }, { name: 'A trip with a long name', date: '2027-01-15' }, { name: 'Exam', date: '2027-03-01' }]))`);
+  await fresh(); await js(open); await shot('timer-countdowns');
+  await js(`localStorage.removeItem('my-countdowns')`);
+}
+if (only === 'timer') {
+  await timer();
+  ws.close(); edge.kill(); server.close();
+  process.exit(0);
+}
 if (only === 'prayer') {
   await prayer();
   ws.close(); edge.kill(); server.close();
@@ -248,6 +273,7 @@ await js(`fire('onHover', false)`);
 await js(`fire('onAnchor', { x: 320, y: 0, docked: true, vertical: false, side: 'right', addr: 'line' })`);
 await shot('line');
 await prayer();
+await timer();
 
 ws.close(); edge.kill(); server.close();
 process.exit(0);

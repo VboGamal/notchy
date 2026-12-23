@@ -19,7 +19,7 @@ use windows::{
     },
 };
 
-use crate::{blur, card, card::Card, grab, motion::*, paint::*, prayer, prayer::Prayer, scene::*, song, song::Song};
+use crate::{blur, card, card::Card, grab, motion::*, paint::*, prayer, prayer::Prayer, scene::*, song, song::Song, timer::{self, Done, Timer}};
 
 const HOVER_INTENT: Duration = Duration::from_millis(280);
 const LINE_INTENT: Duration = Duration::from_millis(2000);
@@ -30,7 +30,7 @@ const TAB_BAND: f32 = 56.0;
 const WAVE_STEP: Duration = Duration::from_millis(16);
 const WAKE: u32 = WM_APP; // something is waiting in the channel
 const MOVED: u32 = WM_APP + 1; // the displays changed
-const TRY: u32 = WM_APP + 2; // hidden runs only: 1 a card now, 2 a prayer's alert now, 3 the next tab
+const TRY: u32 = WM_APP + 2; // hidden runs only: 1 a card now, 2 a prayer's alert now, 3 to 9 a tab, 10 the timer ends in lParam ms
 
 enum Event {
     System(String),
@@ -53,6 +53,27 @@ enum Mode {
     Toast,
     Card,
     Open,
+}
+
+/// A timer's end that can't be missed: again and again until the island is pressed.
+struct Alarm {
+    until: Instant,
+    next: Instant,
+    /// focus ends with a softer sound
+    soft: bool,
+}
+const ALARM: Duration = Duration::from_secs(30);
+const ALARM_EVERY: Duration = Duration::from_secs(2);
+const SHAKE: f32 = 0.9;
+
+/// How far the island is shaken aside after `t` seconds: twice .45s, eased between each stop.
+fn shake(t: f32) -> f32 {
+    if !(0.0..SHAKE).contains(&t) {
+        return 0.0;
+    }
+    let p = (t / 0.45).fract();
+    let (from, to, k) = if p < 0.25 { (0.0, -6.0, p * 4.0) } else if p < 0.75 { (-6.0, 6.0, p * 2.0 - 0.5) } else { (6.0, 0.0, p * 4.0 - 3.0) };
+    from + (to - from) * bezier([0.0, 0.0, 0.58, 1.0], k)
 }
 
 /// When step() has something to draw again.
@@ -119,13 +140,15 @@ struct Moves {
     art: Anim,
     art_glow: Anim,
     gear: Anim,
+    /// the timer's ring, on its way after a press
+    ring: Anim,
     hover: [Anim; TARGETS],
     press: [Anim; TARGETS],
 }
 impl Moves {
     fn new() -> Moves {
         let z = Anim::new(0.0);
-        Moves { w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, hover: [z; TARGETS], press: [z; TARGETS] }
+        Moves { w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, ring: z, hover: [z; TARGETS], press: [z; TARGETS] }
     }
     /// Where everything goes for this mode (style.css's transitions).
     fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, tall: f32, alert: bool) {
@@ -172,7 +195,7 @@ impl Moves {
         self.view.go(now, 1.0, 0.38, 0.0, SPRING);
     }
     fn moving(&self, now: Instant) -> bool {
-        [self.w, self.h, self.r, self.shadow, self.tint, self.edge, self.glow, self.art, self.art_glow, self.gear, self.carded, self.view]
+        [self.w, self.h, self.r, self.shadow, self.tint, self.edge, self.glow, self.art, self.art_glow, self.gear, self.ring, self.carded, self.view]
             .iter()
             .chain(self.tabs.iter().flatten())
             .chain(&self.thumb)
@@ -276,6 +299,11 @@ struct App {
     /// when the prayer times were last looked at, ms since 1970
     looked: f64,
     toast_until: Option<Instant>,
+    timer: Timer,
+    alarm: Option<Alarm>,
+    shaken: Option<Instant>,
+    /// the user's own days counted down to
+    days: Vec<timer::Day>,
     /// the reminders still to come before any is repeated
     bag: Vec<card::Item>,
     /// when the next one is due, ms since 1970
@@ -422,6 +450,7 @@ pub fn run(trial: Trial) -> Result<()> {
             hwnd, trial, times: Vec::new(), sent: Vec::new(), place, kit, s, scene: Scene::new(), m: Moves::new(), tx, system, glass,
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, front: 0, shown: false,
+            days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None,
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
@@ -470,6 +499,7 @@ impl App {
                 self.second(now)?;
             }
             self.count_down(now);
+            self.run_timer(now);
             if self.out_at.is_some_and(|t| now - t >= HOVER_OUT) {
                 (self.out_at, self.hover) = (None, false);
             }
@@ -491,6 +521,13 @@ impl App {
             }
             if let Some(t) = self.out_at {
                 until = until.min(t + HOVER_OUT);
+            }
+            if let Some(e) = self.timer.end {
+                // the next second it shows
+                until = until.min(e).min(now + Duration::from_secs_f32(self.timer.left(now).fract() + 0.001));
+            }
+            if let Some(a) = &self.alarm {
+                until = until.min(a.next).min(a.until);
             }
             if due == Due::Wave {
                 until = until.min(self.drawn_at + WAVE_STEP);
@@ -520,13 +557,13 @@ impl App {
                     if !self.trial.hidden {
                         prayer::chime();
                     }
-                    self.toast(now, Toast { now: true, label: format!("حان الآن موعد صلاة {name}"), value: at }, 9000);
+                    self.toast(now, Toast { now: true, stays: true, done: false, label: format!("حان الآن موعد صلاة {name}"), value: at }, 9000);
                 }
-                Some(prayer::Call::Soon(name, at)) => self.toast(now, Toast { now: false, label: format!("{name} بعد 10 دقائق"), value: at }, 5000),
+                Some(prayer::Call::Soon(name, at)) => self.toast(now, Toast { label: format!("{name} بعد 10 دقائق"), value: at, ..Default::default() }, 5000),
                 None => {}
             }
         }
-        if ms >= self.remind_at && self.card.is_none() && self.features.bool("reminders") && !self.quiet() && self.shown && self.mode < Mode::Toast {
+        if ms >= self.remind_at && self.card.is_none() && self.features.bool("reminders") && !self.timer.focusing() && !self.quiet() && self.shown && self.mode < Mode::Toast {
             // the glass first, so the card doesn't come up without it
             if self.recording || self.glass_at.is_some_and(|t| !self.glass_asked && now - t < Duration::from_millis(1500)) {
                 self.show_card(now)?;
@@ -537,8 +574,17 @@ impl App {
         Ok(())
     }
 
-    /// The Prayer tab's words, worked out only while they are seen.
+    /// The Prayer tab's words and the Timer tab's days, worked out only while they are seen.
     fn show_times(&mut self) {
+        if self.facts.tab == 2 && self.mode == Mode::Open {
+            let t = unsafe { GetLocalTime() };
+            let chips = timer::chips(&self.days, timer::days(t.wYear as i64, t.wMonth as i64, t.wDay as i64));
+            let v = &mut self.facts.timer;
+            if chips != v.chips {
+                v.scroll = v.scroll.min(chips.len().saturating_sub(3));
+                (v.chips, self.dirty) = (chips, true);
+            }
+        }
         if self.facts.tab == 1 && self.mode == Mode::Open {
             let v = self.prayer.as_ref().map(|p| p.view(now_ms(), self.features.bool("slidePrayer")));
             if v != self.facts.prayer {
@@ -548,8 +594,82 @@ impl App {
     }
 
     fn toast(&mut self, now: Instant, t: Toast, ms: u64) {
+        if self.trial.hidden {
+            self.sent.push(format!("toast {} / {}", t.label, t.value));
+        }
         (self.facts.toast, self.dirty) = (t, true);
         self.toast_until = Some(now + Duration::from_millis(ms));
+    }
+
+    // ---- the timer ----
+    /// Focus, break and long break, in minutes.
+    fn lengths(&self) -> timer::Lengths {
+        [("focusMin", 25.0), ("breakMin", 5.0), ("longBreakMin", 15.0)].map(|(k, d)| self.features.get()[k].as_f64().filter(|v| *v > 0.0).unwrap_or(d) as f32)
+    }
+
+    /// Something happens to the timer: its ring goes to the new place in .3s.
+    fn change<T>(&mut self, now: Instant, f: impl FnOnce(&mut Timer, timer::Lengths) -> T) -> T {
+        self.take_timer(now);
+        let len = self.lengths();
+        self.m.ring = Anim::new(self.facts.timer.part);
+        let done = f(&mut self.timer, len);
+        self.m.ring.go(now, self.part(now), 0.3, 0.0, [0.0, 0.0, 1.0, 1.0]);
+        self.dirty = true;
+        if self.trial.hidden {
+            let t = &self.timer;
+            self.sent.push(format!("timer {:.0} of {:.0} running {} {:?}", t.left(now), t.total, t.end.is_some(), t.phase));
+        }
+        done
+    }
+
+    fn part(&self, now: Instant) -> f32 {
+        if self.timer.total > 0.0 { self.timer.left(now) / self.timer.total } else { 0.0 }
+    }
+
+    /// The timer as it is now, to what is drawn.
+    fn take_timer(&mut self, now: Instant) {
+        let part = if self.m.ring.moving(now) { self.m.ring.get(now) } else { self.part(now) };
+        let (v, t) = (&mut self.facts.timer, &self.timer);
+        (v.total, v.left, v.part, v.running, v.phase, v.round) = (t.total, t.left(now), part, t.end.is_some(), t.phase, t.round);
+    }
+
+    /// The timer's end, and the alarm it leaves.
+    /// shortcut: the page's sparkles after a focus are left out (switched off in the settings), until Settings is brought over
+    fn run_timer(&mut self, now: Instant) {
+        if self.timer.end.is_some_and(|e| now >= e) {
+            if let Some(done) = self.change(now, |t, len| t.tick(now, len)) {
+                let (label, value, ms) = match done {
+                    Done::Focus(min) => (format!("Focus {} done", self.timer.round), format!("Break {min:.0} min"), 4500),
+                    Done::Break => ("Break over".into(), "Focus".into(), 30_000),
+                    Done::Plain => ("Timer Done".into(), String::new(), 30_000),
+                };
+                self.toast(now, Toast { done: true, stays: done == Done::Break, label, value, now: false }, ms);
+                self.alarm = Some(Alarm { until: now + ALARM, next: now, soft: matches!(done, Done::Focus(_)) });
+            }
+        }
+        let Some(a) = &mut self.alarm else { return };
+        if now >= a.until {
+            self.stop_alarm();
+        } else if now >= a.next {
+            a.next = now + ALARM_EVERY;
+            let soft = a.soft;
+            self.shaken = Some(now);
+            if self.trial.hidden {
+                self.sent.push(format!("alarm {}", if soft { "soft" } else { "loud" }));
+            } else if soft {
+                prayer::play(&[(0.0, 784.0), (0.2, 988.0)], 0.2, 0.02, 0.6);
+            } else {
+                prayer::play(&[(0.0, 880.0), (0.22, 1108.0), (0.44, 1318.0)], 0.25, 0.02, 0.35);
+            }
+        }
+    }
+
+    /// Touched, or long enough: quiet, still, and the words that said so go too.
+    fn stop_alarm(&mut self) {
+        (self.alarm, self.shaken, self.dirty) = (None, None, true);
+        if self.facts.toast.done {
+            self.toast_until = None;
+        }
     }
 
     /// Quiet hours may go past midnight.
@@ -739,7 +859,7 @@ impl App {
         };
         if now != self.facts.lyric.as_deref() {
             self.facts.lyric = now.map(String::from);
-            self.dirty |= self.mode == Mode::Open;
+            self.dirty |= self.mode == Mode::Open && self.facts.tab == 0;
         }
     }
 
@@ -779,7 +899,7 @@ impl App {
         let (fx, fy) = ((r.x - x).max(x - r.x - r.w).max(0.0), (r.y - y).max(y - r.y - r.h).max(0.0));
         self.far = fx.hypot(fy) > 400.0;
         // an alert or a card is there to be clicked: it takes the mouse at once
-        let clickable = self.mode == Mode::Card || (self.mode == Mode::Toast && self.facts.toast.now);
+        let clickable = self.mode == Mode::Card || (self.mode == Mode::Toast && self.facts.toast.stays);
         let pad = if self.active { 8.0 } else if self.is_line() { 6.0 } else { 2.0 };
         if fx > pad || fy > pad || self.trial.hidden {
             self.inside = None;
@@ -858,6 +978,9 @@ impl App {
 
     fn input(&mut self, m: &MSG) -> Result<()> {
         let now = Instant::now();
+        if m.message == WM_LBUTTONDOWN && self.alarm.is_some() {
+            self.stop_alarm();
+        }
         let at = || ((m.lParam.0 & 0xffff) as i16 as f32 / self.place.k, (m.lParam.0 >> 16 & 0xffff) as i16 as f32 / self.place.k);
         match m.message {
             WM_MOUSEMOVE if self.active => {
@@ -900,6 +1023,13 @@ impl App {
                     self.click(now, down.unwrap());
                 }
             }
+            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == 2 && self.facts.timer.chips.len() > 3 && over_days(self.cursor().0, self.cursor().1) => {
+                // a day a notch, as the page's row settles
+                let v = &mut self.facts.timer;
+                let down = ((m.wParam.0 >> 16) as i16) < 0;
+                v.scroll = if down { (v.scroll + 1).min(v.chips.len() - 3) } else { v.scroll.saturating_sub(1) };
+                self.dirty = true;
+            }
             WM_MOUSEWHEEL if self.active => {
                 // one notch is 3%
                 let step = ((m.wParam.0 >> 16) as i16 as f32 / 120.0 * 0.03).clamp(-0.05, 0.05);
@@ -918,8 +1048,11 @@ impl App {
                     self.ask_glass(now);
                     self.show_card(now)?;
                 }
-                2 => self.toast(now, Toast { now: true, label: "حان الآن موعد صلاة العشاء".into(), value: "6:24 PM".into() }, 1500),
-                _ => self.select(now, 1 - self.facts.tab),
+                2 => self.toast(now, Toast { now: true, stays: true, done: false, label: "حان الآن موعد صلاة العشاء".into(), value: "6:24 PM".into() }, 1500),
+                10 => {
+                    self.change(now, |t, _| t.end = t.end.map(|_| now + Duration::from_millis(m.lParam.0 as u64)));
+                }
+                n => self.select(now, n - 3),
             },
             MOVED => {
                 self.place = Place::main_display();
@@ -964,7 +1097,18 @@ impl App {
                 self.play_lock = Some((self.song.playing, now + Duration::from_millis(1800)));
                 self.take_song();
             }
-            Target::Tab(i) if i < 2 => self.select(now, i),
+            Target::Tab(i) if i < 3 => self.select(now, i),
+            Target::Preset(i) => self.change(now, |t, _| t.set(PRESETS[i] as f32, None)),
+            Target::Focus => self.change(now, |t, len| t.focus(now, len)),
+            Target::Reset => self.change(now, |t, _| *t = Timer::default()),
+            Target::Minus => self.change(now, |t, _| t.step(now, false)),
+            Target::Plus => self.change(now, |t, _| t.step(now, true)),
+            Target::Start => self.change(now, |t, _| t.toggle(now)),
+            Target::Drop(i) if i < self.days.len() => {
+                self.days.remove(i);
+                timer::save(&self.dir, &self.days);
+                self.show_times();
+            }
             Target::Bell => {
                 self.facts.alerts = !self.facts.alerts;
                 self.features.set(&json!({ "prayerAlerts": self.facts.alerts }));
@@ -980,7 +1124,7 @@ impl App {
                 }
                 (self.facts.copied, self.copied_until, self.dirty) = (true, Some(now + Duration::from_millis(1600)), true);
             }
-            // the other tabs, Settings and the mini player are the next pieces
+            // the other tabs, Settings, the mini player and a new day's form are the next pieces
             _ => {}
         }
     }
@@ -1017,7 +1161,8 @@ impl App {
     fn set_mode(&mut self, now: Instant) {
         // renderer.js currentMode: an alert and a card stay under the cursor, to be clicked and read
         let toast = self.toast_until.is_some();
-        let next = if !self.pinned && toast && (self.facts.toast.now || self.card.is_some()) {
+        let timing = self.timer.active();
+        let next = if !self.pinned && toast && (self.facts.toast.stays || self.card.is_some()) {
             Mode::Toast
         } else if !self.pinned && self.card.is_some() {
             Mode::Card
@@ -1025,7 +1170,7 @@ impl App {
             Mode::Open
         } else if toast {
             Mode::Toast
-        } else if self.song.has && self.song.playing && !self.song.front {
+        } else if timing || (self.song.has && self.song.playing && !self.song.front) {
             Mode::Compact
         } else {
             Mode::Idle
@@ -1035,6 +1180,9 @@ impl App {
             self.mode = next;
             self.dirty = true;
             self.show_times();
+        }
+        if next == Mode::Compact && self.facts.timer.notch != timing {
+            (self.facts.timer.notch, self.dirty) = (timing, true);
         }
         self.m.shape(now, next, self.shrinking, self.is_line(), self.song.has, self.card_h, self.facts.toast.now);
     }
@@ -1062,16 +1210,25 @@ impl App {
             }
             return Ok(Due::Later);
         }
-        let moving = self.m.moving(now) || self.fade > 0;
+        self.take_timer(now);
+        let shaken = self.shaken.map_or(0.0, |t| shake((now - t).as_secs_f32()));
+        if self.shaken.is_some_and(|t| (now - t).as_secs_f32() >= SHAKE) {
+            (self.shaken, self.dirty) = (None, true);
+        }
+        let moving = self.m.moving(now) || self.fade > 0 || self.shaken.is_some();
         // the bar and its times move on their own
         self.facts.pos = match self.seek {
             Some(v) => v * self.song.dur,
             None => self.song.now(self.song_at),
         };
-        let bar = if self.mode == Mode::Open && self.facts.tab == 0 && self.song.dur > 0.0 { (self.facts.pos as u32, (self.facts.pos / self.song.dur * 244.0 * self.place.k).round() as i32) } else { (0, 0) };
+        let bar = if self.mode == Mode::Open && self.facts.tab == 0 && self.song.dur > 0.0 { (self.facts.pos as u32, (self.facts.pos / self.song.dur * 244.0 * self.place.k).round() as i32) } else if self.timer.active() && (self.mode == Mode::Compact || (self.mode == Mode::Open && self.facts.tab == 2)) {
+            // its seconds, and its ring by half pixels
+            let v = &self.facts.timer;
+            (v.left.ceil() as u32, if self.mode == Mode::Open { (v.part * 707.0 * self.place.k) as i32 } else { 0 })
+        } else { (0, 0) };
         let wave = match self.mode {
             Mode::Card => !self.facts.paused,
-            Mode::Compact => !self.is_line(),
+            Mode::Compact => !self.is_line() && !self.facts.timer.notch,
             Mode::Open => self.song.playing && self.facts.tab == 0,
             _ => false,
         };
@@ -1099,9 +1256,21 @@ impl App {
             self.m.thumb[0].go(now, to.0, 0.42, 0.0, SPRING);
             self.m.thumb[1].go(now, to.1, 0.42, 0.0, SPRING);
         }
-        let fr = Frame { left: if moving || !wave { self.time_left() } else { None }, ..self.frame(now, if moving { Some(self.clock(now)) } else { None }) };
+        let fr = Frame { cx: WIN_W / 2.0 + shaken, left: if moving || !wave { self.time_left() } else { None }, ..self.frame(now, if moving { Some(self.clock(now)) } else { None }) };
         let t = Touch { hover: self.m.hover.map(|a| a.get(now)), press: self.m.press.map(|a| a.get(now)) };
-        self.scene.draw(&self.kit, &self.s, &fr, &self.facts, &t)?;
+        // a second of the timer in a still picture: only its own box, in the picture and on the screen
+        let still = !moving && self.shown && !self.dirty && !wave && self.timer.active();
+        let only = still.then(|| self.scene.timer_box(&fr));
+        self.scene.draw_in(&self.kit, &self.s, &fr, &self.facts, &t, only)?;
+        if let Some(b) = only {
+            (self.drawn_bar, self.drawn_at) = (bar, now);
+            let k = self.place.k;
+            self.put(Some(RECT { left: (b.x * k) as i32 - 1, top: (b.y * k) as i32, right: ((b.x + b.w) * k) as i32 + 2, bottom: ((b.y + b.h) * k) as i32 + 2 }));
+            if self.trial.film.is_some() {
+                self.times.push(((now - self.start).as_secs_f32(), 0.0, now.elapsed().as_secs_f32() * 1000.0));
+            }
+            return Ok(Due::Later);
+        }
         self.under = None;
         if !moving {
             self.scene.settle(self.mode < Mode::Card);
@@ -1244,6 +1413,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shakes_twice() {
+        assert_eq!([-0.1, 0.0, 0.1125, 0.3375, 0.5625, 0.9].map(|t| shake(t).round()), [0.0, 0.0, -6.0, 6.0, -6.0, 0.0]);
+    }
 
     /// The page's own values while it opens, closes and turns back half way (ref.mjs motion).
     #[test]

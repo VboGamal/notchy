@@ -4,7 +4,7 @@
 use windows::{core::Result, Win32::Graphics::Direct2D::ID2D1Bitmap};
 use windows_numerics::{Matrix3x2, Vector2};
 
-use crate::{blur, card, card::Card, paint::*, prayer};
+use crate::{blur, card, card::Card, paint::*, prayer, timer::{self, Phase}};
 
 pub const WIN_W: f32 = 640.0;
 pub const WIN_H: f32 = 360.0;
@@ -25,6 +25,9 @@ const PLAY_INK: Rgba = Rgba(16.0, 32.0, 27.0, 1.0);
 pub const TINT_CLOSED: Rgba = Rgba(0.0, 0.0, 0.0, 1.0);
 pub const TINT_OPEN: Rgba = Rgba(16.0, 18.0, 30.0, 0.52);
 pub const TINT_CARD: Rgba = Rgba(10.0, 10.0, 16.0, 0.64);
+const ORANGE: Rgba = Rgba(255.0, 159.0, 10.0, 1.0);
+const RED: Rgba = Rgba(255.0, 107.0, 107.0, 1.0); // focus
+const GREEN: Rgba = Rgba(48.0, 209.0, 88.0, 1.0);
 const GOLD: Rgba = Rgba(255.0, 212.0, 121.0, 1.0);
 const fn white(a: f32) -> Rgba {
     Rgba(255.0, 255.0, 255.0, a)
@@ -54,6 +57,9 @@ const BELL: &[&str] = &["M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 
 const BELL_OFF: &[&str] = &["M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0", "M3 3l18 18"];
 const COPY: &[&str] = &["M10.5 8h7a2.5 2.5 0 0 1 2.5 2.5v7a2.5 2.5 0 0 1-2.5 2.5h-7a2.5 2.5 0 0 1-2.5-2.5v-7a2.5 2.5 0 0 1 2.5-2.5Z", "M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"];
 const TICK: &[&str] = &["m5 12.5 4.5 4.5L19 7"];
+const FOCUS: &[&str] = &["M20 13a8 8 0 1 1-16 0a8 8 0 1 1 16 0Z", "M12 9v4M9 2h6"];
+const RESET: &[&str] = &["M3 12a9 9 0 1 0 3-6.7L3 8", "M3 3v5h5"];
+const PLUS: &[&str] = &["M12 5v14M5 12h14"];
 const CROSS: &[&str] = &["M18 6 6 18M6 6l12 12"];
 // the prayer card's moon: a 90 px circle less the same circle 14 px up and to the left (104 px box)
 const CRESCENT: &[&str] = &["M19.1633 4.8367A10.3846 10.3846 0 1 1 4.8367 19.1633A10.3846 10.3846 0 0 0 19.1633 4.8367Z"];
@@ -141,6 +147,7 @@ pub struct Facts {
     /// None: the times are not known yet
     pub prayer: Option<prayer::View>,
     pub alerts: bool,
+    pub timer: timer::View,
     pub toast: Toast,
     /// the card's text was just copied
     pub copied: bool,
@@ -148,10 +155,13 @@ pub struct Facts {
     pub paused: bool,
 }
 
-/// A prayer's alert in the notch: at its time (gold), or before it.
+/// An alert in the notch: a prayer's at its time (gold) or before it, or the timer's end.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Toast {
     pub now: bool,
+    pub done: bool,
+    /// it stays under the cursor
+    pub stays: bool,
     pub label: String,
     pub value: String,
 }
@@ -183,7 +193,7 @@ pub struct Touch {
     pub hover: [f32; TARGETS],
     pub press: [f32; TARGETS],
 }
-pub const TARGETS: usize = 16;
+pub const TARGETS: usize = 32;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
     Tab(usize), // 0 Media .. 6 Clipboard
@@ -196,6 +206,15 @@ pub enum Target {
     Bell,
     Copy,
     Close,
+    Preset(usize),
+    Focus,
+    Reset,
+    Minus,
+    Plus,
+    Start,
+    Add,
+    /// one of the user's own days
+    Drop(usize),
 }
 impl Target {
     pub fn index(self) -> usize {
@@ -210,6 +229,15 @@ impl Target {
             Target::Bell => 13,
             Target::Copy => 14,
             Target::Close => 15,
+            Target::Preset(i) => 16 + i,
+            Target::Focus => 20,
+            Target::Reset => 21,
+            Target::Minus => 22,
+            Target::Plus => 23,
+            Target::Start => 24,
+            Target::Add => 25,
+            // no more than four are in sight at once
+            Target::Drop(i) => 26 + i % 6,
         }
     }
 }
@@ -300,6 +328,8 @@ pub struct Places {
     ctl: [Rect; 3],
     /// Ramadan's words in the Prayer tab, line by line
     ramadan: Vec<String>,
+    /// the Timer tab's buttons, once it is open
+    presets: Vec<(Target, Rect)>,
 }
 
 const TIME: Font = Font { size: 14.0, weight: 600, spacing: 0.0, tabular: true };
@@ -354,6 +384,7 @@ impl Places {
         let c = progress + 26.0;
         let cx = bx + bw / 2.0;
         Places {
+            presets: if f.tab == 2 { timer_parts(kit, r) } else { vec![] },
             tabs,
             seg,
             gear,
@@ -397,6 +428,10 @@ impl Places {
         if f.tab == 1 {
             return (f.prayer.is_some() && self.bell().has(x, y)).then_some(Target::Bell);
         }
+        if f.tab == 2 {
+            let r = Rect::new(self.art.x - 16.0, 0.0, OPEN.0, OPEN.1);
+            return timer_hit(&self.presets, r, &f.timer, x, y);
+        }
         if !f.has {
             return None;
         }
@@ -407,6 +442,56 @@ impl Places {
             return Some(Target::Seek);
         }
         [Target::Prev, Target::Toggle, Target::Next].into_iter().zip(self.ctl).find(|(_, r)| r.has(x, y)).map(|(t, _)| t)
+    }
+}
+
+pub const PRESETS: [u32; 4] = [1, 5, 10, 25];
+const PRESET: Font = Font { size: 14.0, weight: 600, spacing: 0.0, tabular: true };
+const CHIP: f32 = 101.988; // a third of the row, as the page rounds it
+
+/// The Timer tab's buttons: the presets and Focus, then Reset, -, + and Start, then the new day's +.
+fn timer_parts(kit: &Kit, r: Rect) -> Vec<(Target, Rect)> {
+    let (x, y) = (r.x + 162.0, 72.0 + (r.h - OPEN.1).max(54.0 - OPEN.1 + 16.0) / 2.0);
+    let focus = 44.0 + kit.measure("Focus", PRESET);
+    let w = (322.0 - focus - 24.0) / 4.0;
+    let mut v: Vec<_> = (0..4).map(|i| (Target::Preset(i), Rect::new(x + i as f32 * (w + 6.0), y, w, 34.0))).collect();
+    v.push((Target::Focus, Rect::new(x + 322.0 - focus, y, focus, 34.0)));
+    for (t, at, w) in [(Target::Reset, 0.0, 44.0), (Target::Minus, 50.0, 40.0), (Target::Plus, 96.0, 40.0), (Target::Start, 142.0, 180.0)] {
+        v.push((t, Rect::new(x + at, y + 44.0, w, 34.0)));
+    }
+    v.push((Target::Add, Rect::new(x + 296.0, y + 85.0, 26.0, 22.0)));
+    v
+}
+
+/// The days' row, and each day in it.
+fn days_row(r: Rect, v: &timer::View) -> (Rect, Vec<Rect>) {
+    let row = Rect::new(r.x + 162.0, 182.0 + (r.h - OPEN.1).max(54.0 - OPEN.1 + 16.0) / 2.0, 322.0, 44.0);
+    (row, (0..v.chips.len()).map(|i| Rect { x: row.x + (i as f32 - v.scroll as f32) * (CHIP + 8.0), w: CHIP, ..row }).collect())
+}
+
+/// Whether the mouse is over the days, which the wheel then moves.
+pub fn over_days(x: f32, y: f32) -> bool {
+    days_row(Rect::new((WIN_W - OPEN.0) / 2.0, 0.0, OPEN.0, OPEN.1), &timer::View::default()).0.has(x, y)
+}
+
+fn drop_button(chip: Rect) -> Rect {
+    Rect::new(chip.x + chip.w - 34.0, chip.y + 4.0, 30.0, 30.0)
+}
+
+fn timer_hit(parts: &[(Target, Rect)], r: Rect, v: &timer::View, x: f32, y: f32) -> Option<Target> {
+    if let Some((t, _)) = parts.iter().find(|(_, b)| b.has(x, y)) {
+        return Some(*t).filter(|t| *t != Target::Reset || v.total > 0.0);
+    }
+    let (row, chips) = days_row(r, v);
+    let (chip, _) = v.chips.iter().zip(chips).find(|(_, b)| row.has(x, y) && drop_button(*b).has(x, y))?;
+    chip.own.map(Target::Drop)
+}
+
+fn phase_color(p: Option<Phase>) -> Rgba {
+    match p {
+        Some(Phase::Focus) => RED,
+        Some(Phase::Break) => GREEN,
+        None => ORANGE,
     }
 }
 
@@ -482,12 +567,26 @@ impl Scene {
     }
 
     pub fn draw(&mut self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: &Touch) -> Result<()> {
+        self.draw_in(kit, s, fr, f, t, None)
+    }
+
+    /// What a running timer changes in a still picture.
+    pub fn timer_box(&self, fr: &Frame) -> Rect {
+        let r = fr.rect();
+        if fr.open == Layer::IN { Rect::new(r.x + 16.0, 85.0, 129.0, 129.0) } else { Rect::new(r.x + 100.0, 4.0, 60.0, 22.0) }
+    }
+
+    /// The picture, or only what is in the box only of it.
+    pub fn draw_in(&mut self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: &Touch, only: Option<Rect>) -> Result<()> {
         // the island stands on a whole device pixel, and everything in it is placed from there
         let r = Rect { x: s.snap(fr.rect().x), ..fr.rect() };
         let sr = s.snap_rect(fr.rect());
         // docked: the top corners are square, so the shape starts above the screen's edge
         let shape = Rect::new(sr.x, -60.0, sr.w, sr.h + 60.0);
-        s.begin();
+        match only {
+            Some(b) => s.begin_in(b),
+            None => s.begin(),
+        }
         self.shadows(kit, s, sr, shape, fr)?;
         if fr.is_line {
             s.fill(shape, fr.r, MINT.alpha(0.95))?;
@@ -541,6 +640,9 @@ impl Scene {
             s.transform(&Matrix3x2::identity());
         }
         s.pop();
+        if only.is_some() {
+            s.pop_box();
+        }
         s.end()
     }
 
@@ -646,6 +748,12 @@ impl Scene {
 
     /// Closed while a song plays: its cover and the wave.
     fn compact(&mut self, kit: &Kit, s: &Surface, r: Rect, fr: &Frame, f: &Facts) -> Result<()> {
+        if f.timer.notch {
+            let (c, font) = (phase_color(f.timer.phase), Font { size: 13.5, ..TIME });
+            let t = fmt(f.timer.left.ceil());
+            s.icon(kit, CLOCK, Rect::new(r.x + 4.0, r.y + r.h / 2.0 - 9.0, 18.0, 18.0), S, c)?;
+            return s.text(kit, &t, font, r.x + r.w - 14.0 - kit.measure(&t, font), r.y + (r.h - kit.line(font)) / 2.0, 0.0, 1000.0, false, c);
+        }
         let a = s.snap_rect(Rect::new(r.x + 10.0, r.y + r.h / 2.0 - 10.0, 20.0, 20.0));
         if !self.art.small.px.is_empty() {
             let [_, small, _] = self.arts(s, fr.compact != Layer::IN)?;
@@ -715,6 +823,9 @@ impl Scene {
     fn tab(&mut self, kit: &Kit, s: &Surface, r: Rect, p: &Places, fr: &Frame, f: &Facts, t: &Touch) -> Result<()> {
         if f.tab == 1 {
             return self.prayer(kit, s, r, p, f);
+        }
+        if f.tab == 2 {
+            return self.timer(kit, s, r, p, &f.timer, t);
         }
         if !f.has {
             return self.empty(kit, s, r);
@@ -868,12 +979,134 @@ impl Scene {
         self.to_right(kit, s, &v.foot, font(11.5, 400), right - 10.0, top + lines * 36.0 + 2.0, 0.0, DIM)
     }
 
-    /// A prayer's alert in the notch.
+    fn timer(&self, kit: &Kit, s: &Surface, r: Rect, p: &Places, v: &timer::View, t: &Touch) -> Result<()> {
+        let middle = |text: &str, f: Font, x: f32, y: f32, c: Rgba| s.text(kit, text, f, x - kit.measure(text, f) / 2.0, y, 0.0, 1000.0, false, c);
+        // the ring: 100 units drawn 128 px wide
+        let (row, chips) = days_row(r, v);
+        let ring = Rect::new(r.x + 16.0, s.snap(row.y - 97.0), 128.0, 128.0);
+        let (at, u) = (ring.center(), 1.28);
+        s.arc(kit, at, 44.0 * u, 6.0 * u, 1.0, ORANGE.alpha(0.16))?;
+        if v.part > 0.0 {
+            let c = phase_color(v.phase);
+            // drop-shadow(0 0 4px), cut off at the ring's own box as an svg is
+            let (n, box_) = ((128.0 * s.k).round() as i32, s.snap_rect(ring));
+            let glow = Surface::new(kit, n, n, s.k)?;
+            glow.begin();
+            glow.arc(kit, (64.0, 64.0), 44.0 * u, 6.0 * u, v.part, WHITE)?;
+            glow.end()?;
+            let mut a: Vec<f32> = glow.pixels().chunks_exact(4).map(|p| p[3] as f32).collect();
+            blur::blur::<1>(&mut a, n as usize, n as usize, 4.0 * u * s.k);
+            let a: Vec<u8> = a.iter().map(|v| (v + 0.5) as u8).collect();
+            s.stamp(&a, n as usize, n as usize, (box_.x * s.k, box_.y * s.k), ORANGE.alpha(0.55))?;
+            s.arc(kit, at, 44.0 * u, 6.0 * u, v.part, c)?;
+        }
+        middle(&fmt(v.left.ceil()), Font { size: 26.0, weight: 600, spacing: -0.52, tabular: true }, at.0, row.y - 57.9, ORANGE)?;
+        let state = match (v.running, v.phase) {
+            (true, Some(Phase::Focus)) => format!("Focus {}", v.round + 1),
+            (true, Some(Phase::Break)) => "Break".into(),
+            (true, None) => "Running".into(),
+            _ if v.total == 0.0 => "Pick a time".into(),
+            _ if v.left < v.total => "Paused".into(),
+            _ => "Ready".into(),
+        };
+        middle(&state, font(11.0, 400), at.0, row.y - 22.5, DIM)?;
+
+        for (target, b) in &p.presets {
+            let (h, press) = (t.hover[target.index()], t.press[target.index()]);
+            let small = matches!(target, Target::Preset(_) | Target::Focus);
+            let (x, y) = b.center();
+            let k = 1.0 - press * if small { 0.08 } else if *target == Target::Add { 0.0 } else { 0.06 };
+            let was = s.scale_about(x, y, k);
+            let box_ = s.snap_rect(*b);
+            let more = FILL_1.mix(white(0.14), h);
+            match *target {
+                Target::Preset(i) => {
+                    let on = v.total == PRESETS[i] as f32 * 60.0;
+                    s.fill(box_, 11.0, if on { ORANGE.alpha(0.22) } else { more })?;
+                    let (n, m) = (PRESETS[i].to_string(), Font { size: 11.0, weight: 500, ..PRESET });
+                    let w = kit.measure(&n, PRESET);
+                    let left = x - (w + 1.0 + kit.measure("m", m)) / 2.0;
+                    s.text(kit, &n, PRESET, left, b.y + 7.8, 0.0, 1000.0, false, if on { ORANGE } else { WHITE })?;
+                    s.text(kit, "m", m, left + w + 1.0, b.y + 11.0, 0.0, 1000.0, false, if on { ORANGE.alpha(0.7) } else { DIM })?;
+                }
+                Target::Focus => {
+                    let on = v.phase.is_some();
+                    let c = if on { Rgba(42.0, 8.0, 8.0, 1.0) } else { Rgba(255.0, 138.0, 138.0, 1.0) };
+                    s.fill(box_, 11.0, if on { RED } else { RED.alpha(0.16 + 0.10 * h) })?;
+                    s.icon(kit, FOCUS, Rect::new(b.x + 12.0, b.y + 9.5, 15.0, 15.0), S, c)?;
+                    s.text(kit, "Focus", PRESET, b.x + 32.0, b.y + 7.8, 0.0, 1000.0, false, c)?;
+                }
+                Target::Reset => {
+                    let c = if v.total > 0.0 { 1.0 } else { 0.38 };
+                    s.fill(box_, 17.0, more.alpha(c))?;
+                    s.icon(kit, RESET, Rect::new(b.x + 12.5, b.y + 7.5, 19.0, 19.0), S, white(c))?;
+                }
+                Target::Start => {
+                    s.fill(box_, 17.0, ORANGE.alpha(0.24 + 0.08 * h))?;
+                    let word = if v.running { "Pause" } else if v.left > 0.0 && v.left < v.total { "Resume" } else { "Start" };
+                    middle(word, font(15.0, 600), x, b.y + 7.0, ORANGE)?;
+                }
+                Target::Add => {
+                    s.fill(box_, 8.0, white(0.05 + 0.05 * h))?;
+                    s.ring(kit, box_, 8.0, box_.inset(1.0), 7.0, white(0.12))?;
+                    s.icon(kit, PLUS, Rect::new(b.x + 6.5, b.y + 4.5, 13.0, 13.0), S, SOFT.mix(WHITE, h))?;
+                }
+                _ => {
+                    s.fill(box_, 17.0, more)?;
+                    middle(if *target == Target::Plus { "+" } else { "−" }, font(19.0, 600), x, b.y + 4.2, WHITE)?;
+                }
+            }
+            if small {
+                s.ring(kit, box_, 11.0, box_.inset(0.5), 10.5, white(0.08))?;
+            }
+            s.transform(&was);
+        }
+
+        // the days counted down to
+        s.text(kit, "Countdowns", font(12.0, 500), row.x, row.y - 22.0, 0.0, 1000.0, false, SOFT)?;
+        s.push_box(row);
+        for (chip, b) in v.chips.iter().zip(chips).filter(|(_, b)| b.x < row.x + row.w && b.x + b.w > row.x) {
+            let box_ = s.snap_rect(b);
+            s.shadow(kit, box_, 13.0, false, Shadow { y: 6.0, blur: 18.0, spread: 0.0, color: Rgba(6.0, 8.0, 24.0, 0.22) })?;
+            s.linear(box_, 13.0, box_, 180.0, &[(0.0, white(0.13)), (1.0, white(0.06))])?;
+            s.push_clip(kit, box_, 13.0)?;
+            s.ring(kit, box_.inset(-4.0), 17.0, Rect { y: box_.y + 1.0, ..box_ }, 13.0, white(0.26))?;
+            s.pop();
+            s.ring(kit, box_, 13.0, box_.inset(1.0), 12.0, white(0.12))?;
+            let (name, f) = (&chip.name, font(12.0, 500));
+            if rtl(name) {
+                // the page lays it out from the left: what doesn't fit is lost from its start
+                let fits = |t: &String| kit.measure(t, f) <= b.w - 38.0;
+                let cut = || (1..).map_while(|i| name.char_indices().nth(i)).map(|(i, _)| format!("…{}", &name[i..])).find(fits);
+                let t = if fits(name) { name.clone() } else { cut().unwrap_or_default() };
+                self.to_right(kit, s, &t, f, b.x + 12.0 + kit.measure(&t, f), b.y + 2.0, 0.0, SOFT)?;
+            } else {
+                s.text(kit, name, f, b.x + 12.0, b.y + 2.0, 0.0, b.w - 38.0, false, SOFT)?;
+            }
+            let mut x = b.x + 12.0;
+            let (big, small) = (Font { size: 18.0, weight: 300, spacing: -0.3, tabular: false }, font(13.0, 400));
+            for (word, f, y, c) in [(chip.before, small, 22.8, SOFT), (chip.big.as_str(), big, 18.0, MINT), (chip.after, small, 22.8, SOFT)] {
+                if !word.is_empty() {
+                    s.text(kit, word, f, x, b.y + y, 0.0, 1000.0, false, c)?;
+                    x += kit.measure(word, f);
+                }
+            }
+            if let Some(i) = chip.own {
+                let (h, x) = (t.hover[Target::Drop(i).index()], drop_button(b));
+                s.fill(s.snap_rect(x), 15.0, FILL_1.alpha(h))?;
+                s.icon(kit, CROSS, x.inset(9.0), S, SOFT.mix(WHITE, h))?;
+            }
+        }
+        s.pop_box();
+        Ok(())
+    }
+
+    /// An alert in the notch.
     fn toast(&self, kit: &Kit, s: &Surface, r: Rect, t: &Toast) -> Result<()> {
         let f = Font { size: 13.0, ..TIME };
         let y = r.y + (r.h - kit.line(f)) / 2.0;
-        s.icon(kit, MOON, Rect::new(r.x + 14.0, r.y + r.h / 2.0 - 8.5, 17.0, 17.0), S, GOLD)?;
-        self.to_right(kit, s, &t.label, f, r.x + 38.0 + kit.measure(&t.label, f), y, 0.0, if t.now { GOLD } else { WHITE })?;
+        s.icon(kit, if t.done { BELL } else { MOON }, Rect::new(r.x + 14.0, r.y + r.h / 2.0 - 8.5, 17.0, 17.0), S, if t.done { ORANGE } else { GOLD })?;
+        self.to_right(kit, s, &t.label, f, r.x + 38.0 + kit.measure(&t.label, f), y, 0.0, if t.done { ORANGE } else if t.now { GOLD } else { WHITE })?;
         self.to_right(kit, s, &t.value, f, r.x + r.w - 14.0, y, 0.0, WHITE)
     }
 
