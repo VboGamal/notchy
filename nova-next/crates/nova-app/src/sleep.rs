@@ -34,7 +34,7 @@ const EARLY_MS: f64 = 20_000.0;
 /// Page events that only update what a sleeping page would show later: kept, they don't wake it.
 const QUIET: &[&str] = &[
     "stats", "weather", "network", "prayer", "location", "calendar", "news", "plugins", "plugin-progress", "apps", "shelf", "downloads", "dl-thumb", "clipboard",
-    "tasks", "features", "anchor", "backdrop", "near", "recording", "visibility", "saver", "general", "nova-dim", "update",
+    "tasks", "features", "anchor", "backdrop", "near", "recording", "visibility", "saver", "general", "nova-dim", "update", "gpu", "mic-muted",
 ];
 
 struct State {

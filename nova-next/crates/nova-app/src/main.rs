@@ -1029,6 +1029,7 @@ fn run() -> Result<(), String> {
                 banners::restore(&banners::home());
             }
             s.app_notify.start();
+            gpu_watch(s.bus.clone());
             // the desktop widgets, as Settings › Widgets left them (native: Direct2D, no WebView)
             crate::widgets::start(&app_rc);
             // tests: a sample notification from an app (by its AppUserModelId), to see the look
@@ -1242,4 +1243,44 @@ pub fn watch_page(page: &Rc<Page>) {
             }
         }
     });
+}
+
+/// my version: the graphics card's load and temperature every 10 s, from NVIDIA's own nvidia-smi
+/// (it comes with the driver; no admin, nothing installed). No NVIDIA card: nothing is sent.
+/// The CPU's temperature needs a driver with admin rights, so only its load shows (stats).
+fn gpu_watch(bus: bus::Bus) {
+    let exe = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\nvidia-smi.exe");
+    if !exe.exists() {
+        return;
+    }
+    std::thread::spawn(move || loop {
+        use std::os::windows::process::CommandExt;
+        let out = std::process::Command::new(&exe)
+            .args(["--query-gpu=name,temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits"])
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .output();
+        if let Some(v) = out.ok().and_then(|o| parse_gpu(&String::from_utf8_lossy(&o.stdout))) {
+            bus.event("gpu", v);
+        }
+        std::thread::sleep(Duration::from_secs(10));
+    });
+}
+
+/// "NVIDIA GeForce RTX 2070, 47, 3" to { name, temp, load }
+fn parse_gpu(line: &str) -> Option<Value> {
+    let mut p = line.lines().next()?.split(',').map(str::trim);
+    let name = p.next()?.to_string();
+    let temp: f64 = p.next()?.parse().ok()?;
+    let load: f64 = p.next()?.parse().ok()?;
+    Some(json!({ "name": name, "temp": temp, "load": load }))
+}
+
+#[cfg(test)]
+mod gpu_tests {
+    #[test]
+    fn reads_nvidia_smi() {
+        let v = super::parse_gpu("NVIDIA GeForce RTX 2070 with Max-Q Design, 47, 3\r\n").unwrap();
+        assert_eq!((v["temp"].as_f64(), v["load"].as_f64()), (Some(47.0), Some(3.0)));
+        assert!(super::parse_gpu("").is_none() && super::parse_gpu("x, [N/A], 3").is_none());
+    }
 }

@@ -49,6 +49,24 @@
     $('#cc-net').innerHTML = `↑ ${rate(s.tx)}${ping == null ? '' : `, <em data-grade="${grade}">${ping} ms</em>`}`;
   });
 
+  // the graphics card (nova-app gpu_watch: NVIDIA only), under the CPU; a toast when it runs hot
+  const gpu = document.createElement('div');
+  gpu.className = 'cc-sub';
+  gpu.id = 'cc-gpu';
+  gpu.hidden = true;
+  $('#cc-cpu > div').append(gpu);
+  const HOT = 85; // °C
+  let hotShown = 0;
+  bridge.onGpu?.((g) => {
+    if (!g) return;
+    gpu.hidden = false;
+    gpu.innerHTML = `GPU ${Math.round(g.load)}%, <em data-grade="${g.temp >= HOT ? 'bad' : g.temp >= 75 ? 'ok' : 'good'}">${Math.round(g.temp)}°C</em>`;
+    if (g.temp >= HOT && Date.now() - hotShown > 10 * 60e3) {
+      hotShown = Date.now();
+      showToast('gpu-hot', `The graphics card is hot: ${Math.round(g.temp)}°C`, `${Math.round(g.load)}%`, 0, 6000);
+    }
+  });
+
   navigator.getBattery?.().then((b) => {
     const show = () => {
       $('#cc-bat').textContent = `${Math.round(b.level * 100)}%`;
