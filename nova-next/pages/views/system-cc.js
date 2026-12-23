@@ -49,6 +49,42 @@
     $('#cc-net').innerHTML = `↑ ${rate(s.tx)}${ping == null ? '' : `, <em data-grade="${grade}">${ping} ms</em>`}`;
   });
 
+  // each app's own volume (Windows' Volume mixer): "Apps" on the Sound card opens a panel over
+  // the left column, one slider per app playing sound now
+  const mixBtn = document.createElement('button');
+  mixBtn.className = 'cc-mix-btn';
+  mixBtn.textContent = 'Apps';
+  $('#cc-sound small').append(mixBtn);
+  const mixer = document.createElement('div');
+  mixer.className = 'cc-mixer';
+  mixer.hidden = true;
+  mixer.innerHTML = `<div class="cc-mixer-head"><small>App volume</small><button class="mini-btn" aria-label="Close">${ICON_X}</button></div><div class="cc-mixer-list"></div>`;
+  $('.cc-mods').append(mixer);
+  mixer.querySelector('.mini-btn').addEventListener('click', () => { mixer.hidden = true; });
+  async function openMixer() {
+    const apps = (await bridge.audioApps?.().catch(() => null)) || [];
+    const list = mixer.querySelector('.cc-mixer-list');
+    list.innerHTML = apps.length ? '' : '<div class="cc-none">No app is playing sound now</div>';
+    for (const a of apps) {
+      const row = document.createElement('div');
+      row.className = 'cc-mix-row';
+      row.innerHTML = `<span dir="auto">${esc(a.name)}</span><div class="slider" role="slider" aria-label="${esc(a.name)} volume" aria-valuemin="0" aria-valuemax="100"><b class="fill"><i class="knob"></i></b></div><b></b>`;
+      list.append(row);
+      const pctEl = row.querySelector(':scope > b');
+      const show = (v) => { pctEl.textContent = `${Math.round(v * 100)}%`; };
+      let sendAt = 0;
+      const s = makeSlider(row.querySelector('.slider'), {
+        onInput: (v) => { show(v); if (Date.now() - sendAt > 60) { sendAt = Date.now(); bridge.audioAppSet(a.pid, v); } },
+        onCommit: (v) => bridge.audioAppSet(a.pid, v),
+      });
+      s.set(a.muted ? 0 : a.vol);
+      show(a.muted ? 0 : a.vol);
+    }
+    mixer.hidden = false;
+  }
+  mixBtn.addEventListener('click', openMixer);
+  window.addEventListener('island:mode', (e) => { if (e.detail.mode !== 'expanded') mixer.hidden = true; });
+
   // the graphics card (nova-app gpu_watch: NVIDIA only), under the CPU; a toast when it runs hot
   const gpu = document.createElement('div');
   gpu.className = 'cc-sub';

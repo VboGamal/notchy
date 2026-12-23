@@ -407,3 +407,17 @@ body[data-theme="liquid"] #island.compact.mic-off:not(.vertical):not(.addr-line)
 .nt-missed-row { display: flex; gap: 8px; font-size: 13px; white-space: nowrap; overflow: hidden; }
 .nt-missed-row b { font-weight: 600; flex: none; }
 .nt-missed-row span { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
+
+/* my version: each app's volume (views/system-cc.js), a panel over the Sound and Display cards */
+.cc-mods { position: relative; }
+#cc-sound small { display: flex; align-items: center; justify-content: space-between; }
+.cc-mix-btn { border: 0; border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 12px; font-weight: 500; color: var(--text-1); background: rgba(255, 255, 255, .12); cursor: pointer; }
+.cc-mix-btn:hover { background: rgba(255, 255, 255, .2); }
+.cc-mixer { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 18px;
+  background: #1e202e; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14), 0 8px 20px rgba(0, 0, 0, .3); }
+.cc-mixer-head { display: flex; align-items: center; justify-content: space-between; }
+.cc-mixer-head svg { width: 12px; height: 12px; }
+.cc-mixer-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-right: 2px; }
+.cc-mix-row { display: grid; grid-template-columns: 92px 1fr 38px; align-items: center; gap: 10px; font-size: 13px; }
+.cc-mix-row span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cc-mix-row > b { text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; }

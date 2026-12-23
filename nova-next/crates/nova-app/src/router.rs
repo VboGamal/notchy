@@ -500,6 +500,22 @@ pub fn handle(app: &Rc<RefCell<App>>, msg: Msg, src: Src) {
             });
             return;
         }
+        // my version: each app's volume (the Volume mixer)
+        "audio-apps" => {
+            later(app, id, || Value::Array(nova_sys::audio::app_volumes().into_iter().map(|a| json!({ "pid": a.pid, "name": a.name, "vol": a.vol, "muted": a.muted })).collect()));
+            return;
+        }
+        "audio-app-set" => {
+            let pid = arg0.as_u64().unwrap_or(0) as u32;
+            let vol = args.get(1).and_then(Value::as_f64).unwrap_or(-1.0);
+            if pid != 0 && (0.0..=1.0).contains(&vol) {
+                later(app, None, move || {
+                    nova_sys::audio::set_app_volume(pid, vol as f32);
+                    Value::Null
+                });
+            }
+            return;
+        }
         "audio-set" => {
             let want = arg0.as_str().unwrap_or("").to_string();
             later(app, id, move || {

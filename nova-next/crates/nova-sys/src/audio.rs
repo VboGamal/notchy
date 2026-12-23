@@ -144,3 +144,87 @@ pub fn mic_muted() -> windows::core::Result<bool> {
 pub fn set_mic_mute(m: bool) -> windows::core::Result<()> {
     unsafe { mic_endpoint()?.SetMute(m, &GUID::zeroed()) }
 }
+
+// my version: each app's own volume (Windows' Volume mixer), on the default speaker.
+use windows::{
+    core::Interface,
+    Win32::{
+        Media::Audio::{IAudioSessionControl2, IAudioSessionManager2, ISimpleAudioVolume},
+        System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION},
+    },
+};
+
+/// One app playing sound now: its process, a name to show, its volume (0..1) and mute.
+pub struct AppVolume {
+    pub pid: u32,
+    pub name: String,
+    pub vol: f32,
+    pub muted: bool,
+}
+
+fn exe_name(pid: u32) -> String {
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
+        let mut buf = [0u16; 512];
+        let mut n = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
+        let _ = windows::Win32::Foundation::CloseHandle(h);
+        if !ok {
+            return String::new();
+        }
+        let path = String::from_utf16_lossy(&buf[..n as usize]);
+        let stem = path.rsplit('\\').next().unwrap_or("").trim_end_matches(".exe").trim_end_matches(".EXE").to_string();
+        let mut c = stem.chars();
+        c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+    }
+}
+
+fn each_session(mut f: impl FnMut(u32, &ISimpleAudioVolume)) -> windows::core::Result<()> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let dev = en.GetDefaultAudioEndpoint(eRender, eMultimedia)?;
+        let mgr: IAudioSessionManager2 = dev.Activate(CLSCTX_ALL, None)?;
+        let list = mgr.GetSessionEnumerator()?;
+        for i in 0..list.GetCount()? {
+            let Ok(ctl) = list.GetSession(i) else { continue };
+            let Ok(ctl2) = ctl.cast::<IAudioSessionControl2>() else { continue };
+            let pid = ctl2.GetProcessId().unwrap_or(0);
+            if let Ok(v) = ctl.cast::<ISimpleAudioVolume>() {
+                f(pid, &v);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The apps with a sound session now, one row per app (its first session), Windows' own sounds
+/// left out (they have no app).
+pub fn app_volumes() -> Vec<AppVolume> {
+    let mut out: Vec<AppVolume> = Vec::new();
+    let _ = each_session(|pid, v| unsafe {
+        if pid == 0 || out.iter().any(|a| a.pid == pid) {
+            return;
+        }
+        let name = exe_name(pid);
+        if name.is_empty() {
+            return;
+        }
+        out.push(AppVolume { pid, name, vol: v.GetMasterVolume().unwrap_or(1.0), muted: v.GetMute().map(|m| m.as_bool()).unwrap_or(false) });
+    });
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out
+}
+
+/// Sets every sound session of the app `pid` to `vol` (0..1), unmuting it when above 0.
+pub fn set_app_volume(pid: u32, vol: f32) {
+    let vol = vol.clamp(0.0, 1.0);
+    let _ = each_session(|p, v| unsafe {
+        if p == pid {
+            let _ = v.SetMasterVolume(vol, &GUID::zeroed());
+            if vol > 0.0 {
+                let _ = v.SetMute(false, &GUID::zeroed());
+            }
+        }
+    });
+}
