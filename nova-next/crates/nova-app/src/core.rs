@@ -501,6 +501,15 @@ impl Core {
 
     pub fn set_clickable(&mut self, on: bool) {
         self.clickable = on;
+        // my version: a card (dhikr, prayer) is never the thin line, so its × works at once
+        if on && self.line {
+            self.line = false;
+            self.line_off_since = None;
+            self.layout();
+        }
+        if !on && !self.active {
+            self.update_ghost();
+        }
         // it's gone: over the browser the island lets the mouse through again (and doesn't open)
         if !on && self.ghost {
             self.set_active(false);
@@ -618,7 +627,8 @@ impl Core {
             self.set_active(false);
         } else if !self.active && !self.suppress_until_leave && (!self.ghost || self.clickable) && {
             // my version: the line waits 2 s; the notch opens on a short rest or at once on a click
-            let intent = if self.line { LINE_INTENT_MS } else { HOVER_INTENT_MS };
+            // a card's buttons answer the first click (no waiting under the cursor)
+            let intent = if self.clickable { 0 } else if self.line { LINE_INTENT_MS } else { HOVER_INTENT_MS };
             self.entered_at.elapsed().as_millis() >= intent || (!self.line && left_button_down())
         } {
             self.set_active(true);

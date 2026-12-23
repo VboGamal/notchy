@@ -420,6 +420,8 @@ const PATCHES: &[(&str, &str, &str)] = &[
           setTimeout(() => island.classList.remove('prayer-alert'), 9200);
 "##, r##"          const tms = window.adhanToast?.() || 9000;
           showToast('prayer', `حان الآن موعد صلاة ${NAMES[k]}`, clock(t), 0, tms);
+          // my version: a click closes the alert and stops the adhan
+          state.toastAction = () => { window.stopAdhan?.(); island.classList.remove('prayer-alert'); state.hover = false; render(); };
           setTimeout(() => island.classList.remove('prayer-alert'), tms + 200);
 "##),
     ("preload.js", r##"  network: () => ipcRenderer.invoke('net-get'),

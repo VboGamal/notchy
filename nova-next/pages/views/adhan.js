@@ -61,6 +61,7 @@
       if (inAlert && window.sceneShowing?.()) window.endScene?.();
     });
   }
+  window.stopAdhan = stop;
   load();
   bridge.onAdhanFile?.(load);
 

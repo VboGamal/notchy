@@ -603,3 +603,7 @@ body[data-theme="liquid"] .nt-write { flex: none; height: 40px; border-radius: 1
 #v-clip .nt-missed.open .nt-missed-head small { display: block; }
 #v-clip .nt-missed.open .nt-missed-list { overflow-y: auto; }
 #v-clip .nt-missed.open .nt-missed-row .n { display: none; }
+
+/* my version: dhikr / prayer cards stay on their own layer, so the text doesn't blink when the
+   blur-in ends (the browser re-drew the layer from scratch then) */
+.l-reminder, .scene-card { will-change: opacity, transform, filter; }
