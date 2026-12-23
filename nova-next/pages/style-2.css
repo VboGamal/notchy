@@ -335,3 +335,16 @@ body[data-theme="liquid"] #island.docked:is(.idle, .compact):not(.vertical):not(
 body[data-theme="liquid"] #island.docked:is(.idle, .compact):not(.vertical):not(.addr-line)::after { right: -10px; }
 body[data-theme="liquid"] #island.compact:not(.vertical) .c-art { width: 20px !important; height: 20px !important; border-radius: 6px !important; }
 body[data-theme="liquid"] #island:is(.idle, .compact) .glow { opacity: 0 !important; }
+
+/* my version (Liquid): mic / camera in use. The closed notch grows a little on its right for the
+   dot (green camera, orange mic, side by side, bigger), so it never sits on the time or the wave;
+   over a browser the thin line itself turns green or orange */
+body[data-theme="liquid"] #island.idle:is(.pv-mic, .pv-cam):not(.vertical):not(.addr-line):not(.addr-slim) { --w: 172px; }
+body[data-theme="liquid"] #island.compact:is(.pv-mic, .pv-cam):not(.vertical):not(.addr-line):not(.addr-slim) { --w: 192px; }
+body[data-theme="liquid"] #island:is(.idle, .compact):is(.pv-mic, .pv-cam) .layer:is(.l-info, .l-compact) { right: 22px; }
+body[data-theme="liquid"] #island:is(.idle, .compact) .pv-dots { right: 12px; flex-direction: row; gap: 4px; }
+body[data-theme="liquid"] #island:is(.idle, .compact) .pv-dots i { width: 7px; height: 7px; }
+body[data-theme="liquid"] #island.addr-line.pv-mic:not(.vertical) .clip { background: #ff9f0a !important; }
+body[data-theme="liquid"] #island.addr-line.pv-cam:not(.vertical) .clip { background: #30d158 !important; }
+/* the System tab's line: the dot takes the colour of what is in use */
+#island.pv-mic:not(.pv-cam) .cc-use #pv-apps::before { background: #ff9f0a; box-shadow: 0 0 8px #ff9f0a; }
