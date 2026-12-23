@@ -455,3 +455,10 @@ body[data-theme="liquid"] .slider .fill, body[data-theme="liquid"] .slider .knob
 body[data-theme="liquid"] .eq i { background: #7ef0c8; box-shadow: none; }
 body[data-theme="liquid"] .ctl.play { background: #7ef0c8; color: #10201b; }
 body[data-theme="liquid"] .meter i, body[data-theme="liquid"] .cc-n .bar b { background: #7ef0c8; }
+
+/* my version (1.0.1): every tab the same size, so nothing jumps when switching tabs. The tallest
+   tab's height (System); the shorter tabs' content sits in the middle */
+body[data-theme="liquid"] #island.expanded:not(.vertical) { --w: 600px !important; --h: 344px !important; }
+body[data-theme="liquid"] #island.expanded #v-media.active,
+body[data-theme="liquid"] #island.expanded #v-timer.active,
+body[data-theme="liquid"] #island.expanded #v-radio.active { align-items: center; }

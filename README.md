@@ -3,7 +3,7 @@
 A notch for the top of your Windows screen, in liquid glass. Closed, it is a small black notch with the
 time; rest the mouse on it or click it and it opens.
 
-Version **1.0.0**.
+Version **1.0.1**.
 
 ## What it does
 
