@@ -1,9 +1,9 @@
 [package]
 name = "nova-app"
-version = "1.8.7"
+version = "1.0.0"
 edition = "2021"
 publish = false
-description = "Nova Island"
+description = "Notchy"
 
 # The app binary. Packaging renames it to "Nova Island.exe" (Cargo names can't have spaces).
 [[bin]]
