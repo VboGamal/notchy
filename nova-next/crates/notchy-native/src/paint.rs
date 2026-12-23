@@ -117,6 +117,7 @@ pub struct Kit {
     formats: RefCell<HashMap<(u32, i32), (IDWriteTextFormat, f32, f32)>>,
     icons: RefCell<HashMap<(usize, usize), ID2D1PathGeometry>>,
     tabular: IDWriteTypography,
+    quran: std::cell::OnceCell<(IDWriteFontCollection, windows::core::HSTRING)>,
 }
 
 pub const FAMILY: windows::core::PCWSTR = w!("Segoe UI Variable Display");
@@ -131,7 +132,7 @@ impl Kit {
             let round = d2d.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, dashCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 10.0, ..Default::default() }, None)?;
             let tabular = dw.CreateTypography()?;
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
-            Ok(Kit { k, d2d, dw, wic, round, masks: Default::default(), shadows: Default::default(), formats: Default::default(), icons: Default::default(), tabular })
+            Ok(Kit { k, d2d, dw, wic, round, masks: Default::default(), shadows: Default::default(), formats: Default::default(), icons: Default::default(), tabular, quran: Default::default() })
         }
     }
 
@@ -156,6 +157,14 @@ impl Kit {
         };
         self.formats.borrow_mut().insert(key, made.clone());
         Ok(made)
+    }
+
+    /// The Qur'an font, made ready with the first card.
+    pub fn quran(&self) -> Result<(IDWriteFontCollection, windows::core::HSTRING)> {
+        if self.quran.get().is_none() {
+            let _ = self.quran.set(crate::card::collection(&self.dw)?);
+        }
+        Ok(self.quran.get().unwrap().clone())
     }
 
     /// Once nothing moves: the shadows of shapes on the way are given back.
@@ -573,7 +582,7 @@ impl Surface {
             let m = match kept {
                 Some(m) => m,
                 None => {
-                    let m = Rc::new(text::mask(&kit.dw, &l, px.fract(), py.fract(), self.k, c)?);
+                    let m = Rc::new(text::mask(&kit.dw, &l, px.fract(), py.fract(), self.k, c, &[])?);
                     let mut all = kit.masks.borrow_mut();
                     if all.len() >= 64 {
                         all.clear();
@@ -661,12 +670,24 @@ impl Surface {
         }
         Ok(())
     }
+    /// Everything until pop_box() is cut to a plain box.
+    pub fn push_box(&self, r: Rect) {
+        unsafe { self.rt.PushAxisAlignedClip(&self.snap_rect(r).d2d(), D2D1_ANTIALIAS_MODE_ALIASED) }
+    }
+    pub fn pop_box(&self) {
+        unsafe { self.rt.PopAxisAlignedClip() }
+    }
+    /// Everything until pop() is drawn together, then faded.
+    pub fn push_opacity(&self, r: Rect, opacity: f32) {
+        let p = D2D1_LAYER_PARAMETERS { contentBounds: r.d2d(), maskTransform: Matrix3x2::identity(), opacity: opacity.clamp(0.0, 1.0), ..Default::default() };
+        unsafe { self.rt.PushLayer(&p, None) }
+    }
     pub fn pop(&self) {
         unsafe { self.rt.PopLayer() }
     }
 
     /// Colour through a coverage picture whose top left is at a whole device pixel.
-    fn stamp(&self, a: &[u8], w: usize, h: usize, at: (f32, f32), c: Rgba) -> Result<()> {
+    pub fn stamp(&self, a: &[u8], w: usize, h: usize, at: (f32, f32), c: Rgba) -> Result<()> {
         if w == 0 || h == 0 {
             return Ok(());
         }

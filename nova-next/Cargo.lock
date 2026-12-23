@@ -190,6 +190,7 @@ name = "notchy-native"
 version = "0.1.0"
 dependencies = [
  "nova-core",
+ "nova-prayer",
  "nova-sys",
  "serde_json",
  "windows",

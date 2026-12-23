@@ -9,7 +9,8 @@ import { join, extname } from 'node:path';
 import { tmpdir } from 'node:os';
 
 // With a third argument "motion" it writes only motion.txt: the island's values moment by moment while
-// it opens, closes, and closes again before it has opened (app.rs tests against it).
+// it opens, closes, and closes again before it has opened (app.rs tests against it). "prayer": only the
+// Prayer tab, its alerts and the reminder cards. "tabs": only tabs.txt, a tab switch as it runs.
 const [pages, out, only] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
 const BW = 213, BH = 120;
@@ -27,7 +28,7 @@ for (let y = 0; y < BH; y++) for (let x = 0; x < BW; x++) {
 writeFileSync(join(out, 'backdrop.bgra'), bd);
 
 const mock = `<script>(() => {
-  const RealDate = Date, T = new RealDate(2026, 11, 23, 21, 41, 7).getTime();
+  const RealDate = Date, T = new RealDate(2026, 11, 23, ...(window.__at || [21, 41, 7])).getTime();
   window.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [T])); } static now() { return T; } };
   const cbs = {};
   const later = (v) => Promise.resolve(v);
@@ -99,8 +100,8 @@ const DUMP = `(() => {
   return JSON.stringify(res, null, 0).replace(/},{/g, '},\\n{');
 })()`;
 
-async function fresh(lyrics) {
-  await call('Page.addScriptToEvaluateOnNewDocument', { source: `window.__lyrics = ${JSON.stringify(lyrics || '')};` });
+async function fresh(lyrics, at) {
+  await call('Page.addScriptToEvaluateOnNewDocument', { source: `window.__lyrics = ${JSON.stringify(lyrics || '')}; window.__at = ${JSON.stringify(at || null)};` });
   await call('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/index.html` });
   await sleep(1200);
   await js(`fire('onAnchor', { x: 320, y: 0, docked: true, vertical: false, side: 'right' }); fire('onWeather', { city: 'Giza', temp: 17, code: 1, isDay: false, hi: 21, lo: 12 });
@@ -129,6 +130,27 @@ await call('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0,
 const ART = `(() => { const c = document.createElement('canvas'); c.width = c.height = 300; const x = c.getContext('2d'); const g = x.createLinearGradient(0, 0, 300, 300); g.addColorStop(0, '#ff7a59'); g.addColorStop(1, '#43207a'); x.fillStyle = g; x.fillRect(0, 0, 300, 300); x.fillStyle = '#ffd98a'; x.beginPath(); x.arc(200, 110, 55, 0, 7); x.fill(); x.fillStyle = '#1b1035'; x.fillRect(0, 210, 300, 90); return c.toDataURL('image/png').split(',')[1]; })()`;
 const song = (o) => `window.__m = { has: true, title: 'Blinding Lights', artist: 'The Weeknd', album: 'After Hours', app: 'Spotify.exe', playing: true, pos: 83, dur: 200, vol: .4, muted: false, bright: 60, ...${JSON.stringify(o)} };
   if (__m.thumb !== '') __m.thumb = window.__art; window.mediaPos = () => __m.pos; fire('onMedia', __m); state.peekUntil = 0; render();`;
+
+if (only === 'tabs') {
+  // the box under the tabs is steered from script every frame, so this one is read while it runs
+  await fresh();
+  await js(`fire('onHover', true)`); await sleep(1500);
+  const rows = await js(`new Promise((done) => {
+    const rows = [], tabs = ['media', 'prayer'].map((n) => document.querySelector('.topbar .tab[data-tab=' + n + ']')), q = (s) => document.querySelector(s);
+    let t0 = 0;
+    const read = () => {
+      const now = document.timeline.currentTime;
+      const view = getComputedStyle(q('.view.active')), thumb = getComputedStyle(q('.seg-thumb'));
+      const name = (b) => { const s = getComputedStyle(b.querySelector('span')); return [b.querySelector('span').getBoundingClientRect().width, s.opacity, parseFloat(getComputedStyle(b).columnGap)]; };
+      rows.push([+(now - t0).toFixed(2), new DOMMatrix(thumb.transform).e, parseFloat(thumb.width), ...name(tabs[0]), ...name(tabs[1]), view.opacity, new DOMMatrix(view.transform).f].join(' '));
+      if (now - t0 < 900) requestAnimationFrame(read); else done(rows.join('\\n'));
+    };
+    requestAnimationFrame(() => { t0 = document.timeline.currentTime; selectTab('prayer'); requestAnimationFrame(read); });
+  })`);
+  writeFileSync(join(out, 'tabs.txt'), rows + '\n');
+  ws.close(); edge.kill(); server.close();
+  process.exit(0);
+}
 
 if (only === 'motion') {
   // each transition held at the same moment, and read
@@ -161,6 +183,44 @@ if (only === 'motion') {
   process.exit(0);
 }
 
+// the Prayer tab, its two alerts, and the cards (a made-up place)
+async function prayer() {
+  const times = (fajr, sunrise, dhuhr, asr, maghrib, isha) => ({ imsak: '05:07', fajr, sunrise, dhuhr, asr, maghrib, isha });
+  const day = (date, t, hijri) => ({ date, times: t, tz: 'Africa/Cairo', hijri, hijriMonth: 7, method: 'Egyptian General Authority of Survey' });
+  const data = { city: 'Giza', today: day('2026-12-23', times('05:16', '06:48', '11:54', '14:43', '17:01', '18:24'), '14 رجب 1448'), tomorrow: day('2026-12-24', times('05:17', '06:49', '11:55', '14:44', '17:01', '18:24'), '15 رجب 1448') };
+  const tab = async (at) => { await fresh('', at); await js(`fire('onPrayer', ${JSON.stringify(data)}); selectTab('prayer'); fire('onHover', true)`); };
+  await tab(); await shot('prayer-night');
+  await tab([12, 30, 0]); await shot('prayer-day');
+  await js(`document.getElementById('pr-alerts').click()`); await shot('prayer-off');
+  Object.assign(data.today, { hijriMonth: 9, hijri: '14 رمضان 1448' }); Object.assign(data.tomorrow, { hijriMonth: 9 });
+  await tab([12, 30, 0]); await shot('prayer-ramadan');
+  Object.assign(data.today, { hijriMonth: 7, hijri: '14 رجب 1448' });
+  await fresh(); await js(`selectTab('prayer'); fire('onHover', true)`); await shot('prayer-loading');
+  for (const [name, at] of [['toast-prayer', [18, 24, 5]], ['toast-soon', [14, 33, 30]]]) {
+    await fresh('', at); await js(`fire('onPrayer', ${JSON.stringify(data)})`); await shot(name);
+  }
+  await fresh();
+  for (const kind of ['ayah', 'dhikr', 'dua']) {
+    // the first short one and the longest one of each kind
+    for (const which of ['short', 'long']) {
+      const item = await js(`(() => { const all = REMINDERS.filter((r) => r.kind === '${kind}'); return '${which}' === 'short' ? all[0] : all.reduce((a, b) => (b.text.length > a.text.length ? b : a)); })()`);
+      await js(`document.fonts.load('26px "Nova Quran"').then(() => showCard(${JSON.stringify(item)}))`);
+      await shot(`card-${kind}-${which}`);
+    }
+  }
+  // letters the Qur'an font doesn't have
+  for (const [name, has] of [['card-other-1', 'ﷺ'], ['card-other-2', 'آت']]) {
+    const item = await js(`REMINDERS.find((r) => !r.quran && r.kind !== 'ayah' && r.text.includes('${has}'))`);
+    await js(`showCard(${JSON.stringify(item)})`);
+    await shot(name);
+  }
+}
+if (only === 'prayer') {
+  await prayer();
+  ws.close(); edge.kill(); server.close();
+  process.exit(0);
+}
+
 await fresh();
 await shot('idle');
 const art = await js(ART);
@@ -187,6 +247,7 @@ await shot('open-lyrics');
 await js(`fire('onHover', false)`);
 await js(`fire('onAnchor', { x: 320, y: 0, docked: true, vertical: false, side: 'right', addr: 'line' })`);
 await shot('line');
+await prayer();
 
 ws.close(); edge.kill(); server.close();
 process.exit(0);

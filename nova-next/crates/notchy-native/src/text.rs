@@ -44,6 +44,8 @@ struct Painter {
     dw: IDWriteFactory,
     k: f32,
     out: *const RefCell<Vec<Glyph>>, // lives on mask()'s stack, longer than this
+    /// the letters wanted (UTF-16 places); none: all
+    of: Vec<std::ops::Range<u32>>,
 }
 
 impl IDWritePixelSnapping_Impl for Painter_Impl {
@@ -60,20 +62,34 @@ impl IDWritePixelSnapping_Impl for Painter_Impl {
 }
 
 impl IDWriteTextRenderer_Impl for Painter_Impl {
-    fn DrawGlyphRun(&self, _: *const c_void, x: f32, y: f32, _: DWRITE_MEASURING_MODE, run: *const DWRITE_GLYPH_RUN, _: *const DWRITE_GLYPH_RUN_DESCRIPTION, _: Ref<windows::core::IUnknown>) -> Result<()> {
+    fn DrawGlyphRun(&self, _: *const c_void, x: f32, y: f32, _: DWRITE_MEASURING_MODE, run: *const DWRITE_GLYPH_RUN, desc: *const DWRITE_GLYPH_RUN_DESCRIPTION, effect: Ref<windows::core::IUnknown>) -> Result<()> {
         unsafe {
+            if !self.of.is_empty() && !desc.is_null() && !self.of.iter().any(|r| r.contains(&(*desc).textPosition)) {
+                return Ok(());
+            }
             let run = &*run;
             let n = run.glyphCount as usize;
             let (ids, adv) = (std::slice::from_raw_parts(run.glyphIndices, n), std::slice::from_raw_parts(run.glyphAdvances, n));
             let rtl = run.bidiLevel & 1 == 1;
             let k = self.k;
+            // letters with room added around them (card.rs marks them): from the right, a letter starts at
+            // its own width, not at the widened one
+            let own = if rtl && effect.is_some() {
+                let (mut m, mut g) = (DWRITE_FONT_METRICS::default(), vec![DWRITE_GLYPH_METRICS::default(); n]);
+                let face = run.fontFace.as_ref().unwrap();
+                face.GetMetrics(&mut m);
+                face.GetDesignGlyphMetrics(run.glyphIndices, n as u32, g.as_mut_ptr(), false)?;
+                g.iter().map(|g| g.advanceWidth as f32 / m.designUnitsPerEm as f32 * run.fontEmSize).collect()
+            } else {
+                Vec::new()
+            };
             let mut pen = x;
             for i in 0..n {
                 let off = if run.glyphOffsets.is_null() { DWRITE_GLYPH_OFFSET::default() } else { *run.glyphOffsets.add(i) };
                 if rtl {
                     pen -= adv[i];
                 }
-                let gx = pen + if rtl { -off.advanceOffset } else { off.advanceOffset };
+                let gx = pen + if rtl { own.get(i).map_or(0.0, |w| adv[i] - w) - off.advanceOffset } else { off.advanceOffset };
                 if !rtl {
                     pen += adv[i];
                 }
@@ -108,9 +124,9 @@ impl IDWriteTextRenderer_Impl for Painter_Impl {
 }
 
 /// A laid-out text's coverage, its origin at the device pixel fraction (fx, fy).
-pub fn mask(dw: &IDWriteFactory, l: &IDWriteTextLayout, fx: f32, fy: f32, k: f32, c: Rgba) -> Result<Mask> {
+pub fn mask(dw: &IDWriteFactory, l: &IDWriteTextLayout, fx: f32, fy: f32, k: f32, c: Rgba, of: &[std::ops::Range<u32>]) -> Result<Mask> {
     let out = RefCell::new(Vec::new());
-    let p: IDWriteTextRenderer = Painter { dw: dw.clone(), k, out: &out }.into();
+    let p: IDWriteTextRenderer = Painter { dw: dw.clone(), k, out: &out, of: of.to_vec() }.into();
     unsafe { l.Draw(None, &p, fx / k, fy / k)? };
     let g = out.into_inner();
     let bottom = |g: &Glyph| g.y + (g.a.len() / g.w) as i32;

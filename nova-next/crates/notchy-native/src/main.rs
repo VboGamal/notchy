@@ -4,9 +4,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod app;
 mod blur;
+mod card;
 mod grab;
 mod motion;
 mod paint;
+mod prayer;
 mod scene;
 mod shots;
 mod song;

@@ -4,13 +4,15 @@
 use windows::{core::Result, Win32::Graphics::Direct2D::ID2D1Bitmap};
 use windows_numerics::{Matrix3x2, Vector2};
 
-use crate::{blur, paint::*};
+use crate::{blur, card, card::Card, paint::*, prayer};
 
 pub const WIN_W: f32 = 640.0;
 pub const WIN_H: f32 = 360.0;
 pub const OPEN: (f32, f32, f32) = (500.0, 260.0, 34.0); // width, height, corner radius
 pub const IDLE: (f32, f32, f32) = (150.0, 30.0, 12.0);
 pub const COMPACT: (f32, f32, f32) = (170.0, 30.0, 12.0);
+pub const TOAST: (f32, f32, f32) = (340.0, 34.0, 17.0);
+pub const CARD_R: f32 = 30.0;
 pub const LINE: (f32, f32, f32) = (120.0, 4.0, 2.0);
 
 const MINT: Rgba = Rgba(126.0, 240.0, 200.0, 1.0);
@@ -22,6 +24,8 @@ const INK: Rgba = Rgba(29.0, 29.0, 31.0, 1.0); // the active tab
 const PLAY_INK: Rgba = Rgba(16.0, 32.0, 27.0, 1.0);
 pub const TINT_CLOSED: Rgba = Rgba(0.0, 0.0, 0.0, 1.0);
 pub const TINT_OPEN: Rgba = Rgba(16.0, 18.0, 30.0, 0.52);
+pub const TINT_CARD: Rgba = Rgba(10.0, 10.0, 16.0, 0.64);
+const GOLD: Rgba = Rgba(255.0, 212.0, 121.0, 1.0);
 const fn white(a: f32) -> Rgba {
     Rgba(255.0, 255.0, 255.0, a)
 }
@@ -46,7 +50,19 @@ const NEXT: &[&str] = &["M15.5 5.5h2v13h-2zM4 6.2v11.6a.8.8 0 0 0 1.2.7l8.6-5.8a
 const PLAY: &[&str] = &["M8 5.6v12.8a1 1 0 0 0 1.5.86l10.2-6.4a1 1 0 0 0 0-1.72L9.5 4.74A1 1 0 0 0 8 5.6Z"];
 const PAUSE: &[&str] = &["M7.2 5h1.6a1.2 1.2 0 0 1 1.2 1.2v11.6a1.2 1.2 0 0 1-1.2 1.2H7.2a1.2 1.2 0 0 1-1.2-1.2V6.2a1.2 1.2 0 0 1 1.2-1.2Z", "M15.2 5h1.6a1.2 1.2 0 0 1 1.2 1.2v11.6a1.2 1.2 0 0 1-1.2 1.2h-1.6a1.2 1.2 0 0 1-1.2-1.2V6.2a1.2 1.2 0 0 1 1.2-1.2Z"];
 const COVER_NOTE: &[&str] = &["M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6Z"];
+const BELL: &[&str] = &["M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"];
+const BELL_OFF: &[&str] = &["M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0", "M3 3l18 18"];
+const COPY: &[&str] = &["M10.5 8h7a2.5 2.5 0 0 1 2.5 2.5v7a2.5 2.5 0 0 1-2.5 2.5h-7a2.5 2.5 0 0 1-2.5-2.5v-7a2.5 2.5 0 0 1 2.5-2.5Z", "M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"];
+const TICK: &[&str] = &["m5 12.5 4.5 4.5L19 7"];
+const CROSS: &[&str] = &["M18 6 6 18M6 6l12 12"];
+// the prayer card's moon: a 90 px circle less the same circle 14 px up and to the left (104 px box)
+const CRESCENT: &[&str] = &["M19.1633 4.8367A10.3846 10.3846 0 1 1 4.8367 19.1633A10.3846 10.3846 0 0 0 19.1633 4.8367Z"];
 const S: Option<f32> = Some(1.9);
+pub const TAB_NAMES: [&str; 7] = ["Media", "Prayer", "Timer", "Sound", "System", "Notes", "Clipboard"];
+/// A tab's name: one that is closing is smaller at once.
+pub fn tab_font(open: bool) -> Font {
+    font(if open { 14.0 } else { 12.0 }, 600)
+}
 
 /// The cover, ready to draw: at its size in the tab, in the notch, and its blurred glow.
 #[derive(Default, Clone)]
@@ -120,6 +136,45 @@ pub struct Facts {
     pub lyric: Option<String>,
     /// 0..1; 0 when muted (the sound tab's icon follows it)
     pub vol: f32,
+    /// the open tab, 0 Media .. 6 Clipboard
+    pub tab: usize,
+    /// None: the times are not known yet
+    pub prayer: Option<prayer::View>,
+    pub alerts: bool,
+    pub toast: Toast,
+    /// the card's text was just copied
+    pub copied: bool,
+    /// it is being read: its time stands
+    pub paused: bool,
+}
+
+/// A prayer's alert in the notch: at its time (gold), or before it.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Toast {
+    pub now: bool,
+    pub label: String,
+    pub value: String,
+}
+
+/// A tab button on its way: the gap, the name's room and its opacity, and its colour.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct TabLook {
+    pub gap: f32,
+    pub room: f32,
+    pub name: f32,
+    pub ink: f32,
+}
+pub fn tab_looks(open: usize) -> [TabLook; 7] {
+    std::array::from_fn(|i| if i == open { TabLook { gap: 7.0, room: 90.0, name: 1.0, ink: 1.0 } } else { TabLook::default() })
+}
+
+/// What the island is just now: its light and its sheen follow at once.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Look {
+    Closed,
+    Open,
+    Alert,
+    Card,
 }
 
 /// Under the mouse, 0..1 each (they fade as in the page).
@@ -128,7 +183,7 @@ pub struct Touch {
     pub hover: [f32; TARGETS],
     pub press: [f32; TARGETS],
 }
-pub const TARGETS: usize = 13;
+pub const TARGETS: usize = 16;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
     Tab(usize), // 0 Media .. 6 Clipboard
@@ -138,6 +193,9 @@ pub enum Target {
     Toggle,
     Next,
     Seek,
+    Bell,
+    Copy,
+    Close,
 }
 impl Target {
     pub fn index(self) -> usize {
@@ -149,6 +207,9 @@ impl Target {
             Target::Toggle => 10,
             Target::Next => 11,
             Target::Seek => 12,
+            Target::Bell => 13,
+            Target::Copy => 14,
+            Target::Close => 15,
         }
     }
 }
@@ -176,12 +237,23 @@ pub struct Frame {
     /// closed (0) to open (1) shadows; may pass 1 on the way
     pub shadow: f32,
     pub tint: f32,
-    pub sheen_open: bool,
+    pub look: Look,
+    /// 0: the open island's tint and shadows, 1: the card's
+    pub carded: f32,
     pub edge: f32,
     pub glow: f32,
     pub info: Layer,
     pub compact: Layer,
+    pub toast: Layer,
+    pub card: Layer,
     pub open: Layer,
+    pub tabs: [TabLook; 7],
+    /// the light box behind the open tab: from the row's left, and how wide
+    pub thumb: (f32, f32),
+    /// the open tab arriving: 0..1 (it springs)
+    pub view: f32,
+    /// how much of the card's time is left; None: left out (time_bar() puts it on top)
+    pub left: Option<f32>,
     /// the cover: playing 1, paused 0
     pub art: f32,
     pub art_glow: f32,
@@ -203,6 +275,7 @@ pub struct Scene {
     glass: Option<Pixels>,
     glass_bmp: Option<ID2D1Bitmap>,
     art: Art,
+    card: Option<Card>,
     /// the cover's bitmaps on the main surface and on the one aside
     art_bmp: [Option<[ID2D1Bitmap; 3]>; 2],
     /// where a layer on its way in or out is drawn first
@@ -213,7 +286,6 @@ pub struct Scene {
 pub struct Places {
     pub tabs: [Rect; 7],
     seg: Rect,
-    thumb: Rect,
     gear: Rect,
     clock: f32,
     temp: f32,
@@ -226,24 +298,40 @@ pub struct Places {
     progress: f32,
     pub bar: Rect,
     ctl: [Rect; 3],
+    /// Ramadan's words in the Prayer tab, line by line
+    ramadan: Vec<String>,
 }
 
 const TIME: Font = Font { size: 14.0, weight: 600, spacing: 0.0, tabular: true };
 const TITLE: Font = Font { size: 16.0, weight: 600, spacing: -0.16, tabular: false };
 const LYRIC: Font = font(13.0, 400);
+const RAMADAN: Font = font(11.5, 600);
 // the wave: a bar's width, the gap, the height
 const BIG: (f32, f32, f32) = (3.0, 3.0, 18.0);
 const SMALL: (f32, f32, f32) = (2.5, 2.0, 13.0);
 const DIGITS: Font = Font { size: 12.0, weight: 500, spacing: 0.0, tabular: true };
 
+/// A text broken into lines no wider than width.
+fn wrap(kit: &Kit, t: &str, f: Font, width: f32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for w in t.split(' ') {
+        match lines.last_mut() {
+            Some(l) if kit.measure(&format!("{l} {w}"), f) <= width => *l += &format!(" {w}"),
+            _ => lines.push(w.into()),
+        }
+    }
+    lines
+}
+
 impl Places {
-    pub fn new(kit: &Kit, r: Rect, f: &Facts) -> Places {
+    pub fn new(kit: &Kit, r: Rect, f: &Facts, looks: &[TabLook; 7]) -> Places {
         let (left, right) = (r.x + 16.0, r.x + r.w - 16.0);
         // the tabs: icons, the open one with its name
         let mut x = left + 3.0;
-        let name = kit.measure("Media", font(14.0, 600));
         let tabs = std::array::from_fn(|i| {
-            let w = if i == 0 { 11.0 + 16.0 + 7.0 + name + 13.0 } else { 34.0 };
+            let l = looks[i];
+            let name = if l.room > 0.0 { l.room.min(kit.measure(TAB_NAMES[i], tab_font(i == f.tab))) } else { 0.0 };
+            let w = if i == f.tab { 24.0 } else { 18.0 } + 16.0 + l.gap + name;
             let t = Rect::new(x, 13.0, w, 30.0);
             x += w + 2.0;
             t
@@ -268,7 +356,6 @@ impl Places {
         Places {
             tabs,
             seg,
-            thumb: Rect::new(left + 3.0, 13.0, tabs[0].w.round(), 30.0),
             gear,
             clock: clock_x,
             temp: temp_x,
@@ -279,9 +366,25 @@ impl Places {
             pip,
             lyric_y: top + 46.875,
             progress,
+            ramadan: f.prayer.as_ref().filter(|_| f.tab == 1).and_then(|v| v.ramadan.as_deref()).map_or(vec![], |t| wrap(kit, t, RAMADAN, 162.0)),
             bar: Rect::new(bx + 44.0, progress, bw - 88.0, 18.0),
             ctl: [Rect::new(cx - 74.0, c + 4.0, 36.0, 36.0), Rect::new(cx - 22.0, c, 44.0, 44.0), Rect::new(cx + 38.0, c + 4.0, 36.0, 36.0)],
         }
+    }
+
+    /// Where the light box behind the open tab goes, from the row's left.
+    pub fn thumb(&self, tab: usize) -> (f32, f32) {
+        ((self.tabs[tab].x - self.seg.x).round(), self.tabs[tab].w.round())
+    }
+
+    /// How far Ramadan's lines push the rest up, and down.
+    fn more(&self) -> f32 {
+        if self.ramadan.is_empty() { 0.0 } else { self.ramadan.len() as f32 * 8.0 + 3.0 }
+    }
+
+    /// The prayer alerts' switch.
+    fn bell(&self) -> Rect {
+        Rect::new(self.art.x + 14.0, 191.4 + self.more(), 74.5, 24.0)
     }
 
     pub fn hit(&self, f: &Facts, x: f32, y: f32) -> Option<Target> {
@@ -290,6 +393,9 @@ impl Places {
         }
         if self.gear.has(x, y) {
             return Some(Target::Settings);
+        }
+        if f.tab == 1 {
+            return (f.prayer.is_some() && self.bell().has(x, y)).then_some(Target::Bell);
         }
         if !f.has {
             return None;
@@ -349,11 +455,18 @@ fn about(x: f32, y: f32, sx: f32, sy: f32) -> Matrix3x2 {
 
 impl Scene {
     pub fn new() -> Scene {
-        Scene { glass: None, glass_bmp: None, art: Art::default(), art_bmp: [None, None], aside: None }
+        Scene { glass: None, glass_bmp: None, art: Art::default(), card: None, art_bmp: [None, None], aside: None }
     }
     pub fn set_glass(&mut self, g: Option<Vec<u8>>) {
         self.glass = g.map(|px| Pixels { w: blur::GLASS_W, h: blur::GLASS_H, px });
         self.glass_bmp = None;
+    }
+    pub fn set_card(&mut self, c: Option<Card>) {
+        self.card = c;
+    }
+    /// The card's words as plain text, and where they are from.
+    pub fn card_text(&self) -> String {
+        self.card.as_ref().map_or(String::new(), |c| if c.item.from.is_empty() { c.plain.clone() } else { format!("{}\n{}", c.plain, c.item.from) })
     }
     pub fn set_art(&mut self, a: Art) {
         self.art = a;
@@ -382,7 +495,7 @@ impl Scene {
             self.surface(kit, s, sr, shape, fr)?;
         }
         s.push_clip(kit, shape, fr.r)?;
-        for (layer, which) in [(fr.info, 0), (fr.compact, 1), (fr.open, 2)] {
+        for (layer, which) in [(fr.info, 0), (fr.compact, 1), (fr.toast, 2), (fr.card, 3), (fr.open, 4)] {
             if layer.opacity <= 0.0 {
                 continue;
             }
@@ -434,19 +547,21 @@ impl Scene {
     fn shadows(&self, kit: &Kit, s: &Surface, r: Rect, shape: Rect, fr: &Frame) -> Result<()> {
         let t = fr.shadow;
         let m = |a: f32, b: f32| a + (b - a) * t;
+        // the open island's numbers, or the card's
+        let to = |open: f32, card: f32| open + (card - open) * fr.carded;
         // last in the list is lowest
         if t > 0.0 {
             let spread = 0.5 * t;
-            s.ring(kit, shape.inset(-spread), fr.r + spread, shape, fr.r, black(0.35 * t.min(1.0)))?;
-            s.shadow(kit, r, fr.r, true, Shadow { y: 8.0 * t, blur: 14.0 * t, spread: -6.0 * t, color: black(0.45 * t.min(1.0)) })?;
+            s.ring(kit, shape.inset(-spread), fr.r + spread, shape, fr.r, black(to(0.35, 0.4) * t.min(1.0)))?;
+            s.shadow(kit, r, fr.r, true, Shadow { y: to(8.0, 24.0) * t, blur: to(14.0, 60.0) * t, spread: to(-6.0, -12.0) * t, color: black(to(0.45, 0.6) * t.min(1.0)) })?;
         }
-        s.shadow(kit, r, fr.r, true, Shadow { y: m(6.0, 1.0), blur: m(18.0, 3.0), spread: m(-6.0, 0.0), color: black(m(0.45, 0.18)) })
+        s.shadow(kit, r, fr.r, true, Shadow { y: m(6.0, to(1.0, 2.0)), blur: m(18.0, to(3.0, 4.0)), spread: m(-6.0, 0.0), color: black(m(0.45, to(0.18, 0.2))) })
     }
 
     fn surface(&mut self, kit: &Kit, s: &Surface, r: Rect, shape: Rect, fr: &Frame) -> Result<()> {
         // every coat has its own soft edge, as in the page: together they make the corners fuller
         s.fill(shape, fr.r, Rgba(20.0, 20.0, 26.0, 0.6))?;
-        let tint = TINT_CLOSED.mix(TINT_OPEN, fr.tint.clamp(0.0, 1.0));
+        let tint = TINT_CLOSED.mix(TINT_OPEN.mix(TINT_CARD, fr.carded), fr.tint.clamp(0.0, 1.0));
         if fr.solid {
                 s.linear(shape, fr.r, r, 180.0, &[(0.0, Rgba(44.0, 53.0, 55.0, 1.0)), (1.0, Rgba(27.0, 32.0, 34.0, 1.0))])?;
             } else if let Some(g) = &self.glass {
@@ -457,12 +572,19 @@ impl Scene {
             }
         s.fill(shape, fr.r, tint)?;
         if fr.glow > 0.0 {
-            let (g1, g2) = (MINT.alpha(0.30), MINT.alpha(0.14));
-            // the first in the list is on top
-            s.radial(shape, fr.r, (r.x + r.w, r.y), (r.w * 0.8, r.h * 0.7), &[(0.0, g2), (0.6, MINT.alpha(0.0))], fr.glow)?;
-            s.radial(shape, fr.r, (r.x, r.y + r.h), (r.w * 1.2, r.h * 0.9), &[(0.0, g1), (0.6, MINT.alpha(0.0))], fr.glow)?;
+            let light = |at: (f32, f32), size: (f32, f32), c: Rgba, end: f32| s.radial(shape, fr.r, (r.x + r.w * at.0, r.y + r.h * at.1), (r.w * size.0, r.h * size.1), &[(0.0, c), (end, c.alpha(0.0))], fr.glow);
+            // the first in the page's list is on top
+            match fr.look {
+                Look::Alert => light((0.5, 0.0), (1.2, 1.2), GOLD.alpha(0.35), 0.65)?,
+                // the page means one here too, but its rule doesn't hold and none shows
+                Look::Card => {}
+                _ => {
+                    light((0.0, 1.0), (1.2, 0.9), MINT.alpha(0.30), 0.6)?;
+                    light((1.0, 0.0), (0.8, 0.7), MINT.alpha(0.14), 0.6)?;
+                }
+            }
         }
-        let (a, end) = if fr.sheen_open { (0.16, 0.38) } else { (0.06, 0.45) };
+        let (a, end) = if matches!(fr.look, Look::Open | Look::Card) { (0.16, 0.38) } else { (0.06, 0.45) };
         s.linear(shape, fr.r, r, 180.0, &[(0.0, white(a)), (end, white(0.0))])?;
         if fr.edge > 0.0 {
             let e = fr.edge;
@@ -493,6 +615,8 @@ impl Scene {
                 s.text(kit, &f.time, font, r.x + (r.w - w) / 2.0, r.y + (r.h - kit.line(font)) / 2.0, 0.0, 1000.0, false, WHITE)
             }
             1 => self.compact(kit, s, r, fr, f),
+            2 => self.toast(kit, s, r, &f.toast),
+            3 => self.reminder(kit, s, r, fr, f, t),
             _ => self.open(kit, s, r, fr, f, t),
         }
     }
@@ -502,7 +626,7 @@ impl Scene {
     /// and for five bars 60 times a second that was most of a core.
     pub fn wave(&self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: Option<f32>) -> Rect {
         let r = Rect { x: s.snap(fr.rect().x), ..fr.rect() };
-        let ((x, y), size) = if fr.open == Layer::IN { (Places::new(kit, r, f).eq, BIG) } else { ((r.x + r.w - 14.0 - 20.5, r.y + r.h / 2.0 - 6.5), SMALL) };
+        let ((x, y), size) = if fr.open == Layer::IN { (Places::new(kit, r, f, &fr.tabs).eq, BIG) } else { ((r.x + r.w - 14.0 - 20.5, r.y + r.h / 2.0 - 6.5), SMALL) };
         if t.is_some() {
             for (b, k) in bars(s, x, y, size, t) {
                 s.pill(Rect { y: b.y + b.h / 2.0 * (1.0 - k), h: b.h * k, ..b }, (b.w / 2.0, 2.0 * k), MINT);
@@ -535,24 +659,32 @@ impl Scene {
     }
 
     fn open(&mut self, kit: &Kit, s: &Surface, r: Rect, fr: &Frame, f: &Facts, t: &Touch) -> Result<()> {
-        let p = Places::new(kit, r, f);
+        let p = Places::new(kit, r, f, &fr.tabs);
         // the top row
         let seg = s.snap_rect(p.seg);
         s.fill(seg, 14.0, black(0.22))?;
         s.ring(kit, seg, 14.0, seg.inset(0.5), 13.5, white(0.08))?;
         // it slides (a transform), so it is not on whole pixels itself
-        let th = s.snap_rect(Rect { x: p.seg.x, ..p.thumb });
-        let th = Rect { x: th.x + p.thumb.x - p.seg.x, ..th };
+        let th = s.snap_rect(Rect::new(p.seg.x, 13.0, fr.thumb.1, 30.0));
+        let th = Rect { x: th.x + fr.thumb.0, ..th };
         s.shadow(kit, th, 11.0, false, Shadow { y: 2.0, blur: 8.0, spread: 0.0, color: black(0.25) })?;
         s.fill(th, 11.0, white(0.92))?;
         let speaker = if f.vol <= 0.0 { SPEAKER_MUTE } else if f.vol < 0.4 { SPEAKER_LOW } else { SPEAKER };
         for (i, icon) in [NOTE, MOON, CLOCK, speaker, PULSE, PAGE, CLIP].into_iter().enumerate() {
             let b = p.tabs[i];
-            let c = if i == 0 { INK } else { SOFT.mix(WHITE, t.hover[i]) };
-            s.icon(kit, icon, Rect::new(b.x + if i == 0 { 11.0 } else { 9.0 }, 20.0, 16.0, 16.0), S, c)?;
+            let l = fr.tabs[i];
+            let c = SOFT.mix(WHITE, t.hover[i] * (1.0 - l.ink)).mix(INK, l.ink);
+            let x = b.x + if i == f.tab { 11.0 } else { 9.0 };
+            s.icon(kit, icon, Rect::new(x, 20.0, 16.0, 16.0), S, c)?;
+            if l.name > 0.0 && l.room > 0.0 {
+                let f = tab_font(i == f.tab);
+                let (x, h) = (x + 16.0 + l.gap, kit.line(f));
+                s.push_box(Rect::new(x, 28.0 - h / 2.0, l.room.min(kit.measure(TAB_NAMES[i], f)) + 0.5, h));
+                s.text(kit, TAB_NAMES[i], f, x, 28.0 - h / 2.0, 0.0, 1000.0, false, c.alpha(l.name))?;
+                s.pop_box();
+            }
         }
-        let (f14, f13) = (font(14.0, 600), font(13.0, 600));
-        s.text(kit, "Media", f14, p.tabs[0].x + 34.0, 28.0 - kit.line(f14) / 2.0, 0.0, 1000.0, false, INK)?;
+        let f13 = font(13.0, 600);
         if let Some(d) = &f.temp {
             s.text(kit, d, f13, p.temp, 28.0 - kit.line(f13) / 2.0, 0.0, 1000.0, false, WHITE)?;
         }
@@ -564,10 +696,29 @@ impl Scene {
         s.icon(kit, GEAR, Rect::new(p.gear.x + 5.5, p.gear.y + 5.5, 15.0, 15.0), S, DIM.mix(WHITE, g))?;
         s.transform(&Matrix3x2::identity());
 
+        if fr.view == 1.0 {
+            return self.tab(kit, s, r, &p, fr, f, t);
+        }
+        // the tab arrives: @keyframes viewin
+        let (cx, cy) = (r.x + r.w / 2.0, 54.0 + (r.h - 70.0) / 2.0);
+        let k = 0.98 + 0.02 * fr.view;
+        s.push_opacity(Rect::new(0.0, 0.0, WIN_W, WIN_H), fr.view);
+        let m = about(cx, cy, k, k);
+        s.transform(&Matrix3x2 { M32: m.M32 + 8.0 * (1.0 - fr.view), ..m });
+        let done = self.tab(kit, s, r, &p, fr, f, t);
+        s.transform(&Matrix3x2::identity());
+        s.pop();
+        done
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn tab(&mut self, kit: &Kit, s: &Surface, r: Rect, p: &Places, fr: &Frame, f: &Facts, t: &Touch) -> Result<()> {
+        if f.tab == 1 {
+            return self.prayer(kit, s, r, p, f);
+        }
         if !f.has {
             return self.empty(kit, s, r);
         }
-
         // the cover and its glow
         let [big, _, glow] = self.arts(s, fr.open != Layer::IN)?;
         let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
@@ -642,6 +793,142 @@ impl Scene {
             s.transform(&Matrix3x2::identity());
         }
         Ok(())
+    }
+
+    /// Text whose right end is at `right`, whichever way it reads.
+    #[allow(clippy::too_many_arguments)]
+    fn to_right(&self, kit: &Kit, s: &Surface, t: &str, f: Font, right: f32, y: f32, line: f32, c: Rgba) -> Result<()> {
+        let x = right - if rtl(t) { 1000.0 } else { kit.measure(t, f) };
+        s.text(kit, t, f, x, y, line, 1000.0, false, c)
+    }
+
+    fn prayer(&self, kit: &Kit, s: &Surface, r: Rect, p: &Places, f: &Facts) -> Result<()> {
+        let (left, right) = (r.x + 16.0, r.x + r.w - 16.0);
+        let digits = |size: f32, weight: i32| Font { tabular: true, ..font(size, weight) };
+        let Some(v) = &f.prayer else {
+            let (t, f) = ("جاري تحميل مواقيت الصلاة…", font(13.0, 400));
+            return self.to_right(kit, s, t, f, (left + right + kit.measure(t, f)) / 2.0, 149.0 - kit.line(f) / 2.0, 0.0, DIM);
+        };
+        // the next prayer
+        let card = s.snap_rect(Rect::new(left, 54.0, 190.0, 190.0));
+        let ends = [(0.0, Rgba(48.0, 180.0, 140.0, 0.30)), (0.7, GOLD.alpha(0.10)), (1.0, white(0.04))];
+        // the browser mixes colours with their opacity in them: near enough in small steps
+        let stops: Vec<_> = ends.windows(2).flat_map(|e| (0..8).map(move |i| (e[0].0 + (e[1].0 - e[0].0) * i as f32 / 8.0, e[0].1.mix(e[1].1, i as f32 / 8.0)))).chain([ends[2]]).collect();
+        s.linear(card, 16.0, card, 160.0, &stops)?;
+        s.ring(kit, card, 16.0, card.inset(0.5), 15.5, white(0.08))?;
+        s.push_clip(kit, card, 16.0)?;
+        s.icon(kit, CRESCENT, Rect::new(left - 20.0, 34.0, 104.0, 104.0), None, GOLD.alpha(0.14))?;
+        s.pop();
+        let (x, more) = (left + 176.0, p.more());
+        self.to_right(kit, s, "الصلاة القادمة", font(11.5, 600), x, 82.6 - more, 0.0, GOLD)?;
+        self.to_right(kit, s, v.name, font(22.0, 700), x, 101.0 - more, 0.0, WHITE)?;
+        self.to_right(kit, s, &v.left, Font { spacing: -0.52, ..digits(26.0, 600) }, x, 131.0 - more, 0.0, WHITE)?;
+        self.to_right(kit, s, &v.at, font(12.0, 400), x, 167.4 - more, 0.0, SOFT)?;
+        for (i, l) in p.ramadan.iter().enumerate() {
+            self.to_right(kit, s, l, RAMADAN, x, 189.4 - more + i as f32 * 16.0, 0.0, GOLD)?;
+        }
+        let bell = p.bell();
+        self.to_right(kit, s, &v.hijri, font(11.5, 400), x, bell.y + 4.0, 0.0, SOFT)?;
+        s.fill(s.snap_rect(bell), 12.0, if f.alerts { GOLD.alpha(0.2) } else { FILL_1 })?;
+        let c = if f.alerts { GOLD } else { SOFT };
+        let small = font(11.0, 400);
+        self.to_right(kit, s, "التنبيهات", small, bell.x + 48.5, bell.y + 12.0 - kit.line(small) / 2.0, 0.0, c)?;
+        s.icon(kit, if f.alerts { BELL } else { BELL_OFF }, Rect::new(bell.x + 52.5, bell.y + 5.5, 13.0, 13.0), S, c)?;
+
+        // the day's times, two in a row from the right
+        let lines = v.rows.len().div_ceil(2) as f32;
+        let top = 149.0 - (lines * 36.0 - 6.0 + 24.0) / 2.0;
+        for (i, row) in v.rows.iter().enumerate() {
+            let b = Rect::new(if i % 2 == 0 { right - 128.0 } else { right - 266.0 }, top + (i / 2) as f32 * 36.0, 128.0, 30.0);
+            let (name, time) = match row.state {
+                prayer::State::Next => (MINT, WHITE),
+                prayer::State::Past => (DIM, DIM),
+                prayer::State::Later => (WHITE, SOFT),
+            };
+            if row.state == prayer::State::Next {
+                let b = s.snap_rect(b);
+                s.fill(b, 10.0, MINT.alpha(0.14))?;
+                s.ring(kit, b, 10.0, b.inset(0.5), 9.5, MINT.alpha(0.35))?;
+            }
+            let f = font(14.0, 600);
+            if row.iftar {
+                // too long for its row: the page breaks the name and the time in two
+                let (x, h) = (b.x + 118.0, kit.line(f));
+                self.to_right(kit, s, &row.name, f, x, b.y + 15.0 - h, 0.0, name)?;
+                self.to_right(kit, s, "·", f, x - kit.measure(&format!("{} ", row.name), f), b.y + 15.0 - h, 0.0, GOLD)?;
+                self.to_right(kit, s, "الإفطار", f, x, b.y + 15.0, 0.0, GOLD)?;
+                let small = digits(13.0, 400);
+                for (i, t) in row.time.split(' ').enumerate() {
+                    s.text(kit, t, small, b.x + 10.0, b.y + 15.0 + (i as f32 - 1.0) * kit.line(small), 0.0, 1000.0, false, time)?;
+                }
+                continue;
+            }
+            self.to_right(kit, s, &row.name, f, b.x + 118.0, b.y + 15.0 - kit.line(f) / 2.0, 0.0, name)?;            s.text(kit, &row.time, digits(13.0, 400), b.x + 10.0, b.y + 15.0 - kit.line(font(13.0, 400)) / 2.0, 0.0, 1000.0, false, time)?;
+        }
+        self.to_right(kit, s, &v.foot, font(11.5, 400), right - 10.0, top + lines * 36.0 + 2.0, 0.0, DIM)
+    }
+
+    /// A prayer's alert in the notch.
+    fn toast(&self, kit: &Kit, s: &Surface, r: Rect, t: &Toast) -> Result<()> {
+        let f = Font { size: 13.0, ..TIME };
+        let y = r.y + (r.h - kit.line(f)) / 2.0;
+        s.icon(kit, MOON, Rect::new(r.x + 14.0, r.y + r.h / 2.0 - 8.5, 17.0, 17.0), S, GOLD)?;
+        self.to_right(kit, s, &t.label, f, r.x + 38.0 + kit.measure(&t.label, f), y, 0.0, if t.now { GOLD } else { WHITE })?;
+        self.to_right(kit, s, &t.value, f, r.x + r.w - 14.0, y, 0.0, WHITE)
+    }
+
+    /// The card's own buttons, for drawing and for the mouse.
+    pub fn card_hit(x: f32, y: f32) -> Option<Target> {
+        let left = (WIN_W - card::WIDTH) / 2.0 + 22.0;
+        [(Target::Close, left), (Target::Copy, left + 28.0)].into_iter().find(|(_, x0)| Rect::new(*x0, 12.0, 24.0, 24.0).has(x, y)).map(|(t, _)| t)
+    }
+
+    /// A verse, dhikr or du'a.
+    fn reminder(&self, kit: &Kit, s: &Surface, r: Rect, fr: &Frame, f: &Facts, t: &Touch) -> Result<()> {
+        let Some(c) = &self.card else { return Ok(()) };
+        let color = c.item.kind.color();
+        let (left, right) = (r.x + 22.0, r.x + r.w - 22.0);
+        let small = font(12.0, 600);
+        let w = 37.0 + kit.measure(c.item.kind.name(), small);
+        s.fill(s.snap_rect(Rect::new(right - w, 13.0, w, 22.0)), 11.0, color.alpha(0.14))?;
+        s.icon(kit, MOON, Rect::new(right - 22.0, 18.0, 12.0, 12.0), S, color)?;
+        self.to_right(kit, s, c.item.kind.name(), small, right - 28.0, 24.0 - kit.line(small) / 2.0, 0.0, color)?;
+        for (target, x, icon, side, w) in [(Target::Close, left, CROSS, 12.0, 2.4), (Target::Copy, left + 28.0, if f.copied { TICK } else { COPY }, 13.0, 2.0)] {
+            let h = t.hover[target.index()];
+            let b = Rect::new(x, 12.0, 24.0, 24.0);
+            s.fill(s.snap_rect(b), 12.0, FILL_1.alpha(h))?;
+            let c = if f.copied && target == Target::Copy { Rgba(48.0, 209.0, 88.0, 1.0) } else { DIM.mix(WHITE, h) };
+            s.icon(kit, icon, b.inset((24.0 - side) / 2.0), Some(w), c)?;
+        }
+        // the words in the middle of what is left, whole device rows
+        let y = 42.0 + (r.h - 80.0 - c.text_h) / 2.0;
+        let at = ((left * s.k).trunc(), (y * s.k).round());
+        for (m, c) in &c.marks {
+            s.stamp(&m.a, m.w, m.h, (at.0 + m.x as f32, at.1 + m.y as f32), *c)?;
+        }
+        let from = font(11.5, 400);
+        self.to_right(kit, s, &c.item.from, from, r.x + r.w / 2.0 + kit.measure(&c.item.from, from) / 2.0, r.h - 32.0, 0.0, SOFT)?;
+        if let Some(p) = fr.left {
+            let b = s.snap_rect(Self::time_rect(r));
+            s.fill(b, 1.0, white(0.08))?;
+            s.fill(Rect { w: b.w * p, ..b }, 1.0, color.alpha(if f.paused { 0.45 } else { 1.0 }))?;
+        }
+        Ok(())
+    }
+
+    fn time_rect(r: Rect) -> Rect {
+        Rect::new(r.x + 30.0, r.h - 9.0, (r.w - 60.0).max(0.0), 2.0)
+    }
+
+    /// The card's running time, over a still card drawn without it: straight into the pixels, as the
+    /// wave is. Gives back where it is.
+    pub fn time_bar(&self, s: &Surface, fr: &Frame, p: Option<f32>) -> Rect {
+        let b = s.snap_rect(Self::time_rect(Rect { x: s.snap(fr.rect().x), ..fr.rect() }));
+        if let (Some(p), Some(c)) = (p, &self.card) {
+            s.pill(b, (1.0, 1.0), white(0.08));
+            s.pill(Rect { w: b.w * p, ..b }, (1.0, 1.0), c.item.kind.color());
+        }
+        b
     }
 
     fn empty(&self, kit: &Kit, s: &Surface, r: Rect) -> Result<()> {

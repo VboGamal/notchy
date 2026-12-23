@@ -2,11 +2,13 @@
 //! current app's (nova-app core.rs, glass.rs) and its page's (renderer.js, style.css).
 //! Nothing runs between events: still, the thread sleeps until the next look at the cursor.
 use std::{
+    path::{Path, PathBuf},
     sync::mpsc::{channel, Receiver, Sender},
     time::{Duration, Instant},
 };
 
-use serde_json::Value;
+use nova_core::{features::Features, settings::Store};
+use serde_json::{json, Value};
 use windows::{
     core::{w, Result},
     Win32::{
@@ -17,7 +19,7 @@ use windows::{
     },
 };
 
-use crate::{blur, grab, motion::*, paint::*, scene::*, song, song::Song};
+use crate::{blur, card, card::Card, grab, motion::*, paint::*, prayer, prayer::Prayer, scene::*, song, song::Song};
 
 const HOVER_INTENT: Duration = Duration::from_millis(280);
 const LINE_INTENT: Duration = Duration::from_millis(2000);
@@ -28,6 +30,7 @@ const TAB_BAND: f32 = 56.0;
 const WAVE_STEP: Duration = Duration::from_millis(16);
 const WAKE: u32 = WM_APP; // something is waiting in the channel
 const MOVED: u32 = WM_APP + 1; // the displays changed
+const TRY: u32 = WM_APP + 2; // hidden runs only: 1 a card now, 2 a prayer's alert now, 3 the next tab
 
 enum Event {
     System(String),
@@ -43,10 +46,12 @@ struct Shot {
     size: (i32, i32),
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, PartialOrd, Debug)]
 enum Mode {
     Idle,
     Compact,
+    Toast,
+    Card,
     Open,
 }
 
@@ -76,6 +81,17 @@ impl Fade {
             s.go(now, Layer::OUT.scale, 0.3, 0.0, OUT);
         }
     }
+    /// The reminder card comes in a little slower than the rest.
+    fn show_card(&mut self, now: Instant, on: bool) {
+        if on {
+            let [o, b, s] = &mut self.0;
+            o.go(now, 1.0, 0.3, 0.12, EASE);
+            b.go(now, 0.0, 0.35, 0.12, EASE);
+            s.go(now, 1.0, 0.5, 0.1, SPRING);
+        } else {
+            self.show(now, false);
+        }
+    }
     fn get(&self, now: Instant) -> Layer {
         Layer { opacity: self.0[0].get(now), blur: self.0[1].get(now), scale: self.0[2].get(now) }
     }
@@ -92,7 +108,14 @@ struct Moves {
     glow: Anim,
     info: Fade,
     compact: Fade,
+    toast: Fade,
+    card: Fade,
     open: Fade,
+    carded: Anim,
+    /// each tab's gap, name's room, name's opacity and colour
+    tabs: [[Anim; 4]; 7],
+    thumb: [Anim; 2],
+    view: Anim,
     art: Anim,
     art_glow: Anim,
     gear: Anim,
@@ -102,12 +125,24 @@ struct Moves {
 impl Moves {
     fn new() -> Moves {
         let z = Anim::new(0.0);
-        Moves { w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), art: z, art_glow: z, gear: z, hover: [z; TARGETS], press: [z; TARGETS] }
+        Moves { w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, hover: [z; TARGETS], press: [z; TARGETS] }
     }
     /// Where everything goes for this mode (style.css's transitions).
-    fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool) {
-        let open = mode == Mode::Open;
-        let size = if open { OPEN } else if line { LINE } else if mode == Mode::Compact { COMPACT } else { IDLE };
+    fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, tall: f32, alert: bool) {
+        let open = matches!(mode, Mode::Open | Mode::Card);
+        let size = match mode {
+            Mode::Open => OPEN,
+            Mode::Card => (card::WIDTH, tall, CARD_R),
+            Mode::Toast => TOAST,
+            _ if line => LINE,
+            Mode::Compact => COMPACT,
+            Mode::Idle => IDLE,
+        };
+        if open {
+            let to = (mode == Mode::Card) as u8 as f32;
+            // from closed there is nothing to change from
+            if self.shadow.get(now) <= 0.0 { self.carded = Anim::new(to) } else { self.carded.go(now, to, 0.4, 0.0, OUT) }
+        }
         let (dur, curve) = if shrinking { (0.4, SOFT) } else { (0.5, SPRING) };
         let on = open as u8 as f32;
         self.w.go(now, size.0, dur, 0.0, curve);
@@ -116,14 +151,33 @@ impl Moves {
         self.shadow.go(now, on, 0.4, 0.0, OUT);
         self.tint.go(now, on, 0.4, 0.0, OUT);
         self.edge.go(now, on, 0.2, 0.0, EASE);
-        self.glow.go(now, (open && song) as u8 as f32, 0.6, 0.0, OUT);
+        self.glow.go(now, ((mode == Mode::Open && song) || mode == Mode::Card || (mode == Mode::Toast && alert)) as u8 as f32, 0.6, 0.0, OUT);
         self.info.show(now, mode == Mode::Idle && !line);
         self.compact.show(now, mode == Mode::Compact && !line);
-        self.open.show(now, open);
+        self.toast.show(now, mode == Mode::Toast);
+        self.card.show_card(now, mode == Mode::Card);
+        self.open.show(now, mode == Mode::Open);
+    }
+    fn looks(&self, now: Instant) -> [TabLook; 7] {
+        self.tabs.map(|t| TabLook { gap: t[0].get(now), room: t[1].get(now).max(0.0), name: t[2].get(now), ink: t[3].get(now) })
+    }
+    fn tab(&mut self, now: Instant, open: usize) {
+        for (t, l) in self.tabs.iter_mut().zip(tab_looks(open)) {
+            t[0].go(now, l.gap, 0.3, 0.0, SPRING);
+            t[1].go(now, l.room, 0.38, 0.0, SPRING);
+            t[2].go(now, l.name, 0.2, 0.0, EASE);
+            t[3].go(now, l.ink, 0.18, 0.0, EASE);
+        }
+        self.view = Anim::new(0.0);
+        self.view.go(now, 1.0, 0.38, 0.0, SPRING);
     }
     fn moving(&self, now: Instant) -> bool {
-        [self.w, self.h, self.r, self.shadow, self.tint, self.edge, self.glow, self.art, self.art_glow, self.gear]
+        [self.w, self.h, self.r, self.shadow, self.tint, self.edge, self.glow, self.art, self.art_glow, self.gear, self.carded, self.view]
             .iter()
+            .chain(self.tabs.iter().flatten())
+            .chain(&self.thumb)
+            .chain(&self.toast.0)
+            .chain(&self.card.0)
             .chain(&self.info.0)
             .chain(&self.compact.0)
             .chain(&self.open.0)
@@ -215,6 +269,25 @@ struct App {
     front: isize,
     shown: bool,
 
+    /// this app's own folder, and the settings in it
+    dir: PathBuf,
+    features: Features,
+    prayer: Option<Prayer>,
+    /// when the prayer times were last looked at, ms since 1970
+    looked: f64,
+    toast_until: Option<Instant>,
+    /// the reminders still to come before any is repeated
+    bag: Vec<card::Item>,
+    /// when the next one is due, ms since 1970
+    remind_at: f64,
+    /// the card on screen: what is left of its time, its whole time, and its height
+    card: Option<(f32, f32)>,
+    card_h: f32,
+    /// where the cursor was when the card came: under a resting one its time goes on
+    card_cursor: (f32, f32),
+    counted: Instant,
+    copied_until: Option<Instant>,
+
     glass_asked: bool,
     glass_at: Option<Instant>,
     front_glass: Vec<u8>,
@@ -261,6 +334,45 @@ fn temperature() -> Option<String> {
     (now - v["at"].as_f64()? < 3.0 * 3600e3).then_some(format!("{}°", v["weather"]["temp"].as_f64()?.round()))
 }
 
+fn now_ms() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64)
+}
+
+/// The current Notchy's folder: only ever read.
+fn theirs() -> PathBuf {
+    Path::new(&std::env::var_os("APPDATA").unwrap_or_default()).join("notchy")
+}
+
+/// This app's own folder (a trial's: its film's), starting with the settings the current Notchy has.
+fn own_folder(trial: &Trial) -> PathBuf {
+    let dir = trial.film.as_ref().map_or_else(|| theirs().with_file_name("notchy-native"), PathBuf::from);
+    let _ = std::fs::create_dir_all(&dir);
+    if !dir.join("features.json").exists() {
+        let _ = std::fs::copy(theirs().join("features.json"), dir.join("features.json"));
+    }
+    dir
+}
+
+/// Plain text to the clipboard.
+fn copy_text(hwnd: HWND, s: &str) -> Result<()> {
+    use windows::Win32::System::{DataExchange::*, Memory::*};
+    let t: Vec<u16> = s.encode_utf16().chain([0]).collect();
+    unsafe {
+        OpenClipboard(Some(hwnd))?;
+        let done = (|| {
+            EmptyClipboard()?;
+            let m = GlobalAlloc(GMEM_MOVEABLE, t.len() * 2)?;
+            std::ptr::copy_nonoverlapping(t.as_ptr(), GlobalLock(m) as *mut u16, t.len());
+            let _ = GlobalUnlock(m);
+            // CF_UNICODETEXT; the memory is the clipboard's from here on
+            SetClipboardData(13, Some(HANDLE(m.0)))?;
+            Ok(())
+        })();
+        let _ = CloseClipboard();
+        done
+    }
+}
+
 pub fn run(trial: Trial) -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -303,14 +415,18 @@ pub fn run(trial: Trial) -> Result<()> {
         let kit = Kit::new(place.k)?;
         let s = Surface::new(&kit, place.size().0, place.size().1, place.k)?;
         let now = Instant::now();
-        let facts = Facts { time: clock(), temp: temperature(), ..Default::default() };
+        let dir = own_folder(&trial);
+        let features = Features::load(Store::new(dir.clone()));
+        let facts = Facts { time: clock(), temp: temperature(), alerts: features.bool("prayerAlerts"), ..Default::default() };
         let mut app = App {
             hwnd, trial, times: Vec::new(), sent: Vec::new(), place, kit, s, scene: Scene::new(), m: Moves::new(), tx, system, glass,
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, front: 0, shown: false,
+            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
         };
+        app.schedule(false);
         app.live(rx)
     }
 }
@@ -319,6 +435,7 @@ impl App {
     fn live(&mut self, rx: Receiver<Event>) -> Result<()> {
         let mut poll = Instant::now();
         let mut slow = Instant::now();
+        let mut second = Instant::now();
         let mut msg = MSG::default();
         // the wave needs steps finer than the 15.6 ms a plain wait is counted in
         let timer = unsafe { CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0)? };
@@ -348,6 +465,11 @@ impl App {
                     (self.facts.time, self.facts.temp, self.dirty) = (time, temp, true);
                 }
             }
+            if now >= second {
+                second = now + Duration::from_secs(1);
+                self.second(now)?;
+            }
+            self.count_down(now);
             if self.out_at.is_some_and(|t| now - t >= HOVER_OUT) {
                 (self.out_at, self.hover) = (None, false);
             }
@@ -363,7 +485,10 @@ impl App {
                 }
                 continue;
             }
-            let mut until = poll;
+            let mut until = poll.min(second);
+            for t in [self.toast_until, self.copied_until].into_iter().flatten() {
+                until = until.min(t);
+            }
             if let Some(t) = self.out_at {
                 until = until.min(t + HOVER_OUT);
             }
@@ -375,6 +500,130 @@ impl App {
                 SetWaitableTimer(timer, &-(wait.as_nanos() as i64 / 100), 0, None, None, false)?;
                 MsgWaitForMultipleObjectsEx(Some(&[timer]), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             }
+        }
+    }
+
+    // ---- prayers and reminders ----
+    /// Once a second: the prayer times, their alerts, and whether a reminder is due.
+    fn second(&mut self, now: Instant) -> Result<()> {
+        let ms = now_ms();
+        let first = self.looked;
+        self.looked = ms;
+        if self.prayer.as_ref().is_none_or(|p| !p.holds(ms)) && (self.prayer.is_some() || (ms / 60e3) as u64 != (first / 60e3) as u64) {
+            let adjust = self.features.get()["hijriAdjust"].as_i64().unwrap_or(0);
+            self.prayer = Prayer::load(&theirs(), ms, self.features.bool("asrHanafi"), adjust);
+        }
+        self.show_times();
+        if self.facts.alerts {
+            match self.prayer.as_ref().and_then(|p| p.call(first, ms)) {
+                Some(prayer::Call::Now(name, at)) => {
+                    if !self.trial.hidden {
+                        prayer::chime();
+                    }
+                    self.toast(now, Toast { now: true, label: format!("حان الآن موعد صلاة {name}"), value: at }, 9000);
+                }
+                Some(prayer::Call::Soon(name, at)) => self.toast(now, Toast { now: false, label: format!("{name} بعد 10 دقائق"), value: at }, 5000),
+                None => {}
+            }
+        }
+        if ms >= self.remind_at && self.card.is_none() && self.features.bool("reminders") && !self.quiet() && self.shown && self.mode < Mode::Toast {
+            // the glass first, so the card doesn't come up without it
+            if self.recording || self.glass_at.is_some_and(|t| !self.glass_asked && now - t < Duration::from_millis(1500)) {
+                self.show_card(now)?;
+            } else if !self.glass_asked {
+                self.ask_glass(now);
+            }
+        }
+        Ok(())
+    }
+
+    /// The Prayer tab's words, worked out only while they are seen.
+    fn show_times(&mut self) {
+        if self.facts.tab == 1 && self.mode == Mode::Open {
+            let v = self.prayer.as_ref().map(|p| p.view(now_ms(), self.features.bool("slidePrayer")));
+            if v != self.facts.prayer {
+                (self.facts.prayer, self.dirty) = (v, true);
+            }
+        }
+    }
+
+    fn toast(&mut self, now: Instant, t: Toast, ms: u64) {
+        (self.facts.toast, self.dirty) = (t, true);
+        self.toast_until = Some(now + Duration::from_millis(ms));
+    }
+
+    /// Quiet hours may go past midnight.
+    fn quiet(&self) -> bool {
+        let f = self.features.get();
+        let at = |k: &str, d: i64| f[k].as_i64().unwrap_or(d);
+        let (t, from, to) = (unsafe { GetLocalTime() }, at("quietFrom", 1380), at("quietTo", 420));
+        let m = t.wHour as i64 * 60 + t.wMinute as i64;
+        f["quietHours"] == true && if from <= to { m >= from && m < to } else { m >= from || m < to }
+    }
+
+    /// The next reminder's time; one already set outlives a restart unless `anew`.
+    fn schedule(&mut self, anew: bool) {
+        let every = self.features.get()["remindEvery"].as_f64().filter(|v| *v > 0.0).unwrap_or(5.0) * 60e3;
+        let (file, ms) = (self.dir.join("remind-at.txt"), now_ms());
+        let kept = std::fs::read_to_string(&file).ok().and_then(|s| s.trim().parse::<f64>().ok()).filter(|t| !anew && *t > ms && *t - ms <= every);
+        self.remind_at = kept.unwrap_or(ms + every);
+        let _ = std::fs::write(file, format!("{:.0}", self.remind_at));
+    }
+
+    fn show_card(&mut self, now: Instant) -> Result<()> {
+        let on = |i: &card::Item| self.features.bool(["remindAyah", "remindDhikr", "remindDua"][i.kind as usize]);
+        self.bag.retain(on);
+        if self.bag.is_empty() {
+            let mut all = card::items();
+            if all.iter().any(on) {
+                all.retain(on);
+            }
+            // shuffled
+            let mut r = now_ms() as u64 | 1;
+            for i in (1..all.len()).rev() {
+                r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                all.swap(i, (r >> 33) as usize % (i + 1));
+            }
+            self.bag = all;
+        }
+        let Some(item) = self.bag.pop() else { return Ok(()) };
+        let k = self.place.k;
+        let c = Card::new(&self.kit, item, k, (self.s.snap((WIN_W - card::WIDTH) / 2.0) + 22.0).mul_add(k, 0.0).fract())?;
+        let whole = self.features.get()["remindFor"].as_f64().filter(|v| *v > 0.0).unwrap_or(30.0) as f32;
+        (self.card, self.card_h, self.card_cursor, self.counted) = (Some((whole, whole)), c.h, self.cursor(), now);
+        (self.facts.copied, self.facts.paused, self.dirty) = (false, false, true);
+        self.scene.set_card(Some(c));
+        Ok(())
+    }
+
+    fn hide_card(&mut self) {
+        self.card = None;
+        // it doesn't spring open under the cursor when the card leaves
+        self.hover = false;
+        self.schedule(true);
+    }
+
+    /// The card's time runs, but not while it is being read; alerts end.
+    fn count_down(&mut self, now: Instant) {
+        let dt = (now - std::mem::replace(&mut self.counted, now)).as_secs_f32();
+        let reading = self.active && self.mode == Mode::Card && self.cursor() != self.card_cursor;
+        if let Some((left, _)) = &mut self.card {
+            if !reading {
+                *left -= dt;
+            }
+            let over = *left <= 0.0;
+            if reading != self.facts.paused {
+                (self.facts.paused, self.dirty) = (reading, true);
+            }
+            if over {
+                self.hide_card();
+            }
+        }
+        if self.toast_until.is_some_and(|t| now >= t) {
+            self.toast_until = None;
+        }
+        if self.copied_until.is_some_and(|t| now >= t) {
+            (self.copied_until, self.facts.copied, self.dirty) = (None, false, true);
         }
     }
 
@@ -396,11 +645,11 @@ impl App {
             Event::Glass(g) => {
                 self.glass_asked = false;
                 if let Some(g) = g {
-                    if self.front_glass.is_empty() || self.mode != Mode::Open {
+                    if self.front_glass.is_empty() || self.mode < Mode::Card {
                         self.front_glass = g;
                         self.fade = 0;
                         self.scene.set_glass(Some(self.front_glass.clone()));
-                        self.dirty |= self.mode == Mode::Open;
+                        self.dirty |= self.mode >= Mode::Card;
                     } else {
                         self.next_glass = g;
                         // the page's ten steps at 240 Hz are 42 ms: as long in three
@@ -529,28 +778,34 @@ impl App {
         let r = self.island(now);
         let (fx, fy) = ((r.x - x).max(x - r.x - r.w).max(0.0), (r.y - y).max(y - r.y - r.h).max(0.0));
         self.far = fx.hypot(fy) > 400.0;
-        let pad = if self.active { 8.0 } else if self.line { 6.0 } else { 2.0 };
+        // an alert or a card is there to be clicked: it takes the mouse at once
+        let clickable = self.mode == Mode::Card || (self.mode == Mode::Toast && self.facts.toast.now);
+        let pad = if self.active { 8.0 } else if self.is_line() { 6.0 } else { 2.0 };
         if fx > pad || fy > pad || self.trial.hidden {
             self.inside = None;
             self.set_active(now, false);
         } else {
             let since = *self.inside.get_or_insert(now);
-            let click = !self.line && unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000 != 0;
-            if !self.active && (now - since >= if self.line { LINE_INTENT } else { HOVER_INTENT } || click) {
+            let click = !self.is_line() && unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000 != 0;
+            if !self.active && (clickable || now - since >= if self.is_line() { LINE_INTENT } else { HOVER_INTENT } || click) {
                 self.set_active(now, true);
             }
         }
-        let over = if self.active && self.mode == Mode::Open { self.hit(x, y) } else { None };
+        let over = if self.active && self.mode >= Mode::Card { self.hit(x, y) } else { None };
         self.set_over(now, over);
         // the glass is taken as the cursor arrives, so it is ready when the island opens
-        if (self.mode == Mode::Open || self.inside.is_some()) && !self.recording && !self.glass_asked && self.glass_at.is_none_or(|t| now - t >= GLASS_EVERY) {
+        if (self.mode >= Mode::Card || self.inside.is_some()) && !self.recording && !self.glass_asked && self.glass_at.is_none_or(|t| now - t >= GLASS_EVERY) {
             self.ask_glass(now);
         }
     }
 
     fn hit(&self, x: f32, y: f32) -> Option<Target> {
         let r = Rect::new((WIN_W - OPEN.0) / 2.0, 0.0, OPEN.0, OPEN.1);
-        Places::new(&self.kit, r, &self.facts).hit(&self.facts, x, y)
+        match self.mode {
+            Mode::Card => Scene::card_hit(x, y),
+            Mode::Open => Places::new(&self.kit, r, &self.facts, &tab_looks(self.facts.tab)).hit(&self.facts, x, y),
+            _ => None,
+        }
     }
 
     fn set_active(&mut self, now: Instant, on: bool) {
@@ -587,7 +842,7 @@ impl App {
 
     /// The thin line over a browser's tabs.
     fn update_line(&mut self, now: Instant) {
-        if self.active || self.mode == Mode::Open {
+        if self.active || self.mode >= Mode::Toast {
             return;
         }
         let k = self.place.k;
@@ -614,7 +869,7 @@ impl App {
                 let over = self.hit(x, y);
                 self.set_over(now, over);
             }
-            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if self.mode == Mode::Open => {
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if self.mode >= Mode::Card => {
                 let (x, y) = at();
                 self.down = self.hit(x, y);
                 if let Some(t) = self.down {
@@ -625,6 +880,9 @@ impl App {
                     self.seek = Some(self.along(x));
                     self.dirty = true;
                 }
+            }
+            WM_LBUTTONUP if self.mode == Mode::Toast && self.facts.toast.now => {
+                (self.toast_until, self.hover) = (None, false);
             }
             WM_LBUTTONUP => {
                 let (x, y) = at();
@@ -655,6 +913,14 @@ impl App {
                 self.pinned = !self.pinned;
                 self.hover &= self.pinned;
             }
+            TRY if self.trial.hidden => match m.wParam.0 {
+                1 => {
+                    self.ask_glass(now);
+                    self.show_card(now)?;
+                }
+                2 => self.toast(now, Toast { now: true, label: "حان الآن موعد صلاة العشاء".into(), value: "6:24 PM".into() }, 1500),
+                _ => self.select(now, 1 - self.facts.tab),
+            },
             MOVED => {
                 self.place = Place::main_display();
                 self.kit = Kit::new(self.place.k)?;
@@ -673,7 +939,7 @@ impl App {
     }
 
     fn along(&self, x: f32) -> f32 {
-        let b = Places::new(&self.kit, Rect::new((WIN_W - OPEN.0) / 2.0, 0.0, OPEN.0, OPEN.1), &self.facts).bar;
+        let b = Places::new(&self.kit, Rect::new((WIN_W - OPEN.0) / 2.0, 0.0, OPEN.0, OPEN.1), &self.facts, &tab_looks(0)).bar;
         ((x - b.x) / b.w).clamp(0.0, 1.0)
     }
 
@@ -698,8 +964,32 @@ impl App {
                 self.play_lock = Some((self.song.playing, now + Duration::from_millis(1800)));
                 self.take_song();
             }
+            Target::Tab(i) if i < 2 => self.select(now, i),
+            Target::Bell => {
+                self.facts.alerts = !self.facts.alerts;
+                self.features.set(&json!({ "prayerAlerts": self.facts.alerts }));
+                self.dirty = true;
+            }
+            Target::Close => self.hide_card(),
+            Target::Copy => {
+                let text = self.scene.card_text();
+                if self.trial.hidden {
+                    self.sent.push(format!("copy {} letters", text.chars().count()));
+                } else if copy_text(self.hwnd, &text).is_err() {
+                    return;
+                }
+                (self.facts.copied, self.copied_until, self.dirty) = (true, Some(now + Duration::from_millis(1600)), true);
+            }
             // the other tabs, Settings and the mini player are the next pieces
             _ => {}
+        }
+    }
+
+    fn select(&mut self, now: Instant, tab: usize) {
+        if tab != self.facts.tab {
+            (self.facts.tab, self.dirty) = (tab, true);
+            self.m.tab(now, tab);
+            self.show_times();
         }
     }
 
@@ -721,12 +1011,20 @@ impl App {
 
     // ---- the shape ----
     fn is_line(&self) -> bool {
-        self.line && self.mode != Mode::Open
+        self.line && self.mode < Mode::Toast
     }
 
     fn set_mode(&mut self, now: Instant) {
-        let next = if self.hover || self.pinned {
+        // renderer.js currentMode: an alert and a card stay under the cursor, to be clicked and read
+        let toast = self.toast_until.is_some();
+        let next = if !self.pinned && toast && (self.facts.toast.now || self.card.is_some()) {
+            Mode::Toast
+        } else if !self.pinned && self.card.is_some() {
+            Mode::Card
+        } else if self.hover || self.pinned {
             Mode::Open
+        } else if toast {
+            Mode::Toast
         } else if self.song.has && self.song.playing && !self.song.front {
             Mode::Compact
         } else {
@@ -736,8 +1034,9 @@ impl App {
             self.shrinking = (next as u8) < self.mode as u8;
             self.mode = next;
             self.dirty = true;
+            self.show_times();
         }
-        self.m.shape(now, next, self.shrinking, self.line, self.song.has);
+        self.m.shape(now, next, self.shrinking, self.is_line(), self.song.has, self.card_h, self.facts.toast.now);
     }
 
     fn ask_glass(&mut self, now: Instant) {
@@ -769,8 +1068,13 @@ impl App {
             Some(v) => v * self.song.dur,
             None => self.song.now(self.song_at),
         };
-        let bar = if self.mode == Mode::Open && self.song.dur > 0.0 { (self.facts.pos as u32, (self.facts.pos / self.song.dur * 244.0 * self.place.k).round() as i32) } else { (0, 0) };
-        let wave = self.song.playing && !self.is_line() && self.mode != Mode::Idle;
+        let bar = if self.mode == Mode::Open && self.facts.tab == 0 && self.song.dur > 0.0 { (self.facts.pos as u32, (self.facts.pos / self.song.dur * 244.0 * self.place.k).round() as i32) } else { (0, 0) };
+        let wave = match self.mode {
+            Mode::Card => !self.facts.paused,
+            Mode::Compact => !self.is_line(),
+            Mode::Open => self.song.playing && self.facts.tab == 0,
+            _ => false,
+        };
         if !moving && self.shown && !self.dirty && bar == self.drawn_bar {
             if wave && now - self.drawn_at >= WAVE_STEP {
                 self.draw_wave(now);
@@ -788,19 +1092,29 @@ impl App {
             }
             self.scene.set_glass(Some(self.front_glass.clone()));
         }
-        let fr = self.frame(now, if moving { Some(self.clock(now)) } else { None });
+        if self.mode == Mode::Open {
+            // the light box follows the open tab while it widens
+            let looks = self.m.looks(now);
+            let to = Places::new(&self.kit, Rect::new(0.0, 0.0, OPEN.0, OPEN.1), &self.facts, &looks).thumb(self.facts.tab);
+            self.m.thumb[0].go(now, to.0, 0.42, 0.0, SPRING);
+            self.m.thumb[1].go(now, to.1, 0.42, 0.0, SPRING);
+        }
+        let fr = Frame { left: if moving || !wave { self.time_left() } else { None }, ..self.frame(now, if moving { Some(self.clock(now)) } else { None }) };
         let t = Touch { hover: self.m.hover.map(|a| a.get(now)), press: self.m.press.map(|a| a.get(now)) };
         self.scene.draw(&self.kit, &self.s, &fr, &self.facts, &t)?;
         self.under = None;
         if !moving {
-            self.scene.settle(self.mode != Mode::Open);
+            self.scene.settle(self.mode < Mode::Card);
+            if self.mode != Mode::Card {
+                self.scene.set_card(None);
+            }
             self.kit.trim();
             if wave {
-                let r = self.scene.wave(&self.kit, &self.s, &fr, &self.facts, None);
+                let r = if self.mode == Mode::Card { self.scene.time_bar(&self.s, &fr, None) } else { self.scene.wave(&self.kit, &self.s, &fr, &self.facts, None) };
                 let k = self.place.k;
                 let rc = RECT { left: (r.x * k) as i32 - 1, top: (r.y * k) as i32 - 1, right: ((r.x + r.w) * k) as i32 + 2, bottom: ((r.y + r.h) * k) as i32 + 2 };
                 self.under = Some((rc, self.rows(rc).flat_map(|r| self.s.pixels()[r].to_vec()).collect()));
-                self.scene.wave(&self.kit, &self.s, &fr, &self.facts, Some(self.clock(now)));
+                self.tick(now, &fr);
             }
         }
         (self.dirty, self.drawn_bar, self.drawn_at) = (false, bar, now);
@@ -829,6 +1143,20 @@ impl App {
         Ok(if moving { Due::Now } else if wave { Due::Wave } else { Due::Later })
     }
 
+    /// What moves on its own over a still picture: the wave, or the card's time.
+    fn tick(&self, now: Instant, fr: &Frame) {
+        if self.mode == Mode::Card {
+            self.scene.time_bar(&self.s, fr, self.time_left());
+        } else {
+            self.scene.wave(&self.kit, &self.s, fr, &self.facts, Some(self.clock(now)));
+        }
+    }
+
+    /// The card's time as the page shows it: a quarter of a second behind (its bar's transition).
+    fn time_left(&self) -> Option<f32> {
+        Some(self.card.map_or(0.0, |(left, whole)| ((left + 0.25) / whole).clamp(0.0, 1.0)))
+    }
+
     /// The wave's own clock (an hour at most: finer steps than a day's seconds have).
     fn clock(&self, now: Instant) -> f32 {
         ((now - self.start).as_secs_f64() % 3600.0) as f32
@@ -844,12 +1172,24 @@ impl App {
             is_line: self.is_line(),
             shadow: m.shadow.get(now),
             tint: m.tint.get(now),
-            sheen_open: self.mode == Mode::Open,
+            look: match self.mode {
+                Mode::Open => Look::Open,
+                Mode::Card => Look::Card,
+                Mode::Toast if self.facts.toast.now => Look::Alert,
+                _ => Look::Closed,
+            },
+            carded: m.carded.get(now),
             edge: m.edge.get(now),
             glow: m.glow.get(now),
             info: m.info.get(now),
             compact: m.compact.get(now),
+            toast: m.toast.get(now),
+            card: m.card.get(now),
             open: m.open.get(now),
+            tabs: m.looks(now),
+            thumb: (m.thumb[0].get(now), m.thumb[1].get(now)),
+            view: m.view.get(now),
+            left: None,
             art: m.art.get(now),
             art_glow: m.art_glow.get(now),
             wave,
@@ -873,7 +1213,7 @@ impl App {
         for (to, from) in self.rows(*rc).zip(px.chunks_exact(line)) {
             self.s.pixels_mut()[to].copy_from_slice(from);
         }
-        self.scene.wave(&self.kit, &self.s, &self.frame(now, None), &self.facts, Some(self.clock(now)));
+        self.tick(now, &self.frame(now, None));
         self.put(Some(*rc));
         self.drawn_at = now;
     }
@@ -907,6 +1247,35 @@ mod tests {
 
     /// The page's own values while it opens, closes and turns back half way (ref.mjs motion).
     #[test]
+    fn tabs_switch_like_the_page() {
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
+        let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/ref/out/tabs.txt"));
+        let rows: Vec<Vec<f32>> = text.lines().map(|l| l.split(' ').map(|v| v.parse().unwrap()).collect()).collect();
+        let kit = Kit::new(1.25).unwrap();
+        let facts = Facts { tab: 1, ..Default::default() };
+        let t = Instant::now();
+        let mut m = Moves::new();
+        m.tab(t, 1);
+        let mut far = [0f32; 10];
+        for row in &rows {
+            let at = t + Duration::from_secs_f32((row[0] - rows[0][0]) / 1000.0);
+            let looks = m.looks(at);
+            let room = |i: usize| looks[i].room.min(kit.measure(TAB_NAMES[i], tab_font(i == 1)));
+            let view = m.view.get(at);
+            let ours = [m.thumb[0].get(at), m.thumb[1].get(at), room(0), looks[0].name, looks[0].gap, room(1), looks[1].name, looks[1].gap, view.clamp(0.0, 1.0), 8.0 * (1.0 - view)];
+            for (i, (a, b)) in ours.iter().zip(&row[1..]).enumerate() {
+                far[i] = far[i].max((a - b).abs());
+            }
+            let to = Places::new(&kit, Rect::new(0.0, 0.0, OPEN.0, OPEN.1), &facts, &looks).thumb(1);
+            m.thumb[0].go(at, to.0, 0.42, 0.0, SPRING);
+            m.thumb[1].go(at, to.1, 0.42, 0.0, SPRING);
+        }
+        println!("farthest: {far:?}");
+        // the box is a frame late in the page at times: in one it runs 3 px and narrows 2
+        assert!(rows.len() > 100 && far.iter().zip([3.5, 2.1, 1.0, 0.04, 0.3, 1.0, 0.04, 0.3, 0.04, 0.3]).all(|(f, most)| *f <= most), "{far:?}");
+    }
+
+    #[test]
     fn moves_like_the_page() {
         let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/ref/out/motion.txt"));
         let rows: Vec<Vec<&str>> = text.lines().map(|l| l.split(' ').collect()).collect();
@@ -915,12 +1284,12 @@ mod tests {
         let mut far = Vec::new();
         for name in ["open", "close", "back"] {
             let mut m = Moves::new();
-            m.shape(t, Mode::Compact, false, false, true);
+            m.shape(t, Mode::Compact, false, false, true, 0.0, false);
             let mut from = t + Duration::from_secs(2);
-            m.shape(from, Mode::Open, false, false, true);
+            m.shape(from, Mode::Open, false, false, true, 0.0, false);
             if name != "open" {
                 from += Duration::from_millis(if name == "close" { 2000 } else { 200 });
-                m.shape(from, Mode::Compact, true, false, true);
+                m.shape(from, Mode::Compact, true, false, true, 0.0, false);
             }
             for row in rows.iter().filter(|r| r[0] == name) {
                 let n: Vec<f32> = row[1..].iter().map(|v| v.parse().unwrap()).collect();

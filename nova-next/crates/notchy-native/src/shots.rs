@@ -1,15 +1,23 @@
 //! The same states as ref/ref.mjs, drawn here, against the page's own pictures.
 use windows::core::Result;
 
-use crate::{blur, paint::*, scene::*};
+use crate::{blur, card::{self, Card, Kind}, paint::*, prayer::{Row, State, View}, scene::*};
 
 const K: f32 = 1.25;
 
 fn still(size: (f32, f32, f32)) -> Frame {
-    Frame { cx: 320.0, w: size.0, h: size.1, r: size.2, is_line: false, shadow: 0.0, tint: 0.0, sheen_open: false, edge: 0.0, glow: 0.0, info: Layer::OUT, compact: Layer::OUT, open: Layer::OUT, art: 1.0, art_glow: 1.0, wave: Some(0.0), gear: 0.0, solid: false }
+    Frame { cx: 320.0, w: size.0, h: size.1, r: size.2, is_line: false, shadow: 0.0, tint: 0.0, look: Look::Closed, carded: 0.0, edge: 0.0, glow: 0.0, info: Layer::OUT, compact: Layer::OUT, toast: Layer::OUT, card: Layer::OUT, open: Layer::OUT, tabs: tab_looks(0), thumb: (3.0, 86.0), view: 1.0, left: Some(1.0), art: 1.0, art_glow: 1.0, wave: Some(0.0), gear: 0.0, solid: false }
 }
 fn opened(glow: f32) -> Frame {
-    Frame { shadow: 1.0, tint: 1.0, sheen_open: true, edge: 1.0, glow, open: Layer::IN, ..still(OPEN) }
+    Frame { shadow: 1.0, tint: 1.0, look: Look::Open, edge: 1.0, glow, open: Layer::IN, ..still(OPEN) }
+}
+
+/// The Prayer tab as ref.mjs sets it up.
+fn day(name: &'static str, left: &str, at: &str, next: usize) -> View {
+    let names = ["الفجر", "الشروق", "الظهر", "العصر", "المغرب", "العشاء"];
+    let times = ["5:16 AM", "6:48 AM", "11:54 AM", "2:43 PM", "5:01 PM", "6:24 PM"];
+    let rows = (0..6).map(|i| Row { name: names[i].into(), iftar: false, time: times[i].into(), state: if i < next { State::Past } else if i == next { State::Next } else { State::Later } });
+    View { name, left: left.into(), at: at.into(), hijri: "14 رجب 1448".into(), ramadan: None, rows: rows.collect(), foot: "Giza · Egyptian General Authority of Survey".into() }
 }
 
 pub fn run(refs: &str, out: &str) -> Result<()> {
@@ -19,19 +27,60 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
     let glass = blur::glass(&std::fs::read(format!("{refs}/backdrop.bgra"))?, 213, 120);
     let art = Art::from_bytes(&kit, &std::fs::read(format!("{refs}/art.png"))?, K)?;
     let long = "A much longer song title that cannot fit on one line of the card";
-    let song = Facts { time: "9:41 PM".into(), temp: Some("17°".into()), has: true, title: "Blinding Lights".into(), artist: "The Weeknd".into(), playing: true, pos: 83.0, dur: 200.0, browser: false, lyric: None, vol: 0.4 };
+    let song = Facts { time: "9:41 PM".into(), temp: Some("17°".into()), has: true, title: "Blinding Lights".into(), artist: "The Weeknd".into(), playing: true, pos: 83.0, dur: 200.0, browser: false, lyric: None, vol: 0.4, alerts: true, ..Default::default() };
     let none = Facts { has: false, playing: false, ..song.clone() };
-    let states: Vec<(&str, Frame, Facts, bool)> = vec![
+    let mut states: Vec<(&str, Frame, Facts, bool)> = vec![
         ("idle", Frame { info: Layer::IN, ..still(IDLE) }, none.clone(), true),
         ("compact", Frame { compact: Layer::IN, ..still(COMPACT) }, song.clone(), true),
         ("line", Frame { is_line: true, ..still(LINE) }, song.clone(), true),
-        ("open-empty", opened(0.0), none, true),
+        ("open-empty", opened(0.0), none.clone(), true),
         ("open-playing", opened(1.0), song.clone(), true),
         ("open-paused", Frame { art: 0.0, art_glow: 0.0, ..opened(1.0) }, Facts { playing: false, ..song.clone() }, true),
         ("open-long-noart", opened(1.0), Facts { title: long.into(), artist: "Someone".into(), browser: true, ..song.clone() }, false),
         ("open-recording", Frame { solid: true, ..opened(1.0) }, song.clone(), true),
         ("open-lyrics", opened(1.0), Facts { lyric: Some("I said, ooh, I am blinded by the lights".into()), ..song }, true),
     ];
+    // the Prayer tab, its alerts and the cards
+    let looks = tab_looks(1);
+    let r = Rect::new(70.0, 0.0, OPEN.0, OPEN.1);
+    let tab = |time: &str, v: Option<View>, alerts: bool| {
+        let f = Facts { tab: 1, time: time.into(), prayer: v, alerts, ..none.clone() };
+        (Frame { tabs: looks, thumb: Places::new(&kit, r, &f, &looks).thumb(1), ..opened(0.0) }, f)
+    };
+    for (name, (fr, f)) in [
+        ("prayer-night", tab("9:41 PM", Some(day("الفجر", "7:35:53", "غدًا 5:17 AM", 6)), true)),
+        ("prayer-day", tab("12:30 PM", Some(day("العصر", "2:13:00", "اليوم 2:43 PM", 3)), true)),
+        ("prayer-ramadan", {
+            let mut v = day("العصر", "2:13:00", "اليوم 2:43 PM", 3);
+            v.rows[4].iftar = true;
+            v.rows.insert(0, Row { name: "الإمساك".into(), iftar: false, time: "5:07 AM".into(), state: State::Past });
+            (v.hijri, v.ramadan) = ("14 رمضان 1448".into(), Some("رمضان كريم · الإفطار \u{2066}5:01 PM\u{2069} · بعد \u{2066}4:31:00\u{2069}".into()));
+            tab("12:30 PM", Some(v), true)
+        }),
+        ("prayer-off", tab("12:30 PM", Some(day("العصر", "2:13:00", "اليوم 2:43 PM", 3)), false)),
+        ("prayer-loading", tab("9:41 PM", None, true)),
+    ] {
+        states.push((name, fr, f, true));
+    }
+    for (name, now, label, value) in [("toast-prayer", true, "حان الآن موعد صلاة العشاء", "6:24 PM"), ("toast-soon", false, "العصر بعد 10 دقائق", "2:43 PM")] {
+        let fr = Frame { toast: Layer::IN, look: if now { Look::Alert } else { Look::Closed }, glow: now as u8 as f32, ..still(TOAST) };
+        states.push((name, fr, Facts { toast: Toast { now, label: label.into(), value: value.into() }, ..none.clone() }, true));
+    }
+    let mut cards = std::collections::HashMap::new();
+    for (kind, short, long) in [(Kind::Ayah, "card-ayah-short", "card-ayah-long"), (Kind::Dhikr, "card-dhikr-short", "card-dhikr-long"), (Kind::Dua, "card-dua-short", "card-dua-long")] {
+        let all: Vec<_> = card::items().into_iter().filter(|i| i.kind == kind).collect();
+        let longest = all.iter().rev().max_by_key(|i| i.text.encode_utf16().count()).unwrap().clone();
+        let other = |has: &str| card::items().into_iter().find(|i| i.text.contains(has)).unwrap();
+        let more = [("card-other-1", other("ﷺ")), ("card-other-2", other("آت"))];
+        for (name, item) in [(short, all[0].clone()), (long, longest)].into_iter().chain(more.into_iter().filter(|_| kind == Kind::Dua)) {
+            let t = std::time::Instant::now();
+            let made = Card::new(&kit, item, K, 0.0)?;
+            println!("{name:<16} {:.0} px high, laid out in {:.1} ms", made.h, t.elapsed().as_secs_f32() * 1000.0);
+            let fr = Frame { shadow: 1.0, tint: 1.0, look: Look::Card, carded: 1.0, edge: 1.0, glow: 1.0, card: Layer::IN, ..still((card::WIDTH, made.h, CARD_R)) };
+            cards.insert(name, made);
+            states.push((name, fr, none.clone(), true));
+        }
+    }
     if std::env::var("NT_WIDTHS").is_ok() {
         for (t, f, want) in [("Media", font(14.0, 600), 39.344), ("Blinding Lights", Font { spacing: -0.16, ..font(16.0, 600) }, 104.406), ("The Weeknd", font(12.5, 400), 67.203), ("9:41 PM", Font { tabular: true, ..font(14.0, 600) }, 50.719), ("-1:57", Font { tabular: true, ..font(12.0, 500) }, 27.469), ("17°", font(13.0, 600), 17.219)] {
             println!("{t:<16} {:>8.3} page {want:>8.3}", kit.measure(t, f));
@@ -42,6 +91,7 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
     for (name, frame, facts, real_art) in states {
         let mut scene = Scene::new();
         scene.set_glass(Some(glass.clone()));
+        scene.set_card(cards.remove(name));
         scene.set_art(if real_art { art.clone() } else { placeholder.clone() });
         let t = std::time::Instant::now();
         scene.draw(&kit, &s, &frame, &facts, &Touch::default())?;
@@ -107,7 +157,7 @@ fn speed(kit: &Kit, s: &Surface, glass: &[u8], art: &Art) -> Result<()> {
     let mut i = 0.0;
     time("shadow new", &mut || { i += 1.0; on(&|| s.shadow(kit, Rect { h: r.h + i, ..r }, 34.0, true, Shadow { y: 6.0, blur: 18.0, spread: -6.0, color: c }).unwrap()) });
     let f = &song;
-    time("places (text widths)", &mut || { Places::new(kit, r, f); });
+    time("places (text widths)", &mut || { Places::new(kit, r, f, &tab_looks(0)); });
     let still = opened(1.0);
     time("wave", &mut || { scene.wave(kit, s, &still, f, Some(0.3)); });
     time("tab, still", &mut || { scene.draw(kit, s, &still, f, &Touch::default()).unwrap() });
