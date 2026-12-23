@@ -310,3 +310,28 @@ body[data-theme="liquid"] .topbar .clock { padding-right: 4px; }
 .cc-none { font-size: 13px; color: var(--text-3); padding: 8px 10px; }
 .cc-mod { gap: 10px; }
 .cc-menu [data-id] span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* my version (Liquid): closed, a MacBook-style notch (black, corners curving into the top edge)
+   with as little in it as possible: the time only; a song shows its cover and the wave, no text.
+   (The lyrics line in the notch is kept below for other themes; Liquid shows lyrics in Media.) */
+body[data-theme="liquid"] #island:is(.idle, .compact):not(.vertical):not(.addr-line):not(.addr-slim) { --w: 150px; --h: 30px; --r: 12px; }
+body[data-theme="liquid"] #island.compact:not(.vertical):not(.addr-line):not(.addr-slim),
+body[data-theme="liquid"] #island.compact.c-wide:not(.vertical):not(.addr-line):not(.addr-slim),
+body[data-theme="liquid"] #island.compact.has-lyrics:not(.vertical):not(.addr-line):not(.addr-slim) { --w: 170px; --h: 30px; --r: 12px; }
+body[data-theme="liquid"] #island.compact .l-compact:not(.timer) .c-title,
+body[data-theme="liquid"] #island.compact #c-lyric { display: none !important; }
+body[data-theme="liquid"] #island.compact .c-art { width: 20px; height: 20px; border-radius: 6px; }
+body[data-theme="liquid"] .l-compact { padding: 0 14px 0 10px; }
+body[data-theme="liquid"] .l-info .info-slide:not([data-feat="slideClock"]) { display: none !important; }
+body[data-theme="liquid"] .l-info .info-slide[data-feat="slideClock"] { opacity: 1; filter: none; transform: none; justify-content: center; }
+body[data-theme="liquid"] .l-info #i-date, body[data-theme="liquid"] .l-info #i-wx { display: none !important; }
+/* the notch's ears: two small black curves where it meets the top edge */
+body[data-theme="liquid"] #island.docked:is(.idle, .compact):not(.vertical):not(.addr-line)::before,
+body[data-theme="liquid"] #island.docked:is(.idle, .compact):not(.vertical):not(.addr-line)::after {
+  content: ""; position: absolute; top: 0; width: 10px; height: 10px; pointer-events: none;
+  background: radial-gradient(circle at 0 100%, transparent 9.5px, #000 10px);
+}
+body[data-theme="liquid"] #island.docked:is(.idle, .compact):not(.vertical):not(.addr-line)::before { left: -10px; transform: scaleX(-1); }
+body[data-theme="liquid"] #island.docked:is(.idle, .compact):not(.vertical):not(.addr-line)::after { right: -10px; }
+body[data-theme="liquid"] #island.compact:not(.vertical) .c-art { width: 20px !important; height: 20px !important; border-radius: 6px !important; }
+body[data-theme="liquid"] #island:is(.idle, .compact) .glow { opacity: 0 !important; }
