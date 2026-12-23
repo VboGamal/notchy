@@ -223,7 +223,8 @@ pub fn battery() -> (i64, bool) {
 
 /// NVIDIA's capture helper, OBS or Streamlabs running (the island then doesn't hide from captures).
 pub fn recorder_running() -> bool {
-    const RECORDERS: &[&str] = &["nvsphelper64", "nvsphelper", "obs64", "obs32", "obs", "streamlabs obs", "streamlabs desktop", "bdcam", "camrecorder"];
+    // my version: NVIDIA's helper is left out, it runs all the time with the overlay and kept the glass off
+    const RECORDERS: &[&str] = &["obs64", "obs32", "obs", "streamlabs obs", "streamlabs desktop", "bdcam", "camrecorder"];
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
         let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
