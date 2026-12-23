@@ -39,6 +39,10 @@ pub fn request(method: &str, url: &str, headers: &str, body: Option<&[u8]>, time
 /// request() reporting progress: `on_data(received, content_length or 0)`; return false to stop
 /// (the request then fails with "too big").
 pub fn request_progress(method: &str, url: &str, headers: &str, body: Option<&[u8]>, timeout_ms: i32, on_data: &mut dyn FnMut(usize, usize) -> bool) -> Result<Response, String> {
+    // my version (Notchy): NOTCHY_NET_LOG=1 logs every address the app contacts (the host only)
+    if std::env::var_os("NOTCHY_NET_LOG").is_some() {
+        crate::log::info(&format!("net: {method} {}", url.split('/').take(3).collect::<Vec<_>>().join("/")));
+    }
     let wurl: Vec<u16> = url.encode_utf16().chain([0]).collect();
     let mut host = vec![0u16; 256];
     let mut path = vec![0u16; 4096];

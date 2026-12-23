@@ -160,6 +160,7 @@ pub const FIXED_ON: &[&str] = &["netToasts", "smartClipboard"];
 pub const FIXED_OFF: &[&str] = &[
     "tabApps", "tabShelf", "downloads", "dlToasts", "folderDownloads", "shotAutoShelf",
     "welcomeBack", "morningBrief", "wellbeing", "novaEyes", "novaPrayer", "novaFocus", "celebrate", "water",
+    "news", "autoUpdate", // Notchy: nothing from Nova's servers
 ];
 
 /// What 1.8.7 settles whatever was saved: the companion on, the taskbar strip off (coming soon), and

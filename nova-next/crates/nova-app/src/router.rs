@@ -95,14 +95,8 @@ pub fn notify_general(app: &Rc<RefCell<App>>) {
 
 /// Settings > Support: the page names a link, the app holds the addresses.
 fn support_link(key: &str) -> Option<&'static str> {
+    // my version (Notchy): no links to Nova's pages (Support, socials, its other apps); Windows' own only
     Some(match key {
-        "kofi" => "https://ko-fi.com/binamer",
-        "instapay" => "https://ipn.eg/S/binamerbm/instapay/38txJO",
-        "github" => "https://github.com/NOVA-TECH-KIT/nova-island",
-        "facebook" => "https://www.facebook.com/nova4kit/",
-        "telegram" => "https://t.me/nova4apps",
-        "qrnova" => "https://github.com/NOVA-TECH-KIT/qr-nova/releases/latest",
-        "qrnova-src" => "https://github.com/NOVA-TECH-KIT/qr-nova",
         "startupapps" => "ms-settings:startupapps",
         _ => return None,
     })
@@ -233,7 +227,7 @@ fn prefs_channel(app: &Rc<RefCell<App>>, channel: &str, args: &[Value], id: Opti
         }
         "plugin-install-file" => {
             let hwnd = app.borrow().prefs.as_ref().map(|p| p.hwnd);
-            match crate::files::pick(hwnd, "Install a plugin", false, Some(("Nova Island plugin", "*.nvp"))) {
+            match crate::files::pick(hwnd, "Install a plugin", false, Some(("Notchy plugin", "*.nvp"))) {
                 Some(p) => app.borrow().plugins.install_file(&p),
                 None => Value::Null,
             }

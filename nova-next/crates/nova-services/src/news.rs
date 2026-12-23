@@ -10,6 +10,7 @@ use crate::ctx::{now_ms, Ctx, Wake};
 
 const URL: &str = "https://raw.githubusercontent.com/NOVA-TECH-KIT/nova-island/main/news.json";
 const FIRST_MS: u64 = 2 * 60 * 1000;
+const NO_NOVA_SERVERS: bool = true; // my version (Notchy)
 const EVERY_MS: u64 = 15 * 60 * 1000;
 const DAY_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 
@@ -161,6 +162,10 @@ impl News {
     }
 
     fn read_now(&self) {
+        // my version (Notchy): never reads the Nova team's news
+        if NO_NOVA_SERVERS {
+            return;
+        }
         let r = nova_core::http::get(URL, 15000).and_then(|r| {
             if !r.ok() {
                 return Err(format!("HTTP {}", r.status));

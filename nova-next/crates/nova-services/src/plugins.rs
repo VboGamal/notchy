@@ -17,6 +17,8 @@ use crate::ctx::{now_ms, Ctx};
 const CATALOG_URL: &str = "https://raw.githubusercontent.com/NOVA-TECH-KIT/nova-island-plugins/main/plugins.json";
 const RELEASES_URL: &str = "https://api.github.com/repos/NOVA-TECH-KIT/nova-island-plugins/releases?per_page=100";
 const CATALOG_MS: f64 = 6.0 * 60.0 * 60.0 * 1000.0;
+/// my version (Notchy): nothing is fetched from Nova's servers (catalog, counts, downloads)
+const NO_NOVA_SERVERS: bool = true;
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 
 /// The catalog that ships with the app (plugins-catalog.json, signed like the online one).
@@ -352,11 +354,16 @@ impl Plugins {
 
     /// The catalog from GitHub (at most every 6 hours unless forced) and the install counts.
     pub fn refresh(&self, force: bool) {
+        // my version (Notchy): no catalog from Nova's GitHub; the plugins that come with the app
+        // and files picked from disk only
+        if NO_NOVA_SERVERS {
+            return;
+        }
         if !force && now_ms() - self.st.lock().unwrap().at < CATALOG_MS {
             return;
         }
         let get = |url: &str| -> Result<Value, String> {
-            let r = nova_core::http::request("GET", url, "accept: application/json\r\nuser-agent: Nova Island\r\n", None, 15000)?;
+            let r = nova_core::http::request("GET", url, "accept: application/json\r\nuser-agent: Notchy\r\n", None, 15000)?;
             if !r.ok() {
                 return Err(format!("HTTP {}", r.status));
             }
@@ -455,7 +462,10 @@ impl Plugins {
                 }
                 true
             };
-            let r = nova_core::http::request_progress("GET", entry["url"].as_str().unwrap_or(""), "user-agent: Nova Island\r\n", None, 60000, &mut on)?;
+            if NO_NOVA_SERVERS {
+                return Err("plugins come with the app or from a file".to_string());
+            }
+            let r = nova_core::http::request_progress("GET", entry["url"].as_str().unwrap_or(""), "user-agent: Notchy\r\n", None, 60000, &mut on)?;
             if !r.ok() {
                 return Err(format!("HTTP {}", r.status));
             }

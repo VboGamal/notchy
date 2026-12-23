@@ -435,7 +435,9 @@ const PATCHES: &[(&str, &str, &str)] = &[
     ("themes.css", "  --th-prev: #15171b;\n}\n", "  --th-prev: #15171b;\n}\n[data-theme=\"liquid\"] {\n  --th-glass: 1;\n  --th-tint: rgba(255, 255, 255, .08); --th-tint-strong: rgba(16, 18, 30, .52);\n  --th-line: rgba(255, 255, 255, .30); --th-line-w: 1px;\n  --th-text: #fff; --th-soft: rgba(255, 255, 255, .72); --th-hi: #7ef0c8;\n  --th-solid: linear-gradient(180deg, #2c3537, #1b2022);\n  --th-prev: #1d2326;\n}\n"),
     ("prefs/prefs.js", "const THEMES = [\n", "const THEMES = [\n  ['liquid', 'Liquid', 'Black notch, clear glass when open'],\n"),
     ("prefs/prefs.js", "const GLASS_THEMES = ['original', 'outline', 'snow'];", "const GLASS_THEMES = ['liquid', 'original', 'outline', 'snow'];"),
-    // my version, named Notchy (the Support and "More by Nova" pages keep the original's credit)
+    // my version, Notchy: no Nova name, pages or links in Settings (pages/prefs/notchy-text.js)
+    ("prefs/index.html", "  <script src=\"update-check.js\"></script>\n", "  <script src=\"update-check.js\"></script>\n  <script src=\"notchy-text.js\"></script>\n"),
+    // my version, named Notchy
     ("index.html", "  <title>Nova Island</title>\n", "  <title>Notchy</title>\n"),
     ("prefs/index.html", "<title>Nova Island Settings</title>", "<title>Notchy Settings</title>"),
     ("prefs/index.html", "<b>Nova Island</b>", "<b class=\"wm\">notch<em>y</em></b>"),
