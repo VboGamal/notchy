@@ -10,6 +10,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adhan;
+mod banners;
 mod bus;
 mod core;
 mod files;
@@ -182,7 +183,27 @@ const APP_NOTIFY_JS: &str = r#"(n => {
     span.textContent = text;
     label.textContent = '';
     label.append(span);
-    const over = span.offsetWidth - label.clientWidth;
+    // my version: the island as wide as the message (up to 600), and as tall as all of it for
+    // when the cursor rests on it (style-2.css: --nw, --nh); kept open while it's there
+    const chrome = t.offsetWidth - label.clientWidth;
+    const nw = Math.max(300, Math.min(600, chrome + span.offsetWidth + 8));
+    island.style.setProperty('--nw', `${Math.round(nw)}px`);
+    const probe = document.createElement('div');
+    probe.style.cssText = `position:absolute;visibility:hidden;white-space:normal;line-height:1.35;font:600 14px var(--font, "Segoe UI");width:${Math.max(120, nw - chrome)}px`;
+    probe.textContent = text;
+    document.body.append(probe);
+    island.style.setProperty('--nh', `${Math.max(52, Math.min(200, probe.offsetHeight + 26))}px`);
+    probe.remove();
+    positionIsland();
+    clearInterval(window.__noteHold);
+    let hovered = false;
+    window.__noteHold = setInterval(() => {
+      if (lastMode !== 'toast' || !t.classList.contains('appnote')) { island.classList.remove('note-full'); clearInterval(window.__noteHold); return; }
+      const h = island.matches(':hover') || !!state.hover;
+      if (h !== hovered) { hovered = h; island.classList.toggle('note-full', h); span.getAnimations().forEach((a) => (h ? a.pause() : a.play())); wake(); }
+      if (h) { state.toastUntil = Math.max(state.toastUntil, Date.now() + 1500); clearTimeout(toastTimer); toastTimer = setTimeout(render, 1600); }
+    }, 200);
+    const over = span.offsetWidth - (nw - chrome); // the width it is growing to, not the one now
     if (over <= 4) return;
     const rtl = getComputedStyle(label).direction === 'rtl';
     const ms = Math.max(2500, (over / 45) * 1000);
@@ -384,6 +405,11 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                         a.borrow_mut().core.follow_cursor();
                     } else if w.0 == TIMER_SLEEP {
                         sleep::tick(&a);
+                        // my version: apps that sent their first notification since: their banners off too
+                        static TICKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                        if TICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 60 == 59 && a.borrow().core.features.bool("appNotify") {
+                            banners::hide(&banners::home());
+                        }
                     }
                 }
                 return LRESULT(0);
@@ -470,6 +496,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             }
             WM_DESTROY => {
                 tray::remove(h);
+                banners::restore(&banners::home()); // Windows' pop-ups back as they were
                 PostQuitMessage(0);
             }
             _ => {}
@@ -581,6 +608,9 @@ pub fn features_changed(a: &Rc<RefCell<App>>, before: &Value) {
     if now["appNotify"] != before["appNotify"] {
         if now["appNotify"] == true {
             nova_sys::notify::request();
+            banners::hide(&banners::home());
+        } else {
+            banners::restore(&banners::home());
         }
         s.app_notify.set_enabled(now["appNotify"] == true);
     }
@@ -972,6 +1002,9 @@ fn run() -> Result<(), String> {
             s.tasks.start();
             if s.core.features.get()["appNotify"] == true {
                 nova_sys::notify::request();
+                banners::hide(&banners::home());
+            } else {
+                banners::restore(&banners::home());
             }
             s.app_notify.start();
             // the desktop widgets, as Settings › Widgets left them (native: Direct2D, no WebView)

@@ -369,7 +369,12 @@ body[data-theme="liquid"] #island:is(.expanded, .peek) .clip { box-shadow: 0 1px
 
 /* my version (Liquid): other apps' notifications (main.rs APP_NOTIFY_JS). Roomier than the other
    toasts: a wider, taller black notch, the app's icon bigger, the text larger; "Open" on the right */
-body[data-theme="liquid"] #island.toast:has(.l-toast.appnote):not(.vertical):not(.addr-line) { --w: 440px; --h: 52px; --r: 22px; }
+body[data-theme="liquid"] #island.toast:has(.l-toast.appnote):not(.vertical):not(.addr-line) { --w: var(--nw, 440px); --h: 52px; --r: 22px; }
+/* the cursor on it: the whole message, on as many lines as it takes */
+body[data-theme="liquid"] #island.toast.note-full:has(.l-toast.appnote):not(.vertical):not(.addr-line) { --h: var(--nh, 52px); }
+body[data-theme="liquid"] #island.toast.note-full .l-toast.appnote #t-label { white-space: normal; overflow: visible; line-height: 1.35; }
+body[data-theme="liquid"] #island.toast.note-full .l-toast.appnote #t-label > span { transform: none !important; display: inline; }
+body[data-theme="liquid"] .l-toast.appnote { cursor: pointer; }
 body[data-theme="liquid"] .l-toast.appnote { padding: 0 12px 0 14px; gap: 12px; }
 body[data-theme="liquid"] .l-toast.appnote .t-left { gap: 12px; }
 body[data-theme="liquid"] .l-toast.appnote .t-shot { width: 30px !important; height: 30px !important; max-width: 30px !important; border-radius: 8px !important; }
