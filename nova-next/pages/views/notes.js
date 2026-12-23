@@ -1,33 +1,37 @@
-// my version: the Notes tab. A quick note (Ctrl+Alt+N from anywhere opens the island here, Enter
-// saves and closes), the notes kept on this PC (the page's local storage), and the clipboard
-// history moved in from the System tab.
+// my version: the Notes tab and (1.1) the Clipboard tab. Notes: a quick note (Ctrl+Alt+N from
+// anywhere opens the island here, Enter saves and closes) and the notes kept on this PC (the
+// page's local storage). Clipboard: the clipboard history, moved in from the System tab, and what
+// came while you focused (views/focus-missed.js).
 (() => {
   const KEY = 'my-notes';
   const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } };
   const save = (list) => { try { localStorage.setItem(KEY, JSON.stringify(list)); } catch { /* not kept: still shown */ } };
   let notes = load();
 
-  // the tab, after System
-  const tab = document.createElement('button');
-  tab.setAttribute('role', 'tab');
-  tab.className = 'tab';
-  tab.dataset.tab = 'notes';
-  tab.setAttribute('aria-label', 'Notes');
-  tab.innerHTML = '<svg class="s" viewBox="0 0 24 24"><path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5z"/><path d="M15 3v6h6"/><path d="M8 13h8M8 17h5"/></svg><span>Notes</span>';
-  $('.tab[data-tab="system"]').after(tab);
-  tab.addEventListener('click', () => selectTab('notes'));
-
-  const view = document.createElement('section');
-  view.id = 'v-notes';
-  view.className = 'view';
-  view.setAttribute('role', 'tabpanel');
+  // a tab and its view, after `after`
+  function addTab(name, label, icon, after) {
+    const tab = document.createElement('button');
+    tab.setAttribute('role', 'tab');
+    tab.className = 'tab';
+    tab.dataset.tab = name;
+    tab.setAttribute('aria-label', label);
+    tab.innerHTML = `${icon}<span>${label}</span>`;
+    $(`.tab[data-tab="${after}"]`).after(tab);
+    tab.addEventListener('click', () => selectTab(name));
+    const view = document.createElement('section');
+    view.id = `v-${name}`;
+    view.className = 'view';
+    view.setAttribute('role', 'tabpanel');
+    $(`#v-${after}`).after(view);
+    return view;
+  }
+  const view = addTab('notes', 'Notes', '<svg class="s" viewBox="0 0 24 24"><path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5z"/><path d="M15 3v6h6"/><path d="M8 13h8M8 17h5"/></svg>', 'system');
   view.innerHTML = `
     <label class="nt-write"><input id="nt-text" type="text" maxlength="500" placeholder="Write a note" autocomplete="off"><kbd>Ctrl + Alt + N</kbd></label>
-    <div class="nt-cols">
-      <div class="nt-card"><small>Notes</small><div id="nt-list"></div></div>
-    </div>`;
-  $('#v-system').after(view);
-  view.querySelector('.nt-cols').append($('#v-system .clips'));
+    <div id="nt-list"></div>`;
+  const clip = addTab('clip', 'Clipboard', '<svg class="s" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>', 'notes');
+  clip.append($('#v-system .clips'));
+  clip.querySelector('.clips-head span').lastChild.textContent = 'Copied'; // the tab already says Clipboard
 
   const input = $('#nt-text');
   const list = $('#nt-list');
@@ -62,7 +66,7 @@
     bridge.focusInput(false);
     input.blur();
   };
-  input.addEventListener('pointerdown', () => { bridge.focusInput(true); setTimeout(() => input.focus(), 60); });
+  input.addEventListener('pointerdown', () => { bridge.focusInput(true); setTimeout(() => input.focus({ preventScroll: true }), 60); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && input.value.trim()) {
       notes.unshift({ text: input.value.trim(), at: Date.now() });
@@ -94,7 +98,7 @@
     selectTab('notes');
     window.render();
     bridge.focusInput(true);
-    setTimeout(() => input.focus(), 120);
+    setTimeout(() => input.focus({ preventScroll: true }), 120);
   });
 
   setInterval(() => island.classList.toggle('tab-notes', state.tab === 'notes'), 300);

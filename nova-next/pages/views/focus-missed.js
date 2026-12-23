@@ -1,5 +1,5 @@
 // my version: focus sessions (Timer tab) hold other apps' notifications: none shows while you
-// focus; when the session ends, one toast says how many came, and the Notes tab lists them.
+// focus; when the session ends, one toast says how many came, and the Clipboard tab lists them.
 (() => {
   const missed = [];
   const focusing = () => island.classList.contains('focus-on');
@@ -10,17 +10,22 @@
     return true;
   };
 
-  // the list, at the top of the Notes tab while there is something in it
+  // the list, at the top of the Clipboard tab while there is something in it
   const card = document.createElement('div');
   card.className = 'nt-card nt-missed';
   card.hidden = true;
   card.innerHTML = '<div class="nt-missed-head"><small>While you focused</small><button class="mini-btn" aria-label="Clear">' + ICON_X + '</button></div><div class="nt-missed-list"></div>';
-  $('#v-notes').prepend(card);
-  card.querySelector('button').addEventListener('click', () => { missed.length = 0; render(); });
+  $('#v-clip').prepend(card);
+  card.querySelector('button').addEventListener('click', (e) => { e.stopPropagation(); missed.length = 0; render(); });
+  // (1.1) one line, the newest and how many came; a click shows them all
+  card.addEventListener('click', () => card.classList.toggle('open'));
+  window.addEventListener('island:mode', (e) => { if (e.detail.mode !== 'expanded') card.classList.remove('open'); });
   function render() {
     card.hidden = !missed.length;
+    if (!missed.length) card.classList.remove('open');
     island.classList.toggle('has-missed', missed.length > 0);
-    card.querySelector('.nt-missed-list').innerHTML = missed.slice(-20).reverse().map((m) => `<div class="nt-missed-row" dir="auto"><b>${esc(m.app)}</b><span>${esc(m.text)}</span></div>`).join('');
+    const n = missed.length > 1 ? `<span class="n">${missed.length}</span>` : '';
+    card.querySelector('.nt-missed-list').innerHTML = missed.slice(-20).reverse().map((m, i) => `<div class="nt-missed-row" dir="auto">${i ? '' : n}<b>${esc(m.app)}</b><span>${esc(m.text)}</span></div>`).join('');
   }
 
   // the session ends: what came during it
@@ -34,7 +39,7 @@
       state.toastAction = () => {
         state.pinned = true;
         bridge.setPinned(true);
-        selectTab('notes');
+        selectTab('clip');
         window.render();
       };
     }

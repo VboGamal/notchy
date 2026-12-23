@@ -1,4 +1,4 @@
-// my version: countdowns under the prayer times. Ramadan is there by itself; any other day can be
+// my version: countdowns, (1.1) in the Timer tab under the presets. Ramadan is there by itself; any other day can be
 // added with a name and a date (kept on this PC, in the page's local storage).
 (() => {
   const KEY = 'my-countdowns';
@@ -23,7 +23,11 @@
   row.className = 'cd';
   row.dir = 'ltr';
   row.lang = 'en';
-  $('#v-prayer').append(row);
+  const box = document.createElement('div');
+  box.className = 'cd-box';
+  box.innerHTML = '<small class="cd-label">Countdowns</small>';
+  box.append(row);
+  $('#v-timer .tm-side').append(box);
   // more countdowns than fit: the mouse wheel moves them sideways
   row.addEventListener('wheel', (e) => { if (row.scrollWidth > row.clientWidth) { row.scrollLeft += e.deltaY; e.preventDefault(); e.stopPropagation(); } }, { passive: false });
 
@@ -71,7 +75,7 @@
       form.addEventListener('keydown', (e) => { if (e.key === 'Escape') { adding = false; bridge.focusInput(false); render(); } });
       row.append(form);
       bridge.focusInput(true);
-      setTimeout(() => form.name.focus(), 60);
+      setTimeout(() => form.name.focus({ preventScroll: true }), 60);
     } else {
       const add = document.createElement('button');
       add.className = 'cd-chip cd-add';
@@ -86,7 +90,6 @@
   let day = new Date().getDate();
   setInterval(() => {
     if (new Date().getDate() !== day) { day = new Date().getDate(); render(); }
-    island.classList.toggle('tab-prayer', state.tab === 'prayer');
   }, 1000);
   window.addEventListener('island:mode', (e) => {
     if (e.detail.mode !== 'expanded' && adding) { adding = false; bridge.focusInput(false); render(); }

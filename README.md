@@ -3,20 +3,21 @@
 A notch for the top of your Windows screen, in liquid glass. Closed, it is a small black notch with the
 time; rest the mouse on it or click it and it opens.
 
-Version **1.0.1**.
+Version **1.1.0**. Open, it is 500 x 260 on every tab, the tabs shown as icons (the open one with its name).
 
 ## What it does
 
 - **Media:** the song playing, its controls, and its lyrics line by line (from LRCLIB). While a song
   plays, the notch shows its cover and a moving wave.
 - **Prayer:** the day's prayer times, an alert 10 minutes before and at the adhan, dhikr, du'a and
-  Qur'an verses, and countdowns (Ramadan by itself, any other day you add).
-- **Timer:** timers and focus sessions. During a focus session other apps' notifications wait, and you
-  see what you missed when it ends.
-- **System:** internet speed and ping, battery, CPU, memory, the graphics card's load and temperature,
-  volume and brightness, choosing the speaker and the mic, each app's own volume, and which app is
-  using the camera or the mic.
-- **Notes:** a quick note from anywhere (Ctrl + Alt + N) and the last things you copied.
+  Qur'an verses.
+- **Timer:** timers, focus sessions and countdowns (Ramadan by itself, any other day you add). During a
+  focus session other apps' notifications wait, and the Clipboard tab shows what you missed.
+- **Sound:** the volume, choosing the speaker and the mic, each app's own volume, the mic muted or on.
+- **System:** internet speed and ping, battery, CPU, the graphics card's load and temperature, memory,
+  brightness, and which app is using the camera or the mic.
+- **Notes:** a quick note from anywhere (Ctrl + Alt + N).
+- **Clipboard:** the last things you copied, and the notifications that came while you focused.
 - **Notifications:** other apps' notifications show on the notch instead of Windows' pop-ups, sized to
   the message, the whole of it when the mouse rests on it, and a click opens the app.
 - **Mic mute:** Ctrl + Alt + K, with a red crossed mic on the notch while it's muted.

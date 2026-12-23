@@ -456,9 +456,150 @@ body[data-theme="liquid"] .eq i { background: #7ef0c8; box-shadow: none; }
 body[data-theme="liquid"] .ctl.play { background: #7ef0c8; color: #10201b; }
 body[data-theme="liquid"] .meter i, body[data-theme="liquid"] .cc-n .bar b { background: #7ef0c8; }
 
-/* my version (1.0.1): every tab the same size, so nothing jumps when switching tabs. The tallest
-   tab's height (System); the shorter tabs' content sits in the middle */
-body[data-theme="liquid"] #island.expanded:not(.vertical) { --w: 600px !important; --h: 344px !important; }
-body[data-theme="liquid"] #island.expanded #v-media.active,
-body[data-theme="liquid"] #island.expanded #v-timer.active,
-body[data-theme="liquid"] #island.expanded #v-radio.active { align-items: center; }
+/* my version (1.1): the open island smaller, 500 x 260, the same for every tab so nothing jumps
+   when switching (1.0.1 had 600 x 344). What did not fit went to tabs of its own: Sound
+   (views/system-cc.js), Clipboard (views/notes.js); the countdowns went to Timer. The tabs are
+   icons, the open one with its name (views/tabs-compact.js). Design: design/compact.html #1 */
+body[data-theme="liquid"] #island.expanded:not(.vertical) { --w: 500px !important; --h: 260px !important; }
+body[data-theme="liquid"] .l-expanded { padding: 10px 16px 16px; }
+body[data-theme="liquid"] .topbar { height: 32px; margin-bottom: 12px; column-gap: 8px; }
+body[data-theme="liquid"] .topbar .seg { padding: 3px; gap: 2px; border-radius: 14px; background: rgba(0, 0, 0, .22); }
+body[data-theme="liquid"] .seg-thumb { border-radius: 11px; }
+body[data-theme="liquid"] .topbar .tab { height: 30px; padding: 0 9px; gap: 0; border-radius: 11px; }
+body[data-theme="liquid"] .topbar .tab svg { width: 16px; height: 16px; }
+body[data-theme="liquid"] .topbar .tab:not(.active) span { max-width: 0; opacity: 0; }
+body[data-theme="liquid"] .topbar .tab.active { gap: 7px; padding: 0 13px 0 11px; font-size: 14px; }
+body[data-theme="liquid"] .topbar .tab.active span { max-width: 90px; opacity: 1; }
+body[data-theme="liquid"] .tab[data-tab="radio"] { display: none !important; }
+body[data-theme="liquid"] .topbar .clock { gap: 12px; padding-right: 2px; }
+body[data-theme="liquid"] #open-settings { order: 3; }
+body[data-theme="liquid"] .topbar .clock-time b { font-size: 14px; }
+/* cards: the same glass for all, a little tighter */
+body[data-theme="liquid"] :is(#v-sound .cc-mod, .cc-n) { border-radius: 16px; }
+
+/* Media: the cover, the song and its lyric line, the bar, the buttons; the volume is in Sound */
+body[data-theme="liquid"] :is(#v-media, #v-radio).active { align-items: center; }
+body[data-theme="liquid"] .media { gap: 16px; }
+body[data-theme="liquid"] :is(.art-wrap, .rd-art-wrap) { width: 132px; height: 132px; }
+body[data-theme="liquid"] :is(.m-art, .m-art-glow) { border-radius: 18px; }
+body[data-theme="liquid"] .m-body { gap: 8px; }
+body[data-theme="liquid"] #v-media .vol { display: none; }
+body[data-theme="liquid"] #v-media .controls { justify-content: center; order: 3; }
+body[data-theme="liquid"] #v-media .transport { gap: 16px; }
+body[data-theme="liquid"] #v-media .ctl:not(.play) { width: 36px; height: 36px; }
+body[data-theme="liquid"] #v-media .ctl:not(.play) svg { width: 20px; height: 20px; }
+body[data-theme="liquid"] #v-media .ctl.play { width: 44px; height: 44px; }
+body[data-theme="liquid"] #v-media .ctl.play svg { width: 22px; height: 22px; }
+body[data-theme="liquid"] #m-progress { order: 2; font-size: 12px; }
+body[data-theme="liquid"] .m-lyrics { order: 1; margin: 0; padding: 0; border-radius: 0; background: none; box-shadow: none; }
+body[data-theme="liquid"] .m-lyrics .now { font-size: 13px; font-weight: 400; color: #7ef0c8; }
+body[data-theme="liquid"] .m-lyrics .next { display: none; }
+.src-seg { display: none; flex: none; padding: 2px; border-radius: 9px; background: rgba(0, 0, 0, .22); }
+#island.has-radio .src-seg { display: flex; }
+.src-seg button { padding: 3px 9px; border-radius: 7px; font-size: 12px; color: var(--text-2); }
+.src-seg button.on { background: rgba(255, 255, 255, .14); color: var(--text-1); font-weight: 600; }
+body[data-theme="liquid"] #v-radio .vol { width: 120px; }
+
+/* Prayer: the next prayer on the left, the six times in two columns */
+body[data-theme="liquid"] #v-prayer.active { flex-direction: row; }
+body[data-theme="liquid"] #v-prayer .pr { grid-template-columns: 190px minmax(0, 1fr); gap: 12px; direction: ltr; }
+body[data-theme="liquid"] #v-prayer .pr > * { direction: rtl; }
+body[data-theme="liquid"] .pr-next { padding: 12px 14px; border-radius: 16px; }
+body[data-theme="liquid"] .pr-side { justify-content: center; gap: 8px; }
+body[data-theme="liquid"] .pr-list { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+body[data-theme="liquid"] .pr-row, body[data-theme="liquid"] .pr-row.sunrise { height: 30px; padding: 0 10px; border-radius: 10px; font-size: 14px; }
+body[data-theme="liquid"] .pr-row span { font-size: 13px; }
+body[data-theme="liquid"] .pr-row.next { background: rgba(126, 240, 200, .14); box-shadow: inset 0 0 0 .5px rgba(126, 240, 200, .35); }
+body[data-theme="liquid"] .pr-row.next b { color: #7ef0c8; }
+body[data-theme="liquid"] .pr-foot { font-size: 11.5px; }
+
+/* Timer: the ring, the presets on one line, the buttons, the countdowns */
+body[data-theme="liquid"] .timer { gap: 18px; padding-left: 0; min-width: 0; }
+body[data-theme="liquid"] .tm-side { gap: 10px; min-width: 0; }
+body[data-theme="liquid"] .presets { grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 6px; }
+body[data-theme="liquid"] .presets button { height: 34px; border-radius: 11px; font-size: 14px; }
+body[data-theme="liquid"] .presets .focus-btn { grid-column: auto; display: flex; align-items: center; gap: 5px; padding: 0 12px; }
+body[data-theme="liquid"] .presets .focus-btn svg { width: 15px; height: 15px; }
+body[data-theme="liquid"] .tm-actions { gap: 6px; }
+body[data-theme="liquid"] .tm-actions .pill { height: 34px; }
+.cd-box { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.cd-label { font-size: 12px; font-weight: 500; color: var(--text-2); }
+body[data-theme="liquid"] .cd-chip { height: 44px; border-radius: 13px; }
+/* three whole chips across, more scroll in one at a time; the + beside the label */
+.cd-box { position: relative; }
+body[data-theme="liquid"] .cd { scroll-snap-type: x mandatory; }
+body[data-theme="liquid"] .cd-chip:not(.cd-add):not(.cd-form) { flex: 0 0 calc((100% - 16px) / 3); min-width: 0; scroll-snap-align: start; }
+body[data-theme="liquid"] .cd-chip:not(.cd-form) small { max-width: 100%; }
+body[data-theme="liquid"] .cd-add { position: absolute; top: -3px; right: 0; width: 26px; height: 22px; border-radius: 8px; }
+body[data-theme="liquid"] .cd-add svg { width: 13px; height: 13px; }
+/* adding one: the form takes the whole row */
+body[data-theme="liquid"] .cd:has(.cd-form) .cd-chip:not(.cd-form) { display: none; }
+body[data-theme="liquid"] .cd-form { flex: 1 1 100%; min-width: 0; gap: 6px; padding: 0 7px; }
+body[data-theme="liquid"] .cd-form input[name="name"] { flex: 1; width: auto; min-width: 0; }
+body[data-theme="liquid"] .cd-form input[name="date"] { flex: none; width: 128px; padding: 0 6px; }
+body[data-theme="liquid"] .cd-save { flex: none; padding: 0 12px; }
+
+/* Sound: the speaker and the mic on the left (their lists open over both), the apps on the right */
+#v-sound.active { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.snd-left { position: relative; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+#v-sound .cc-mod { flex: 1; min-height: 0; padding: 10px 12px; gap: 10px; justify-content: center; }
+#v-sound small { display: block; font-size: 12px; font-weight: 500; color: var(--text-2); }
+#v-sound .cc-pick { position: static; }
+#v-sound #cc-sound .cc-menu, #v-sound #cc-mic .cc-menu { inset: 0; max-height: none; }
+.mic-state { flex: 1; min-width: 0; font-size: 13px; color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mic-state.off { color: #ff6b61; }
+#cc-mic kbd { font: 12px var(--font, "Segoe UI"); color: var(--text-2); padding: 2px 8px; border-radius: 6px; background: rgba(255, 255, 255, .10); white-space: nowrap; }
+#v-sound .cc-apps { justify-content: flex-start; padding: 12px 14px; }
+#v-sound .cc-mixer-list { gap: 12px; }
+#v-sound .cc-mix-row { grid-template-columns: 64px minmax(0, 1fr) 36px; gap: 8px; }
+
+/* System: internet and battery, then CPU, the graphics card and memory, then brightness and
+   what uses the camera or mic */
+#v-system .sys { display: block; height: 100%; }
+body[data-theme="liquid"] .cc { display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 0; }
+.cc-row { flex: 1; min-height: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.cc-row:first-child { grid-auto-flow: row; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+body[data-theme="liquid"] .cc-n { padding: 8px 12px; justify-content: center; gap: 3px; }
+body[data-theme="liquid"] .cc-n .cc-big, body[data-theme="liquid"] #cc-rx { font-size: 20px; font-weight: 600; letter-spacing: 0; line-height: 1.15; }
+.cc-big i { font-style: normal; font-size: 13px; font-weight: 400; color: var(--text-3); margin-left: 6px; letter-spacing: 0; }
+.cc-big i[data-grade="ok"] { color: #facc15; } .cc-big i[data-grade="bad"] { color: #f87171; }
+body[data-theme="liquid"] .cc-sub { margin-top: 0; }
+body[data-theme="liquid"] .cc-n .bar { margin-top: 5px; }
+.cc-line { flex: none; display: flex; align-items: center; gap: 14px; min-width: 0; height: 22px; padding: 0 4px; }
+.cc-line #cc-bright { width: 190px; flex: none; gap: 10px; }
+.cc-line .cc-use { flex: 1; min-width: 0; }
+
+/* Notes: the line to write in, then the notes */
+#v-notes.active { flex-direction: column; gap: 8px; }
+body[data-theme="liquid"] .nt-write { flex: none; height: 40px; border-radius: 12px; padding: 0 8px 0 14px; }
+/* the lists show whole rows only (3 of 38 px), the rest scrolls in a row at a time */
+#nt-list { flex: none; height: 130px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; scroll-snap-type: y mandatory; }
+:is(#nt-list .nt-row, #v-clip .clip-row) { scroll-snap-align: start; height: 38px; }
+#nt-list .nt-row, #v-clip .clip-row { flex: none; min-height: 38px; padding-right: 6px; border-radius: 12px; background: rgba(255, 255, 255, .06); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .10); }
+#nt-list .nt-item { font-size: 14px; padding: 9px 12px; }
+
+/* Clipboard: what came while you focused, then the clips */
+#v-clip.active { flex-direction: column; gap: 8px; }
+#v-clip .clips { flex: 1; min-height: 0; padding: 0; border-radius: 0; background: none; box-shadow: none; }
+#v-clip .clips-head { height: 22px; padding: 0 4px; margin-bottom: 6px; }
+#v-clip .clips-head span svg { display: none; }
+#v-clip .clip-list { flex: none; height: 130px; gap: 8px; padding-right: 0; scroll-snap-type: y mandatory; }
+#island.has-missed #v-clip .clip-list { height: 84px; }
+#v-clip .clip-row:hover { background: rgba(255, 255, 255, .10); }
+#v-clip .clip-item { font-size: 14px; padding: 9px 12px; }
+/* what came while you focused: one line (the newest and how many), a click shows them all over
+   the clips */
+#v-clip { position: relative; }
+#v-clip .nt-missed { flex: none; height: 38px; max-height: none; padding: 0 6px 0 12px; display: flex; flex-direction: row; align-items: center; gap: 8px; cursor: pointer;
+  border-radius: 12px; background: rgba(126, 240, 200, .08); box-shadow: inset 0 0 0 1px rgba(126, 240, 200, .22); }
+#v-clip .nt-missed-head { order: 2; flex: none; }
+#v-clip .nt-missed-head small { display: none; }
+#v-clip .nt-missed-list { order: 1; flex: 1; min-width: 0; overflow: hidden; }
+#v-clip .nt-missed:not(.open) .nt-missed-row:not(:first-child) { display: none; }
+#v-clip .nt-missed-row { font-size: 14px; line-height: 20px; }
+#v-clip .nt-missed-row .n { flex: none; color: #7ef0c8; font-weight: 600; }
+#v-clip .nt-missed.open { position: absolute; inset: 0; z-index: 4; height: auto; flex-direction: column; align-items: stretch; padding: 10px 12px; background: #23302f; }
+#v-clip .nt-missed.open .nt-missed-head { order: 0; display: flex; }
+#v-clip .nt-missed.open .nt-missed-head small { display: block; }
+#v-clip .nt-missed.open .nt-missed-list { overflow-y: auto; }
+#v-clip .nt-missed.open .nt-missed-row .n { display: none; }

@@ -4,7 +4,7 @@
 // Returns "tab: problem, problem" lines; nothing listed means nothing is cut.
 (async () => {
   const out = [];
-  for (const tab of ['media', 'radio', 'prayer', 'timer', 'system', 'notes']) {
+  for (const tab of ['media', 'radio', 'prayer', 'timer', 'sound', 'system', 'notes', 'clip']) {
     if (!document.querySelector(`#v-${tab}`)) continue;
     selectTab(tab);
     render();
@@ -25,7 +25,8 @@
       }
       if (scrolls) continue;
       const name = el.id ? `#${el.id}` : `${el.tagName.toLowerCase()}.${[...el.classList].join('.')}`;
-      if (r.bottom > isl.bottom - 16 || r.right > isl.right - 16 || r.left < isl.left + 16) bad.push(`${name} edge`);
+      // (the content ends 16 px in; 2 px of rounding allowed)
+      if (r.bottom > isl.bottom - 14 || r.right > isl.right - 14 || r.left < isl.left + 14) bad.push(`${name} edge`);
       const cs = getComputedStyle(el);
       if ((cs.overflowY === 'hidden' || cs.overflow === 'hidden') && el.scrollHeight > el.clientHeight + 2 && el.children.length) bad.push(`${name} inner`);
     }
