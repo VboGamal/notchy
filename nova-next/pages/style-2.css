@@ -348,3 +348,22 @@ body[data-theme="liquid"] #island.addr-line.pv-mic:not(.vertical) .clip { backgr
 body[data-theme="liquid"] #island.addr-line.pv-cam:not(.vertical) .clip { background: #30d158 !important; }
 /* the System tab's line: the dot takes the colour of what is in use */
 #island.pv-mic:not(.pv-cam) .cc-use #pv-apps::before { background: #ff9f0a; box-shadow: 0 0 8px #ff9f0a; }
+
+/* my version: countdowns under the prayer times (views/countdown.js) */
+#island.expanded.tab-prayer:not(.vertical) { --h: 300px; }
+#v-prayer.active { flex-direction: column; gap: 10px; }
+#v-prayer .pr { flex: 1; min-height: 0; }
+.cd { display: flex; gap: 10px; overflow-x: auto; flex: none; scrollbar-width: none; }
+.cd-chip { display: flex; align-items: center; gap: 10px; flex: none; height: 44px; padding: 0 14px; border-radius: 14px; border: 0; color: var(--text-1); font: inherit;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .13), rgba(255, 255, 255, .06));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12), inset 0 1px 0 rgba(255, 255, 255, .26), 0 6px 18px rgba(6, 8, 24, .22); }
+.cd-chip small { font-size: 12px; font-weight: 500; color: var(--text-2); }
+.cd-chip span { font-size: 13px; color: var(--text-2); white-space: nowrap; }
+.cd-chip span b { font-size: 18px; font-weight: 300; color: var(--th-hi, var(--text-1)); letter-spacing: -.3px; }
+.cd-x svg { width: 12px; height: 12px; }
+.cd-add { cursor: pointer; color: var(--text-2); background: rgba(255, 255, 255, .05); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12); }
+.cd-add svg { width: 15px; height: 15px; }
+.cd-add:hover { color: var(--text-1); background: rgba(255, 255, 255, .10); }
+.cd-form input { height: 30px; border-radius: 9px; border: 0; padding: 0 10px; background: rgba(0, 0, 0, .22); color: var(--text-1); font: inherit; font-size: 13px; color-scheme: dark; }
+.cd-form input[name="name"] { width: 150px; }
+.cd-save { height: 30px; padding: 0 14px; border-radius: 9px; border: 0; background: rgba(255, 255, 255, .9); color: #1d1d1f; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
