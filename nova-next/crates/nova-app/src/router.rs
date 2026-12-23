@@ -475,6 +475,23 @@ pub fn handle(app: &Rc<RefCell<App>>, msg: Msg, src: Src) {
             Value::Null
         }
         // --- calendar ---
+        // my version: synced lyrics from LRCLIB (free, no account); only the song's title, artist
+        // and length leave the PC. The page gets LRCLIB's JSON or null.
+        "lyrics-get" => {
+            let q = |k: &str| nova_core::http::encode_component(arg0.get(k).and_then(Value::as_str).unwrap_or(""));
+            let dur = arg0.get("dur").and_then(Value::as_f64).unwrap_or(0.0).round();
+            let url = format!("https://lrclib.net/api/get?track_name={}&artist_name={}{}", q("title"), q("artist"), if dur > 0.0 { format!("&duration={dur}") } else { String::new() });
+            // not found by name (a video's title, no artist): LRCLIB's search, the first with timed lines
+            let search = format!("https://lrclib.net/api/search?q={}", nova_core::http::encode_component(&format!("{} {}", arg0.get("artist").and_then(Value::as_str).unwrap_or(""), arg0.get("title").and_then(Value::as_str).unwrap_or(""))));
+            later(app, id, move || {
+                let synced = |v: &Value| v.get("syncedLyrics").is_some_and(Value::is_string);
+                match nova_core::http::get_json(&url, 10000) {
+                    Ok(v) if synced(&v) => v,
+                    _ => nova_core::http::get_json(&search, 10000).ok().and_then(|v| v.as_array().and_then(|a| a.iter().find(|x| synced(x)).cloned())).unwrap_or(Value::Null),
+                }
+            });
+            return;
+        }
         "cal-get" => app.borrow().calendar.snapshot(),
         "cal-set" => app.borrow().calendar.set_url(arg0.as_str().unwrap_or("")),
         "open-meeting" => {
