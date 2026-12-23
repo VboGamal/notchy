@@ -289,3 +289,7 @@ body[data-theme="liquid"] .topbar .wx-mini:not([hidden]) { display: flex !import
 /* six tabs and the clock in one row: tighter tabs, the time without the date, no news bell */
 body[data-theme="liquid"] .topbar .tab { padding: 0 9px; gap: 5px; }
 body[data-theme="liquid"] .topbar #x-date, body[data-theme="liquid"] .topbar #open-news { display: none; }
+/* the clock was cut off on the right: the weather without its icon, tabs a little tighter */
+body[data-theme="liquid"] .topbar .wx-mini svg { display: none; }
+body[data-theme="liquid"] .topbar .tab { padding: 0 8px; }
+body[data-theme="liquid"] .topbar .clock { padding-right: 4px; }
