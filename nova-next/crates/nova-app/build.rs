@@ -28,12 +28,12 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "AmerTech"
-      VALUE "FileDescription", "Nova Island"
+      VALUE "FileDescription", "Notchy"
       VALUE "FileVersion", "{v}"
-      VALUE "InternalName", "Nova Island"
-      VALUE "LegalCopyright", "Copyright (C) 2026 AmerTech. GPL v3."
-      VALUE "OriginalFilename", "Nova Island.exe"
-      VALUE "ProductName", "Nova Island"
+      VALUE "InternalName", "Notchy"
+      VALUE "LegalCopyright", "Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3."
+      VALUE "OriginalFilename", "notchy.exe"
+      VALUE "ProductName", "Notchy"
       VALUE "ProductVersion", "{v}"
     END
   END

@@ -448,3 +448,10 @@ body[data-theme="liquid"] #island.compact.mic-off:not(.vertical):not(.addr-line)
 .cd-chip .cd-x { position: absolute; top: 4px; right: 4px; }
 .cd-add { width: 46px; justify-content: center; padding: 0; }
 .cd-add span { display: none; }
+
+/* my version, Notchy's Halo identity: mint (#7ef0c8 to #2a8f8a) on graphite for the Liquid theme */
+body[data-theme="liquid"] { --accent-rgb: 126, 240, 200; }
+body[data-theme="liquid"] .slider .fill, body[data-theme="liquid"] .slider .knob, body[data-theme="liquid"] .t-bar b { background: #7ef0c8; }
+body[data-theme="liquid"] .eq i { background: #7ef0c8; box-shadow: none; }
+body[data-theme="liquid"] .ctl.play { background: #7ef0c8; color: #10201b; }
+body[data-theme="liquid"] .meter i, body[data-theme="liquid"] .cc-n .bar b { background: #7ef0c8; }

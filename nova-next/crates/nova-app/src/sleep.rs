@@ -335,7 +335,7 @@ impl Notch {
         let (w, h, r) = if line { (120.0f32, 4.0f32, 2.0f32) } else { (if dots { 172.0 } else { 150.0 }, 30.0, 12.0) };
         let (pw, ph) = ((w * k).ceil() as i32, (h * k).ceil() as i32);
         let (px, py) = d.to_phys(cx - w as f64 / 2.0, top);
-        let hi = rgba(140, 200, 255, 1.0); // Liquid's highlight (themes.css)
+        let hi = rgba(126, 240, 200, 1.0); // Liquid's highlight (themes.css), Notchy's mint
         let line_c = if cam { rgba(48, 209, 88, 1.0) } else if mic { rgba(255, 159, 10, 1.0) } else { hi };
         unsafe {
             let screen = GetDC(None);
