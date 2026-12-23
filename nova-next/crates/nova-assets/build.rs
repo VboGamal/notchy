@@ -444,7 +444,7 @@ const PATCHES: &[(&str, &str, &str)] = &[
     // The next dhikr card's time is kept across it, or each page made again would start over
     ("views/reminders.js", "    nextAt = Date.now() + everyMs();\n", "    let kept = 0;\n    try { kept = +localStorage.getItem('my-remind-at') || 0; } catch { /* none */ }\n    nextAt = kept > Date.now() && kept - Date.now() <= everyMs() ? kept : Date.now() + everyMs();\n    try { localStorage.setItem('my-remind-at', String(nextAt)); } catch { /* not kept */ }\n"),
     ("views/prayer.js", "  window.nextPrayerText = () => {\n", "  window.nextPrayerAt = () => {\n    const d = days();\n    const n = d && nextPrayer(d, new Date());\n    return n ? n.time.getTime() : 0;\n  };\n  window.nextPrayerText = () => {\n"),
-    ("index.html", "  <script src=\"views/reminders-copy.js\"></script>\n", "  <script src=\"views/reminders-copy.js\"></script>\n  <script src=\"views/lyrics.js\"></script>\n  <script src=\"views/system-cc.js\"></script>\n  <script src=\"views/notes.js\"></script>\n  <script src=\"views/countdown.js\"></script>\n  <script src=\"views/sleep.js\"></script>\n  <script src=\"views/micmute.js\"></script>\n"),
+    ("index.html", "  <script src=\"views/reminders-copy.js\"></script>\n", "  <script src=\"views/reminders-copy.js\"></script>\n  <script src=\"views/lyrics.js\"></script>\n  <script src=\"views/system-cc.js\"></script>\n  <script src=\"views/notes.js\"></script>\n  <script src=\"views/countdown.js\"></script>\n  <script src=\"views/sleep.js\"></script>\n  <script src=\"views/micmute.js\"></script>\n  <script src=\"views/focus-missed.js\"></script>\n"),
 ];
 
 /// The file's bytes with this file's PATCHES made (each must match exactly once).

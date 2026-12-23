@@ -176,6 +176,8 @@ const APP_NOTIFY_JS: &str = r#"(n => {
       .l-toast.appnote.noicon .ico-bell, .l-vtoast.appnote .ico-bell { display: block; color: rgb(var(--app-rgb)); }`;
     document.head.appendChild(s);
   }
+  // my version: in a focus session it waits, and shows with the others when the session ends
+  if (window.focusHold?.(n)) return;
   const head = n.title || n.app;
   const text = (n.body ? `${head}: ${n.body}` : head) + (n.more ? ` (+${n.more})` : '');
   showToast('appnote', text, n.id != null ? 'Open' : '', 0, 6000);

@@ -396,3 +396,14 @@ body[data-theme="liquid"] #island.compact.mic-off:not(.vertical):not(.addr-line)
 .l-toast.mic-on .ico-mic { color: #30d158; }
 .l-toast:is(.mic-off, .mic-on) .batt { display: none; }
 .l-toast:is(.mic-off, .mic-on) #t-value { color: var(--text-3); font-weight: 500; font-size: 12px; }
+
+/* my version: notifications held during a focus session (views/focus-missed.js), listed at the top
+   of the Notes tab; the tab grows for them */
+#island.expanded.tab-notes.has-missed:not(.vertical) { --h: 340px; }
+.nt-missed { flex: none; max-height: 96px; padding: 10px 14px; gap: 4px; }
+.nt-missed-head { display: flex; align-items: center; justify-content: space-between; }
+.nt-missed-head svg { width: 12px; height: 12px; }
+.nt-missed-list { overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.nt-missed-row { display: flex; gap: 8px; font-size: 13px; white-space: nowrap; overflow: hidden; }
+.nt-missed-row b { font-weight: 600; flex: none; }
+.nt-missed-row span { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
