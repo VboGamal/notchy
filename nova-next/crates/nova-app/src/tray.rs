@@ -30,7 +30,7 @@ pub fn add(hwnd: HWND) {
         if let Some(i) = icon {
             nid.hIcon = i;
         }
-        let tip: Vec<u16> = "Nova Island".encode_utf16().collect();
+        let tip: Vec<u16> = "Notchy".encode_utf16().collect();
         nid.szTip[..tip.len()].copy_from_slice(&tip);
         let _ = Shell_NotifyIconW(NIM_ADD, &nid);
     }
@@ -81,7 +81,7 @@ pub fn popup(_hwnd: HWND, s: &MenuState) -> u32 {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return 0 };
         let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
-        let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, &HSTRING::from("Nova Island"));
+        let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, &HSTRING::from("Notchy"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(menu, MF_STRING | check(s.shown), ID_SHOW as usize, &HSTRING::from("Show island"));
         let _ = AppendMenuW(menu, MF_STRING | check(s.vertical), ID_VERTICAL as usize, &HSTRING::from("Vertical (dock left / right)"));

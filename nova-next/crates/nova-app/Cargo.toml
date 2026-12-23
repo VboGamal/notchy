@@ -7,7 +7,7 @@ description = "Nova Island"
 
 # The app binary. Packaging renames it to "Nova Island.exe" (Cargo names can't have spaces).
 [[bin]]
-name = "nova-island"
+name = "notchy"
 path = "src/main.rs"
 
 [dependencies]

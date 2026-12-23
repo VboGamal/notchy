@@ -42,7 +42,7 @@ struct Spec {
 
 fn spec(k: Kind) -> Spec {
     match k {
-        Kind::Settings => Spec { class: w!("NovaIslandSettings"), title: w!("Nova Island Settings"), page: "prefs/index.html", bridge: Bridge::Prefs, src: Src::Prefs, size: (760, 560), min: (640, 480), log: "settings" },
+        Kind::Settings => Spec { class: w!("NovaIslandSettings"), title: w!("Notchy Settings"), page: "prefs/index.html", bridge: Bridge::Prefs, src: Src::Prefs, size: (760, 560), min: (640, 480), log: "settings" },
         Kind::Radio => Spec { class: w!("NovaIslandRadio"), title: w!("Quran Radio"), page: "radio/index.html", bridge: Bridge::Radio, src: Src::Radio, size: (760, 560), min: (560, 420), log: "radio" },
         Kind::Tasks => Spec { class: w!("NovaIslandTasks"), title: w!("Tasks"), page: "tasks/index.html", bridge: Bridge::Tasks, src: Src::Tasks, size: (980, 640), min: (700, 480), log: "tasks" },
     }

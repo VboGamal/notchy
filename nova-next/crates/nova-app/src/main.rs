@@ -257,11 +257,11 @@ fn fail(e: &str) {
         return;
     }
     let webview = e.to_ascii_lowercase().contains("webview");
-    let hint = if webview { "\n\nNova Island needs Microsoft Edge WebView2 Runtime. Install it from https://go.microsoft.com/fwlink/p/?LinkId=2124703 and open Nova Island again." } else { "" };
+    let hint = if webview { "\n\nNotchy needs Microsoft Edge WebView2 Runtime. Install it from https://go.microsoft.com/fwlink/p/?LinkId=2124703 and open Notchy again." } else { "" };
     let log = nova_core::log::path().map(|p| p.display().to_string()).unwrap_or_default();
-    let text = format!("Nova Island couldn't start.\n\n{e}{hint}\n\nDetails are in {log}");
+    let text = format!("Notchy couldn't start.\n\n{e}{hint}\n\nDetails are in {log}");
     unsafe {
-        MessageBoxW(None, &HSTRING::from(text), windows::core::w!("Nova Island"), MB_OK | MB_ICONERROR | MB_TOPMOST);
+        MessageBoxW(None, &HSTRING::from(text), windows::core::w!("Notchy"), MB_OK | MB_ICONERROR | MB_TOPMOST);
     }
 }
 
@@ -293,7 +293,7 @@ fn data_dir() -> PathBuf {
     }
     // My version: its own folder, so it never shares settings with the original Nova installed on
     // the same PC (%APPDATA%\dynamic-nova).
-    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("nova-my-version")
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("notchy")
 }
 
 pub fn schedule_capture(hwnd: HWND, ms: u32) {
@@ -748,6 +748,7 @@ fn drain_sys(a: &Rc<RefCell<App>>) {
 }
 
 fn run() -> Result<(), String> {
+    migrate_to_notchy();
     unsafe {
         let _ = windows::Win32::System::Ole::OleInitialize(None);
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -795,7 +796,7 @@ fn run() -> Result<(), String> {
                     restart_self("the running copy didn't answer");
                 }
             },
-            None => return Err("another copy of Nova Island is running but has no island window. End \"Nova Island\" in Task Manager and open it again.".into()),
+            None => return Err("another copy of Notchy is running but has no island window. End \"Notchy\" in Task Manager and open it again.".into()),
         }
         return Ok(());
     }
@@ -916,7 +917,7 @@ fn run() -> Result<(), String> {
     let (web_dir, web_args) = match arg("--devtools-port") {
         Some(port) => (format!("{}\\Nova Island\\EBWebView-test", std::env::var("LOCALAPPDATA").unwrap_or_default()), format!("--autoplay-policy=no-user-gesture-required --disable-features=HardwareMediaKeyHandling --remote-debugging-port={port}")),
         // my version: its own WebView2 folder, apart from the installed Nova's
-        None => (format!("{}\\Nova My Version\\EBWebView", std::env::var("LOCALAPPDATA").unwrap_or_default()), "--autoplay-policy=no-user-gesture-required --disable-features=HardwareMediaKeyHandling".to_string()),
+        None => (format!("{}\\Notchy\\EBWebView", std::env::var("LOCALAPPDATA").unwrap_or_default()), "--autoplay-policy=no-user-gesture-required --disable-features=HardwareMediaKeyHandling".to_string()),
     };
     let env = nova_web::environment(&web_dir, &web_args).map_err(|e| format!("WebView2: {e}"))?;
     nova_core::log::info("startup: webview2");
@@ -1208,7 +1209,7 @@ pub fn report(a: &Rc<RefCell<App>>) -> String {
     let (total, _) = nova_sys::sysinfo::memory();
     let installed = startup::installed();
     nova_core::log::report(
-        &format!("Nova Island {} ({})", env!("CARGO_PKG_VERSION"), if installed { "installed" } else { "dev" }),
+        &format!("Notchy {} ({})", env!("CARGO_PKG_VERSION"), if installed { "installed" } else { "dev" }),
         &format!("WebView2 {wv}"),
         &format!("Windows {}.{}.{} · x64 · {} GB", v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber, (total / 1e9).round()),
         &[
@@ -1283,4 +1284,31 @@ mod gpu_tests {
         assert_eq!((v["temp"].as_f64(), v["load"].as_f64()), (Some(47.0), Some(3.0)));
         assert!(super::parse_gpu("").is_none() && super::parse_gpu("x, [N/A], 3").is_none());
     }
+}
+
+/// my version, renamed Notchy: the first time it starts, the settings (%APPDATA%\nova-my-version)
+/// and the page's storage with the notes and countdowns (%LOCALAPPDATA%\Nova My Version) are
+/// copied to Notchy's own folders. The old folders stay as they were.
+fn migrate_to_notchy() {
+    let env = |k: &str| PathBuf::from(std::env::var_os(k).unwrap_or_default());
+    for (from, to) in [(env("APPDATA").join("nova-my-version"), env("APPDATA").join("notchy")), (env("LOCALAPPDATA").join("Nova My Version"), env("LOCALAPPDATA").join("Notchy"))] {
+        if from.is_dir() && !to.exists() {
+            let _ = copy_dir(&from, &to);
+        }
+    }
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        let dest = to.join(e.file_name());
+        if e.file_type()?.is_dir() {
+            copy_dir(&e.path(), &dest)?;
+        } else {
+            // a file in use (a lock file of WebView2's) is skipped, not fatal
+            let _ = std::fs::copy(e.path(), dest);
+        }
+    }
+    Ok(())
 }

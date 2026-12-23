@@ -435,6 +435,10 @@ const PATCHES: &[(&str, &str, &str)] = &[
     ("themes.css", "  --th-prev: #15171b;\n}\n", "  --th-prev: #15171b;\n}\n[data-theme=\"liquid\"] {\n  --th-glass: 1;\n  --th-tint: rgba(255, 255, 255, .08); --th-tint-strong: rgba(16, 18, 30, .52);\n  --th-line: rgba(255, 255, 255, .30); --th-line-w: 1px;\n  --th-text: #fff; --th-soft: rgba(255, 255, 255, .72); --th-hi: #8cc8ff;\n  --th-solid: linear-gradient(180deg, #3a3f5c, #24273a);\n  --th-prev: #2f3550;\n}\n"),
     ("prefs/prefs.js", "const THEMES = [\n", "const THEMES = [\n  ['liquid', 'Liquid', 'Black notch, clear glass when open'],\n"),
     ("prefs/prefs.js", "const GLASS_THEMES = ['original', 'outline', 'snow'];", "const GLASS_THEMES = ['liquid', 'original', 'outline', 'snow'];"),
+    // my version, named Notchy (the Support and "More by Nova" pages keep the original's credit)
+    ("index.html", "  <title>Nova Island</title>\n", "  <title>Notchy</title>\n"),
+    ("prefs/index.html", "<title>Nova Island Settings</title>", "<title>Notchy Settings</title>"),
+    ("prefs/index.html", "<b>Nova Island</b>", "<b>Notchy</b>"),
     // my version: the island is placed by the size style-2.css gives it (smaller notch, wider
     // glass, the lyrics notch), not the 1.7 table, or it sits off centre
     ("renderer.js", "  if (lastMode === 'reminder') [w, h] = state.reminderSize;\n", "  { const cs = getComputedStyle(island); w = parseFloat(cs.getPropertyValue('--w')) || w; h = parseFloat(cs.getPropertyValue('--h')) || h; }\n  if (lastMode === 'reminder') [w, h] = state.reminderSize;\n"),

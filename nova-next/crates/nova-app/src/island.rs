@@ -25,7 +25,7 @@ pub fn create(wndproc: WNDPROC) -> windows::core::Result<HWND> {
         CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT | WS_EX_LAYERED,
             CLASS,
-            w!("Nova Island"),
+            w!("Notchy"),
             WS_POPUP,
             0,
             0,

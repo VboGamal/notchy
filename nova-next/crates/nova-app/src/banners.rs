@@ -63,7 +63,7 @@ fn set(app: &str, v: Option<u32>) {
 
 /// One place for every copy (a test copy with --data too), so what was saved is never lost.
 pub fn home() -> PathBuf {
-    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("nova-my-version")
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("notchy")
 }
 
 fn saved_path(dir: &Path) -> PathBuf {
