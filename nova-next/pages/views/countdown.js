@@ -24,6 +24,8 @@
   row.dir = 'ltr';
   row.lang = 'en';
   $('#v-prayer').append(row);
+  // more countdowns than fit: the mouse wheel moves them sideways
+  row.addEventListener('wheel', (e) => { if (row.scrollWidth > row.clientWidth) { row.scrollLeft += e.deltaY; e.preventDefault(); e.stopPropagation(); } }, { passive: false });
 
   let adding = false;
   function render() {
@@ -74,6 +76,7 @@
       const add = document.createElement('button');
       add.className = 'cd-chip cd-add';
       add.innerHTML = `${ICON_PLUS}<span>Add a countdown</span>`;
+      add.title = 'Add a countdown';
       add.addEventListener('click', () => { adding = true; render(); });
       row.append(add);
     }
