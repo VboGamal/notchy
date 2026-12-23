@@ -1,12 +1,12 @@
 //! The same states as ref/ref.mjs, drawn here, against the page's own pictures.
 use windows::core::Result;
 
-use crate::{blur, card::{self, Card, Kind}, paint::*, prayer::{Row, State, View}, scene::*, sound, timer::{self, Chip, Phase}};
+use crate::{blur, card::{self, Card, Kind}, paint::*, prayer::{Row, State, View}, scene::*, sound, system, timer::{self, Chip, Phase}};
 
 const K: f32 = 1.25;
 
 fn still(size: (f32, f32, f32)) -> Frame {
-    Frame { cx: 320.0, w: size.0, h: size.1, r: size.2, is_line: false, shadow: 0.0, tint: 0.0, look: Look::Closed, carded: 0.0, edge: 0.0, glow: 0.0, info: Layer::OUT, compact: Layer::OUT, toast: Layer::OUT, card: Layer::OUT, open: Layer::OUT, tabs: tab_looks(0), thumb: (3.0, 86.0), view: 1.0, left: Some(1.0), art: 1.0, art_glow: 1.0, wave: Some(0.0), gear: 0.0, solid: false, mark: false }
+    Frame { cx: 320.0, w: size.0, h: size.1, r: size.2, is_line: false, shadow: 0.0, tint: 0.0, look: Look::Closed, carded: 0.0, edge: 0.0, glow: 0.0, info: Layer::OUT, compact: Layer::OUT, toast: Layer::OUT, card: Layer::OUT, open: Layer::OUT, tabs: tab_looks(0), thumb: (3.0, 86.0), view: 1.0, left: Some(1.0), art: 1.0, art_glow: 1.0, wave: Some(0.0), gear: 0.0, solid: false, mark: false, dots: Dots::None, dot: 1.0 }
 }
 fn opened(glow: f32) -> Frame {
     Frame { shadow: 1.0, tint: 1.0, look: Look::Open, edge: 1.0, glow, open: Layer::IN, ..still(OPEN) }
@@ -106,12 +106,35 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
         let f = Facts { tab: 3, sound, muted: quiet, mic_off: quiet, ..none.clone() };
         states.push((name, Frame { tabs: looks, thumb: Places::new(&kit, r, &f, &looks).thumb(3), ..opened(0.0) }, f, true));
     }
-    let wide = |s: (f32, f32, f32)| (s.0 + MARK, s.1, s.2);
+    let wide = |s: (f32, f32, f32)| (s.0 + wider(true, true, false), s.1, s.2);
     states.push(("idle-mic", Frame { info: Layer::IN, mark: true, ..still(wide(IDLE)) }, Facts { mic_off: true, ..none.clone() }, true));
     states.push(("compact-mic", Frame { compact: Layer::IN, mark: true, ..still(wide(COMPACT)) }, Facts { mic_off: true, playing: true, has: true, ..none.clone() }, true));
     for (name, note, label, value, vol, muted) in [("toast-vol", Note::Volume, "", "80%", 0.8, false), ("toast-vol-low", Note::Volume, "", "20%", 0.2, false), ("toast-vol-mute", Note::Volume, "", "Muted", 0.4, true), ("toast-mic-on", Note::MicOn, "Microphone on", "Ctrl+Alt+K", 0.4, false), ("toast-mic-off", Note::MicOff, "Microphone muted", "Ctrl+Alt+K", 0.4, false)] {
         let toast = Toast { note, label: label.into(), value: value.into(), level: if muted { 0.0 } else { vol }, ..Default::default() };
         states.push((name, Frame { toast: Layer::IN, ..still(TOAST) }, Facts { toast, vol, muted, ..none.clone() }, true));
+    }
+    // the System tab, and the dots of the microphone and camera in use
+    let looks = tab_looks(4);
+    let zoom = |mic: bool, cam: bool| [mic, cam].map(|on| if on { vec!["Zoom".to_string()] } else { vec![] });
+    let stats = |cpu, ram, rx, tx, ping| Some(system::Stats { rx, tx, ping, cpu, ram });
+    let usual = system::View { stats: stats(0.23, 0.61, 2.5e6, 1500.0, Some(42)), gpu: Some((0.12, 54.0)), bat: Some((76, true)), bright: Some(60), bars: [0.23, 0.12, 0.61, 0.76], ..Default::default() };
+    for (name, sys) in [
+        ("system", usual.clone()),
+        ("system-busy", system::View { stats: stats(0.95, 0.78, 45e6, 250e3, Some(180)), gpu: Some((0.99, 88.0)), bat: Some((76, false)), bright: Some(100), used: zoom(true, false), bars: [0.95, 0.99, 0.78, 0.76] }),
+        ("system-plain", system::View { stats: stats(0.05, 0.5, 20.0, 20.0, None), bat: Some((76, false)), used: [vec!["Zoom".into()], vec!["Camera".into()]], bars: [0.05, 0.0, 0.5, 0.76], ..Default::default() }),
+    ] {
+        let f = Facts { tab: 4, sys, ..none.clone() };
+        states.push((name, Frame { tabs: looks, thumb: Places::new(&kit, r, &f, &looks).thumb(4), dots: Dots::Open, ..opened(0.0) }, f, true));
+    }
+    for (name, note, label, value, level, used) in [("toast-hot", Note::Hot, "The graphics card is hot: 88°C", "99%", 0.0, zoom(false, false)), ("toast-bright", Note::Bright, "", "70%", 0.7, zoom(false, false)), ("toast-mic-used", Note::MicUsed, "Zoom is using the microphone", "", 0.0, zoom(true, false)), ("toast-cam-used", Note::CamUsed, "Zoom is using the camera", "", 0.0, zoom(false, true))] {
+        let toast = Toast { note, label: label.into(), value: value.into(), level, ..Default::default() };
+        states.push((name, Frame { toast: Layer::IN, dots: Dots::Toast, ..still(TOAST) }, Facts { toast, sys: system::View { used, ..Default::default() }, ..none.clone() }, true));
+    }
+    for (name, idle, mic_off) in [("idle-used", true, false), ("idle-used-mic", true, true), ("compact-used", false, false), ("compact-used-mic", false, true)] {
+        let size = if idle { IDLE } else { COMPACT };
+        let on = |b: bool| if b { Layer::IN } else { Layer::OUT };
+        let f = Facts { mic_off, playing: !idle, has: !idle, sys: system::View { used: zoom(true, true), ..Default::default() }, ..none.clone() };
+        states.push((name, Frame { info: on(idle), compact: on(!idle), mark: mic_off, dots: Dots::Closed, ..still((size.0 + wider(idle, mic_off, true), size.1, size.2)) }, f, true));
     }
     let mut cards = std::collections::HashMap::new();
     for (kind, short, long) in [(Kind::Ayah, "card-ayah-short", "card-ayah-long"), (Kind::Dhikr, "card-dhikr-short", "card-dhikr-long"), (Kind::Dua, "card-dua-short", "card-dua-long")] {
@@ -175,11 +198,22 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
         scene.draw(&kit, &s, &fr, &f(437.0), &t)?;
         let whole = s.pixels().to_vec();
         scene.draw(&kit, &s, &fr, &f(598.0), &t)?;
-        let b = scene.timer_box(&fr);
+        let b = scene.timer_box(&fr, &f(0.0));
         let at = std::time::Instant::now();
         scene.draw_in(&kit, &s, &fr, &f(437.0), &t, Some(b))?;
         println!("the timer's box alone: {:.1} ms, {} bytes off", at.elapsed().as_secs_f32() * 1000.0, whole.iter().zip(s.pixels()).filter(|(a, b)| a != b).count());
     }
+    // the System tab's bars put over a picture without them: as when drawn with it
+    let f = |bars| Facts { tab: 4, sys: system::View { bars, ..usual.clone() }, ..none.clone() };
+    let fr = Frame { tabs: tab_looks(4), ..opened(0.0) };
+    let mut scene = Scene::new();
+    scene.set_glass(Some(glass.clone()));
+    scene.draw(&kit, &s, &fr, &f([0.3, 0.2, 0.6, 0.5]), &Touch::default())?;
+    let whole = s.pixels().to_vec();
+    scene.draw(&kit, &s, &Frame { wave: None, ..fr }, &f([0.3, 0.2, 0.6, 0.5]), &Touch::default())?;
+    let at = std::time::Instant::now();
+    scene.bars(&s, &fr, &f([0.3, 0.2, 0.6, 0.5]));
+    println!("the bars alone: {:.2} ms, at most {} off", at.elapsed().as_secs_f32() * 1000.0, whole.iter().zip(s.pixels()).map(|(a, b)| a.abs_diff(*b)).max().unwrap());
     speed(&kit, &s, &glass, &art)
 }
 

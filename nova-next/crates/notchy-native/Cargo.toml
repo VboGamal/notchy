@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 nova-core = { path = "../nova-core" }
 nova-prayer = { path = "../nova-prayer" }
+nova-services = { path = "../nova-services" }
 nova-sys = { path = "../nova-sys" }
 serde_json = "1"
 windows-core = "0.62"

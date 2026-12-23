@@ -253,6 +253,36 @@ async function sound() {
   await js(`fire('onMicMuted', { on: false, key: true })`); await js(`state.toastUntil = Date.now() + 1e6; render()`); await shot('toast-mic-on');
   await js(`fire('onMicMuted', { on: true, key: true })`); await js(`state.toastUntil = Date.now() + 1e6; render()`); await shot('toast-mic-off');
 }
+// the System tab: usual numbers, busy ones, no graphics card or brightness, the mic and the camera used
+async function system() {
+  const open = `selectTab('system'); fire('onHover', true)`;
+  const batt = (o) => `navigator.getBattery = () => Promise.resolve(Object.assign(new EventTarget(), ${JSON.stringify(o)}))`;
+  const go = async (name, { stats, gpu, bright, pv }) => {
+    await fresh(); await js(`window.__art = ''; void 0`); await js(song({ has: false, bright }));
+    await js(`fire('onStats', ${JSON.stringify(stats)})`); if (gpu) await js(`fire('onGpu', ${JSON.stringify(gpu)})`);
+    if (pv) await js(`fire('onPrivacy', ${JSON.stringify(pv)})`);
+    await js(`$('#cc-bat').textContent='76%'; $('#cc-bat-bar').style.width='76%'; $('#cc-bat-sub').textContent='${name === 'system' ? 'charging' : 'on battery'}'`);
+    await js(open); await sleep(1500); await shot(name);
+  };
+  await go('system', { stats: { cpu: .23, ram: .61, ramUsed: 9.8e9, ramTotal: 16e9, rx: 2.5e6, tx: 1500, ping: 42 }, gpu: { load: 12, temp: 54 }, bright: 60 });
+  await go('system-busy', { stats: { cpu: .95, ram: .78, ramUsed: 12.5e9, ramTotal: 16e9, rx: 45e6, tx: 250000, ping: 180 }, gpu: { load: 99, temp: 88 }, bright: 100, pv: { mic: ['Zoom'], cam: [] } });
+  await js(`fire('onHover', false)`);
+  const held = async (what, name) => { await js(what); await js(`state.toastUntil = Date.now() + 1e6; render()`); await shot(name); };
+  await held(`fire('onPrivacy', { mic: [], cam: [] }); fire('onPrivacy', { mic: ['Zoom'], cam: [] })`, 'toast-mic-used');
+  await held(`fire('onPrivacy', { mic: [], cam: [] }); fire('onPrivacy', { mic: [], cam: ['Zoom'] })`, 'toast-cam-used');
+  await held(`fire('onPrivacy', { mic: [], cam: [] }); showToast('gpu-hot', 'The graphics card is hot: 88°C', '99%', 0, 6000)`, 'toast-hot');
+  await held(`showToast('bright', '', '70%', .7, 1600)`, 'toast-bright');
+  await js(`state.toastUntil = 0; fire('onPrivacy', { mic: ['Zoom'], cam: ['Zoom'] }); state.toastUntil = 0; render()`); await shot('idle-used');
+  await js(`fire('onMicMuted', { on: true }); state.toastUntil = 0; render()`); await shot('idle-used-mic');
+  await js(`window.__art = '${await js(ART)}'; void 0`); await js(song({})); await js(`state.toastUntil = 0; render()`); await shot('compact-used-mic');
+  await js(`fire('onMicMuted', { on: false }); state.toastUntil = 0; render()`); await shot('compact-used');
+  await go('system-plain', { stats: { cpu: .05, ram: .5, ramUsed: 8e9, ramTotal: 16e9, rx: 20, tx: 20, ping: null }, bright: -1, pv: { mic: ['Zoom'], cam: ['Camera'] } });
+}
+if (only === 'system') {
+  await system();
+  ws.close(); edge.kill(); server.close();
+  process.exit(0);
+}
 if (only === 'sound') {
   await sound();
   ws.close(); edge.kill(); server.close();
@@ -298,6 +328,7 @@ await shot('line');
 await prayer();
 await timer();
 await sound();
+await system();
 
 ws.close(); edge.kill(); server.close();
 process.exit(0);

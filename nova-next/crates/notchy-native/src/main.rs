@@ -13,6 +13,7 @@ mod scene;
 mod shots;
 mod song;
 mod sound;
+mod system;
 mod text;
 mod timer;
 

@@ -19,7 +19,7 @@ use windows::{
     },
 };
 
-use crate::{blur, card, card::Card, grab, motion::*, paint::*, prayer, prayer::Prayer, scene::*, sound::{self, Ask, Told}, song, song::Song, timer::{self, Done, Timer}};
+use crate::{blur, card, card::Card, grab, motion::*, paint::*, prayer, prayer::Prayer, scene::*, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}};
 
 const HOVER_INTENT: Duration = Duration::from_millis(280);
 const LINE_INTENT: Duration = Duration::from_millis(2000);
@@ -30,12 +30,13 @@ const TAB_BAND: f32 = 56.0;
 const WAVE_STEP: Duration = Duration::from_millis(16);
 const WAKE: u32 = WM_APP; // something is waiting in the channel
 const MOVED: u32 = WM_APP + 1; // the displays changed
-const TRY: u32 = WM_APP + 2; // hidden runs only: 1 a card now, 2 a prayer's alert now, 3 to 9 a tab, 10 the timer ends in lParam ms, 11 the microphone, 12 the volume, 13 made-up apps
+const TRY: u32 = WM_APP + 2; // hidden runs only: 1 a card now, 2 a prayer's alert now, 3 to 9 a tab, 10 the timer ends in lParam ms, 11 the microphone, 12 the volume, 13 made-up apps, 14 the microphone (1) and camera (2) in use, 15 the graphics card at lParam °C
 
 enum Event {
     System(String),
     Lyrics(String, song::Lines),
     Sound(Told),
+    Numbers(system::Told),
     /// None: the screen behind is the same as last time
     Glass(Option<Vec<u8>>),
 }
@@ -68,6 +69,11 @@ const ALARM_EVERY: Duration = Duration::from_secs(2);
 const SHAKE: f32 = 0.9;
 const SEND_EVERY: Duration = Duration::from_millis(60);
 const LOOK_EVERY: Duration = Duration::from_secs(3);
+const BRIGHT_EVERY: Duration = Duration::from_millis(150);
+/// the bars on their way are drawn at most this often
+const BARS_EVERY: Duration = Duration::from_millis(33);
+const HOT: f32 = 85.0; // °C
+const HOT_AGAIN: Duration = Duration::from_secs(600);
 
 /// How far the island is shaken aside after `t` seconds: twice .45s, eased between each stop.
 fn shake(t: f32) -> f32 {
@@ -147,24 +153,28 @@ struct Moves {
     ring: Anim,
     /// the volume's bar in the notch
     level: Anim,
+    /// the System tab's bars
+    loads: [Anim; 4],
+    /// the dots of the microphone and camera in use
+    dot: Anim,
     hover: [Anim; TARGETS],
     press: [Anim; TARGETS],
 }
 impl Moves {
     fn new() -> Moves {
         let z = Anim::new(0.0);
-        Moves { w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, ring: z, level: z, hover: [z; TARGETS], press: [z; TARGETS] }
+        Moves { w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, ring: z, level: z, loads: [z; 4], dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
     }
     /// Where everything goes for this mode (style.css's transitions).
-    fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, tall: f32, alert: bool, mark: f32) {
+    fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, tall: f32, alert: bool, (mark, dots): (bool, bool)) {
         let open = matches!(mode, Mode::Open | Mode::Card);
         let size = match mode {
             Mode::Open => OPEN,
             Mode::Card => (card::WIDTH, tall, CARD_R),
             Mode::Toast => TOAST,
             _ if line => LINE,
-            Mode::Compact => (COMPACT.0 + mark, COMPACT.1, COMPACT.2),
-            Mode::Idle => (IDLE.0 + mark, IDLE.1, IDLE.2),
+            Mode::Compact => (COMPACT.0 + wider(false, mark, dots), COMPACT.1, COMPACT.2),
+            Mode::Idle => (IDLE.0 + wider(true, mark, dots), IDLE.1, IDLE.2),
         };
         if open {
             let to = (mode == Mode::Card) as u8 as f32;
@@ -200,7 +210,7 @@ impl Moves {
         self.view.go(now, 1.0, 0.38, 0.0, SPRING);
     }
     fn moving(&self, now: Instant) -> bool {
-        [self.w, self.h, self.r, self.shadow, self.tint, self.edge, self.glow, self.art, self.art_glow, self.gear, self.ring, self.level, self.carded, self.view]
+        [self.w, self.h, self.r, self.shadow, self.tint, self.edge, self.glow, self.art, self.art_glow, self.gear, self.ring, self.level, self.dot, self.carded, self.view]
             .iter()
             .chain(self.tabs.iter().flatten())
             .chain(&self.thumb)
@@ -275,6 +285,13 @@ struct App {
     vol_sent: Instant,
     /// the slider held on the Sound tab
     slide: Option<Target>,
+    /// tells the numbers' thread: the System tab is seen, something is full screen
+    seen: Sender<(bool, bool)>,
+    seen_now: (bool, bool),
+    bright_due: Option<i64>,
+    bright_sent: Instant,
+    bright_until: Instant,
+    hot_at: Option<Instant>,
 
     song: Song,
     song_at: Instant,
@@ -458,6 +475,11 @@ pub fn run(trial: Trial) -> Result<()> {
         let (sound, asks) = channel();
         let t = tx.clone();
         std::thread::Builder::new().name("sound".into()).spawn(move || sound::work(asks, |told| send(&t, Event::Sound(told))))?;
+        let (seen, told) = channel();
+        let t = tx.clone();
+        // the page's own switch for the dots; shortcut: read once, until Settings is brought over
+        let dots = Features::load(Store::new(own_folder(&trial))).bool("privacyDots");
+        std::thread::Builder::new().name("numbers".into()).spawn(move || system::work(told, dots, |n| send(&t, Event::Numbers(n))))?;
         // Ctrl+Alt+K, unless the current Notchy runs and has it
         if !trial.hidden {
             let _ = RegisterHotKey(Some(hwnd), 3, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'K' as u32);
@@ -472,6 +494,7 @@ pub fn run(trial: Trial) -> Result<()> {
         let facts = Facts { time: clock(), temp: temperature(), alerts: features.bool("prayerAlerts"), ..Default::default() };
         let mut app = App {
             hwnd, trial, times: Vec::new(), sent: Vec::new(), place, kit, s, scene: Scene::new(), m: Moves::new(), tx, system, glass, sound, sound_at: now, vol_due: None, app_due: None, vol_sent: now, slide: None,
+            seen, seen_now: (false, true), bright_due: None, bright_sent: now, bright_until: now, hot_at: None,
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None,
@@ -525,6 +548,7 @@ impl App {
             self.count_down(now);
             self.run_timer(now);
             self.run_sound(now);
+            self.run_numbers(now);
             if self.out_at.is_some_and(|t| now - t >= HOVER_OUT) {
                 (self.out_at, self.hover) = (None, false);
             }
@@ -553,6 +577,12 @@ impl App {
             }
             if self.vol_due.is_some() || self.app_due.is_some() {
                 until = until.min(self.vol_sent + SEND_EVERY);
+            }
+            if self.bright_due.is_some() {
+                until = until.min(self.bright_sent + BRIGHT_EVERY);
+            }
+            if self.gliding(now) {
+                until = until.min(self.drawn_at + BARS_EVERY);
             }
             if let Some(a) = &self.alarm {
                 until = until.min(a.next).min(a.until);
@@ -760,6 +790,63 @@ impl App {
         }
     }
 
+    // ---- the System tab ----
+    fn run_numbers(&mut self, now: Instant) {
+        let seen = (self.facts.tab == 4 && self.mode == Mode::Open && !self.full, self.full);
+        if seen != self.seen_now {
+            self.seen_now = seen;
+            let _ = self.seen.send(seen);
+        }
+        if let Some(b) = self.bright_due.filter(|_| now - self.bright_sent >= BRIGHT_EVERY) {
+            (self.bright_due, self.bright_sent) = (None, now);
+            self.command(format!("bright {b}"));
+        }
+    }
+
+    /// The System tab's bars are on their way to new numbers.
+    fn gliding(&self, now: Instant) -> bool {
+        self.mode == Mode::Open && self.facts.tab == 4 && self.m.loads.iter().any(|a| a.moving(now))
+    }
+
+    fn load(&mut self, now: Instant, i: usize, to: f32) {
+        // shown as whole percents, as its number is
+        self.m.loads[i].go(now, (to * 100.0).round() / 100.0, 0.8, 0.0, OUT);
+    }
+
+    fn number(&mut self, now: Instant, n: system::Told) {
+        let was = self.facts.sys.clone();
+        match n {
+            system::Told::Stats(s) => {
+                self.load(now, 0, s.cpu);
+                self.load(now, 2, s.ram);
+                self.facts.sys.stats = Some(s);
+            }
+            system::Told::Gpu(load, temp) => {
+                self.load(now, 1, load);
+                self.facts.sys.gpu = Some((load, temp));
+                if temp >= HOT && self.hot_at.is_none_or(|t| now - t > HOT_AGAIN) {
+                    self.hot_at = Some(now);
+                    self.toast(now, Toast { note: Note::Hot, label: format!("The graphics card is hot: {}°C", temp.round()), value: format!("{}%", (load * 100.0).round()), ..Default::default() }, 6000);
+                }
+            }
+            system::Told::Used(used) => {
+                let new = |i: usize| used[i].iter().filter(|a| !was.used[i].contains(a)).cloned().collect::<Vec<_>>().join(", ");
+                let (mic, cam) = (new(0), new(1));
+                if !cam.is_empty() {
+                    self.toast(now, Toast { note: Note::CamUsed, label: format!("{cam} is using the camera"), ..Default::default() }, 3200);
+                } else if !mic.is_empty() {
+                    self.toast(now, Toast { note: Note::MicUsed, label: format!("{mic} is using the microphone"), ..Default::default() }, 3200);
+                }
+                if !mic.is_empty() || !cam.is_empty() {
+                    self.m.dot = Anim::new(0.0);
+                    self.m.dot.go(now, 1.0, 0.5, 0.0, SPRING);
+                }
+                (self.facts.sys.used, self.dirty) = (used, true);
+            }
+        }
+        self.dirty |= was != self.facts.sys && self.mode == Mode::Open && self.facts.tab == 4;
+    }
+
     /// The user's own change of the volume: shown at once, and what the system says is left aside for a moment.
     fn set_volume(&mut self, now: Instant, v: f32) {
         (self.facts.vol, self.facts.muted, self.dirty) = ((v.clamp(0.0, 1.0) * 100.0).round() / 100.0, false, true);
@@ -785,6 +872,10 @@ impl App {
                 (a.vol, self.dirty) = (v, true);
                 self.app_due = Some((a.pid, v));
             }
+        } else if t == Target::Bright {
+            let b = (v * 100.0).round() as i64;
+            (self.facts.sys.bright, self.bright_due, self.dirty) = (Some(b), Some(b), true);
+            self.bright_until = now + Duration::from_millis(2500);
         } else {
             self.set_volume(now, v);
         }
@@ -880,6 +971,7 @@ impl App {
                     self.lines = lines;
                 }
             }
+            Event::Numbers(n) => self.number(Instant::now(), n),
             Event::Sound(t) => self.told(Instant::now(), t),
             Event::Glass(g) => {
                 self.glass_asked = false;
@@ -945,6 +1037,27 @@ impl App {
                     self.show_volume(now);
                 }
             }
+        }
+        if let Some(b) = v["bright"].as_i64() {
+            let b = (b >= 0).then_some(b);
+            if b.is_none() || now >= self.bright_until {
+                let changed = b.is_some() && self.facts.sys.bright.is_some() && b != self.facts.sys.bright;
+                self.dirty |= b != self.facts.sys.bright && self.mode == Mode::Open && self.facts.tab == 4;
+                self.facts.sys.bright = b;
+                if changed && self.mode != Mode::Open && self.features.bool("hudBrightness") {
+                    let to = b.unwrap_or(0);
+                    self.m.level.go(now, to as f32 / 100.0, 0.15, 0.0, OUT);
+                    self.toast(now, Toast { note: Note::Bright, value: format!("{to}%"), level: self.m.level.get(now), ..Default::default() }, 1600);
+                }
+            }
+        }
+        if let Some(p) = v["bat"].as_i64() {
+            let bat = (p >= 0).then_some((p, v["ac"] == true));
+            if bat != self.facts.sys.bat {
+                self.dirty |= self.mode == Mode::Open && self.facts.tab == 4;
+                self.facts.sys.bat = bat;
+            }
+            self.load(now, 3, bat.map_or(1.0, |b| b.0 as f32 / 100.0));
         }
         let px = |k: &str| v["browser"][k].as_i64().unwrap_or(0) as i32;
         self.browser = v["browser"].is_object().then(|| RECT { left: px("x"), top: px("y"), right: px("x") + px("w"), bottom: px("y") + px("h") });
@@ -1079,7 +1192,7 @@ impl App {
         self.over = over;
         let on = over.map(Target::index);
         for (i, a) in self.m.hover.iter_mut().enumerate() {
-            a.go(now, (on == Some(i)) as u8 as f32, 0.18, 0.0, if i == Target::Seek.index() || i == Target::Volume.index() || (Target::App(0).index()..Target::Device(0).index()).contains(&i) { OUT } else { EASE });
+            a.go(now, (on == Some(i)) as u8 as f32, 0.18, 0.0, if i == Target::Seek.index() || i == Target::Volume.index() || i == Target::Bright.index() || (Target::App(0).index()..Target::Device(0).index()).contains(&i) { OUT } else { EASE });
         }
         self.m.gear.go(now, (over == Some(Target::Settings)) as u8 as f32, 0.5, 0.0, SPRING);
     }
@@ -1127,7 +1240,7 @@ impl App {
                 if let Some(t) = self.down {
                     self.m.press[t.index()].go(now, 1.0, 0.25, 0.0, SPRING);
                 }
-                if matches!(self.down, Some(Target::Volume | Target::App(_))) {
+                if matches!(self.down, Some(Target::Volume | Target::App(_) | Target::Bright)) {
                     unsafe { SetCapture(self.hwnd) };
                     self.slide = self.down;
                     self.slide_to(now, x);
@@ -1207,6 +1320,8 @@ impl App {
                     let line = json!({ "has": self.song.has, "vol": m.lParam.0 as f64 / 100.0, "muted": false });
                     self.system_line(&line)?;
                 }
+                14 => self.number(now, system::Told::Used([m.lParam.0 & 1, m.lParam.0 & 2].map(|on| if on != 0 { vec!["An app".into()] } else { vec![] }))),
+                15 => self.number(now, system::Told::Gpu(0.9, m.lParam.0 as f32)),
                 n => self.select(now, n - 3),
             },
             MOVED => {
@@ -1252,7 +1367,7 @@ impl App {
                 self.play_lock = Some((self.song.playing, now + Duration::from_millis(1800)));
                 self.take_song();
             }
-            Target::Tab(i) if i < 4 => self.select(now, i),
+            Target::Tab(i) if i < 5 => self.select(now, i),
             Target::Preset(i) => self.change(now, |t, _| t.set(PRESETS[i] as f32, None)),
             Target::Focus => self.change(now, |t, len| t.focus(now, len)),
             Target::Reset => self.change(now, |t, _| *t = Timer::default()),
@@ -1357,7 +1472,7 @@ impl App {
         if next == Mode::Compact && self.facts.timer.notch != timing {
             (self.facts.timer.notch, self.dirty) = (timing, true);
         }
-        self.m.shape(now, next, self.shrinking, self.is_line(), self.song.has, self.card_h, self.facts.toast.note == Note::Prayer, if self.facts.mic_off { MARK } else { 0.0 });
+        self.m.shape(now, next, self.shrinking, self.is_line(), self.song.has, self.card_h, self.facts.toast.note == Note::Prayer, (self.facts.mic_off, self.facts.sys.used.iter().any(|u| !u.is_empty())));
     }
 
     fn ask_glass(&mut self, now: Instant) {
@@ -1399,6 +1514,14 @@ impl App {
             // its seconds, and its ring by half pixels
             let v = &self.facts.timer;
             (v.left.ceil() as u32, if self.mode == Mode::Open { (v.part * 707.0 * self.place.k) as i32 } else { 0 })
+        } else if self.mode == Mode::Open && self.facts.tab == 4 {
+            self.facts.sys.bars = self.m.loads.map(|a| a.get(now));
+            if self.gliding(now) && now - self.drawn_at < BARS_EVERY {
+                self.drawn_bar
+            } else {
+                let [a, b, c, d] = self.facts.sys.bars.map(|v| (v * 207.0 * self.place.k) as u32);
+                (a << 16 | b, (c << 16 | d) as i32)
+            }
         } else { (0, 0) };
         let wave = match self.mode {
             Mode::Card => !self.facts.paused,
@@ -1406,9 +1529,19 @@ impl App {
             Mode::Open => self.song.playing && self.facts.tab == 0,
             _ => false,
         };
+        let meters = self.mode == Mode::Open && self.facts.tab == 4;
+        if meters && !moving && self.shown && !self.dirty && bar != self.drawn_bar && self.under.is_some() {
+            self.draw_wave(now);
+            self.drawn_bar = bar;
+            return Ok(Due::Later);
+        }
         if !moving && self.shown && !self.dirty && bar == self.drawn_bar {
             if wave && now - self.drawn_at >= WAVE_STEP {
                 self.draw_wave(now);
+            }
+            // the bars moved less than a pixel: look again after the same wait, not at once
+            if self.gliding(now) && now - self.drawn_at >= BARS_EVERY {
+                self.drawn_at = now;
             }
             return Ok(if wave { Due::Wave } else { Due::Later });
         }
@@ -1433,8 +1566,8 @@ impl App {
         let fr = Frame { cx: WIN_W / 2.0 + shaken, left: if moving || !wave { self.time_left() } else { None }, ..self.frame(now, if moving { Some(self.clock(now)) } else { None }) };
         let t = Touch { hover: self.m.hover.map(|a| a.get(now)), press: self.m.press.map(|a| a.get(now)) };
         // a second of the timer in a still picture: only its own box, in the picture and on the screen
-        let still = !moving && self.shown && !self.dirty && !wave && self.timer.active();
-        let only = still.then(|| self.scene.timer_box(&fr));
+        let still = !moving && self.shown && !self.dirty && !wave && !meters && self.timer.active();
+        let only = still.then(|| self.scene.timer_box(&fr, &self.facts));
         self.scene.draw_in(&self.kit, &self.s, &fr, &self.facts, &t, only)?;
         if let Some(b) = only {
             (self.drawn_bar, self.drawn_at) = (bar, now);
@@ -1452,8 +1585,8 @@ impl App {
                 self.scene.set_card(None);
             }
             self.kit.trim();
-            if wave {
-                let r = if self.mode == Mode::Card { self.scene.time_bar(&self.s, &fr, None) } else { self.scene.wave(&self.kit, &self.s, &fr, &self.facts, None) };
+            if wave || meters {
+                let r = if meters { self.scene.bars(&self.s, &fr, &Facts { sys: Default::default(), ..self.facts.clone() }) } else if self.mode == Mode::Card { self.scene.time_bar(&self.s, &fr, None) } else { self.scene.wave(&self.kit, &self.s, &fr, &self.facts, None) };
                 let k = self.place.k;
                 let rc = RECT { left: (r.x * k) as i32 - 1, top: (r.y * k) as i32 - 1, right: ((r.x + r.w) * k) as i32 + 2, bottom: ((r.y + r.h) * k) as i32 + 2 };
                 self.under = Some((rc, self.rows(rc).flat_map(|r| self.s.pixels()[r].to_vec()).collect()));
@@ -1486,10 +1619,12 @@ impl App {
         Ok(if moving { Due::Now } else if wave { Due::Wave } else { Due::Later })
     }
 
-    /// What moves on its own over a still picture: the wave, or the card's time.
+    /// What moves on its own over a still picture: the wave, the System tab's bars, or the card's time.
     fn tick(&self, now: Instant, fr: &Frame) {
         if self.mode == Mode::Card {
             self.scene.time_bar(&self.s, fr, self.time_left());
+        } else if self.mode == Mode::Open && self.facts.tab == 4 {
+            self.scene.bars(&self.s, fr, &self.facts);
         } else {
             self.scene.wave(&self.kit, &self.s, fr, &self.facts, Some(self.clock(now)));
         }
@@ -1538,6 +1673,13 @@ impl App {
             wave,
             gear: m.gear.get(now),
             solid: self.recording,
+            dots: match self.mode {
+                _ if self.is_line() => Dots::None,
+                Mode::Toast => Dots::Toast,
+                Mode::Open | Mode::Card => Dots::Open,
+                _ => Dots::Closed,
+            },
+            dot: m.dot.get(now),
             mark: self.facts.mic_off && self.mode < Mode::Toast && !self.is_line(),
         }
     }
@@ -1633,12 +1775,12 @@ mod tests {
         let mut far = Vec::new();
         for name in ["open", "close", "back"] {
             let mut m = Moves::new();
-            m.shape(t, Mode::Compact, false, false, true, 0.0, false, 0.0);
+            m.shape(t, Mode::Compact, false, false, true, 0.0, false, (false, false));
             let mut from = t + Duration::from_secs(2);
-            m.shape(from, Mode::Open, false, false, true, 0.0, false, 0.0);
+            m.shape(from, Mode::Open, false, false, true, 0.0, false, (false, false));
             if name != "open" {
                 from += Duration::from_millis(if name == "close" { 2000 } else { 200 });
-                m.shape(from, Mode::Compact, true, false, true, 0.0, false, 0.0);
+                m.shape(from, Mode::Compact, true, false, true, 0.0, false, (false, false));
             }
             for row in rows.iter().filter(|r| r[0] == name) {
                 let n: Vec<f32> = row[1..].iter().map(|v| v.parse().unwrap()).collect();

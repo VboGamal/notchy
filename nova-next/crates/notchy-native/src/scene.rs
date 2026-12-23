@@ -4,15 +4,18 @@
 use windows::{core::Result, Win32::Graphics::Direct2D::ID2D1Bitmap};
 use windows_numerics::{Matrix3x2, Vector2};
 
-use crate::{blur, card, card::Card, paint::*, prayer, sound, timer::{self, Phase}};
+use crate::{blur, card, card::Card, paint::*, prayer, sound, system, timer::{self, Phase}};
 
 pub const WIN_W: f32 = 640.0;
 pub const WIN_H: f32 = 360.0;
 pub const OPEN: (f32, f32, f32) = (500.0, 260.0, 34.0); // width, height, corner radius
 pub const IDLE: (f32, f32, f32) = (150.0, 30.0, 12.0);
 pub const COMPACT: (f32, f32, f32) = (170.0, 30.0, 12.0);
-/// How much wider the closed notch is with the muted microphone's mark.
-pub const MARK: f32 = 22.0;
+/// How much wider the closed notch is with the muted microphone's mark, and with the dots of the
+/// microphone and camera in use.
+pub fn wider(idle: bool, mark: bool, dots: bool) -> f32 {
+    22.0 * if idle { mark as u8 + dots as u8 } else { (mark || dots) as u8 } as f32
+}
 pub const TOAST: (f32, f32, f32) = (340.0, 34.0, 17.0);
 pub const CARD_R: f32 = 30.0;
 pub const LINE: (f32, f32, f32) = (120.0, 4.0, 2.0);
@@ -30,6 +33,11 @@ pub const TINT_CARD: Rgba = Rgba(10.0, 10.0, 16.0, 0.64);
 const ORANGE: Rgba = Rgba(255.0, 159.0, 10.0, 1.0);
 const RED: Rgba = Rgba(255.0, 107.0, 107.0, 1.0); // focus
 const ALARM: Rgba = Rgba(255.0, 69.0, 58.0, 1.0); // --red
+const YELLOW: Rgba = Rgba(255.0, 214.0, 10.0, 1.0);
+// a number: good, not so good, bad
+const GOOD: Rgba = Rgba(74.0, 222.0, 128.0, 1.0);
+const FAIR: Rgba = Rgba(250.0, 204.0, 21.0, 1.0);
+const BAD: Rgba = Rgba(248.0, 113.0, 113.0, 1.0);
 const GREEN: Rgba = Rgba(48.0, 209.0, 88.0, 1.0);
 const GOLD: Rgba = Rgba(255.0, 212.0, 121.0, 1.0);
 const fn white(a: f32) -> Rgba {
@@ -41,6 +49,8 @@ const fn black(a: f32) -> Rgba {
 
 // the icons (index.html, views/notes.js, views/system-cc.js); circles and rects as paths
 const NOTE: &[&str] = &["M9 18V5l12-2v13", "M9 18a3 3 0 1 1-6 0a3 3 0 1 1 6 0Z", "M21 16a3 3 0 1 1-6 0a3 3 0 1 1 6 0Z"];
+const SUN: &[&str] = &["M16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0Z", "M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"];
+const CAMERA: &[&str] = &["m16 13 5.2 3.1a.5.5 0 0 0 .8-.4V8.3a.5.5 0 0 0-.8-.4L16 11", "M4 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"];
 const MIC: &[&str] = &["M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3Z", "M5 10a7 7 0 0 0 14 0M12 17v4"];
 const MIC_OFF: &[&str] = &["M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3Z", "M5 10a7 7 0 0 0 11.5 5.4M19 10a7 7 0 0 1-.6 2.8M12 17v4", "M3 3l18 18"];
 const CHEVRON: &[&str] = &["m6 9 6 6 6-6"];
@@ -151,6 +161,7 @@ pub struct Facts {
     /// the microphone is muted
     pub mic_off: bool,
     pub sound: sound::View,
+    pub sys: system::View,
     /// the open tab, 0 Media .. 6 Clipboard
     pub tab: usize,
     /// None: the times are not known yet
@@ -177,6 +188,21 @@ pub enum Note {
     Volume,
     MicOff,
     MicOn,
+    Bright,
+    /// an app started to use the microphone, the camera
+    MicUsed,
+    CamUsed,
+    /// the graphics card is hot
+    Hot,
+}
+/// Where the dots of the microphone and camera in use are.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub enum Dots {
+    #[default]
+    None,
+    Closed,
+    Toast,
+    Open,
 }
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Toast {
@@ -185,7 +211,7 @@ pub struct Toast {
     pub stays: bool,
     pub label: String,
     pub value: String,
-    /// the volume's bar, on its way
+    /// the volume's or the brightness's bar, on its way
     pub level: f32,
 }
 
@@ -221,7 +247,7 @@ impl Default for Touch {
         Self { hover: [0.0; TARGETS], press: [0.0; TARGETS] }
     }
 }
-pub const TARGETS: usize = 52;
+pub const TARGETS: usize = 53;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
     Tab(usize), // 0 Media .. 6 Clipboard
@@ -250,6 +276,7 @@ pub enum Target {
     App(usize),
     /// a device in the open list
     Device(usize),
+    Bright,
 }
 impl Target {
     pub fn index(self) -> usize {
@@ -277,6 +304,7 @@ impl Target {
             Target::Pick(i) => 33 + i,
             Target::App(i) => 35 + i % 8,
             Target::Device(i) => 43 + i % 8,
+            Target::Bright => 51,
         }
     }
 }
@@ -332,6 +360,9 @@ pub struct Frame {
     pub solid: bool,
     /// the muted microphone's mark is on the notch
     pub mark: bool,
+    pub dots: Dots,
+    /// the dots growing in, 0..1 (they spring)
+    pub dot: f32,
 }
 
 impl Frame {
@@ -473,6 +504,10 @@ impl Places {
             let r = Rect::new(self.art.x - 16.0, 0.0, OPEN.0, OPEN.1);
             return timer_hit(&self.presets, r, &f.timer, x, y);
         }
+        if f.tab == 4 {
+            let (bx, by, w) = bright_line(Rect::new(self.art.x - 16.0, 0.0, OPEN.0, OPEN.1));
+            return (f.sys.bright.is_some() && Rect::new(bx, by - 9.0, w, 18.0).has(x, y)).then_some(Target::Bright);
+        }
         if f.tab == 3 {
             return sound_hit(Rect::new(self.art.x - 16.0, 0.0, OPEN.0, OPEN.1), &f.sound, x, y);
         }
@@ -580,11 +615,37 @@ fn sound_hit(r: Rect, v: &sound::View, x: f32, y: f32) -> Option<Target> {
     }
     (0..2).find(|i| pick_button(&cards, *i).has(x, y)).map(Target::Pick)
 }
-/// Where on a slider of the Sound tab `x` is, 0..1.
+/// The closed notch's room for its words, beside the mark and the dots.
+fn between(r: Rect, f: &Facts) -> Rect {
+    let (left, right) = (if f.mic_off { 24.0 } else { 0.0 }, if f.sys.used.iter().any(|u| !u.is_empty()) { 22.0 } else { 0.0 });
+    Rect { x: r.x + left, w: r.w - left - right, ..r }
+}
+/// How high the System tab's two rows are.
+fn system_row(r: Rect) -> f32 {
+    ((r.h - 108.0) / 2.0).max(0.0)
+}
+fn bright_line(r: Rect) -> (f32, f32, f32) {
+    (r.x + 47.0, 81.0 + 2.0 * system_row(r), 113.0)
+}
+/// The System tab's bars, each as full as its number: CPU, graphics card, memory, battery.
+fn full_bars(s: &Surface, r: Rect, v: &system::View) -> [Rect; 4] {
+    let (x, h) = (r.x + 28.0, system_row(r));
+    let (y, w) = (62.0 + h + h.max(71.0) / 2.0 + 22.5, if v.gpu.is_some() { 126.663 } else { 206.0 });
+    let all = [(x, y, w), (x + w + 32.0, y, if v.gpu.is_some() { w } else { 0.0 }), (x + 444.0 - w, y, w), (x + 314.663, 54.0 + h.max(77.0) / 2.0 + 22.5, 129.337)];
+    std::array::from_fn(|i| {
+        let (x, y, w) = all[i];
+        s.snap_rect(Rect::new(x, y, w * v.bars[i].clamp(0.0, 1.0), 5.0))
+    })
+}
+/// Where on a slider of the Sound or System tab `x` is, 0..1.
 pub fn along_slider(t: Target, v: &sound::View, x: f32) -> f32 {
     let cards = still_cards();
     let (b, over) = apps_box(cards[2], v.apps.len());
-    let (left, _, w) = if let Target::App(i) = t { app_line(b, over, v.scroll, i) } else { volume_line(&cards) };
+    let (left, _, w) = match t {
+        Target::App(i) => app_line(b, over, v.scroll, i),
+        Target::Bright => bright_line(Rect::new((WIN_W - OPEN.0) / 2.0, 0.0, OPEN.0, OPEN.1)),
+        _ => volume_line(&cards),
+    };
     ((x - left) / w).clamp(0.0, 1.0)
 }
 
@@ -698,8 +759,9 @@ impl Scene {
     }
 
     /// What a running timer changes in a still picture.
-    pub fn timer_box(&self, fr: &Frame) -> Rect {
+    pub fn timer_box(&self, fr: &Frame, f: &Facts) -> Rect {
         let r = fr.rect();
+        let r = if fr.open == Layer::IN { r } else { between(r, f) };
         if fr.open == Layer::IN { Rect::new(r.x + 16.0, 85.0, 129.0, 129.0) } else { Rect::new(r.x + r.w - 70.0, 4.0, 60.0, 22.0) }
     }
 
@@ -716,7 +778,12 @@ impl Scene {
         }
         self.shadows(kit, s, sr, shape, fr)?;
         if fr.is_line {
-            s.fill(shape, fr.r, if f.mic_off { ALARM } else { MINT.alpha(0.95) })?;
+            s.fill(shape, fr.r, match &f.sys.used {
+                [_, cam] if !cam.is_empty() => GREEN,
+                [mic, _] if !mic.is_empty() => ORANGE,
+                _ if f.mic_off => ALARM,
+                _ => MINT.alpha(0.95),
+            })?;
         } else {
             self.surface(kit, s, sr, shape, fr)?;
         }
@@ -768,6 +835,21 @@ impl Scene {
         }
         if fr.mark {
             s.icon(kit, MIC_OFF, Rect::new(s.snap(r.x + 11.9), s.snap(r.y + r.h / 2.0) - 7.5, 15.0, 15.0), Some(2.2), ALARM)?;
+        }
+        // orange: the microphone is used; green: the camera
+        let (d, gap) = match fr.dots { Dots::Closed => (7.0, 4.0), Dots::Toast => (5.0, 3.0), _ => (6.0, 4.0) };
+        let on: Vec<Rgba> = f.sys.used.iter().zip([ORANGE, GREEN]).filter(|(u, _)| !u.is_empty() && fr.dots != Dots::None).map(|(_, c)| c).collect();
+        let run = on.len() as f32 * (d + gap) - gap;
+        for (i, c) in on.into_iter().enumerate() {
+            let along = i as f32 * (d + gap);
+            let (x, y) = match fr.dots {
+                Dots::Closed => (r.x + r.w - 12.0 - run + along, r.y + (r.h - d) / 2.0),
+                Dots::Toast => (r.x + r.w - 6.0 - d, r.y + (r.h - run) / 2.0 + along),
+                _ => (r.x + r.w - 26.0 - run + along, r.y + 12.0),
+            };
+            let b = Rect::new(x, y, d, d).inset(d / 2.0 * (1.0 - fr.dot));
+            s.shadow(kit, b, b.w / 2.0, false, Shadow { y: 0.0, blur: 6.0, spread: 0.0, color: c })?;
+            s.fill(b, b.w / 2.0, c)?;
         }
         s.pop();
         if only.is_some() {
@@ -840,8 +922,7 @@ impl Scene {
 
     #[allow(clippy::too_many_arguments)]
     fn layer(&mut self, kit: &Kit, s: &Surface, which: usize, r: Rect, fr: &Frame, f: &Facts, t: &Touch) -> Result<()> {
-        // the closed notch's words make room for the mark
-        let r = if f.mic_off && which < 2 { Rect { x: r.x + 24.0, w: r.w - 24.0, ..r } } else { r };
+        let r = if which < 2 { between(r, f) } else { r };
         match which {
             0 => {
                 let font = Font { size: 13.0, ..TIME };
@@ -860,13 +941,23 @@ impl Scene {
     /// and for five bars 60 times a second that was most of a core.
     pub fn wave(&self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: Option<f32>) -> Rect {
         let r = Rect { x: s.snap(fr.rect().x), ..fr.rect() };
-        let ((x, y), size) = if fr.open == Layer::IN { (Places::new(kit, r, f, &fr.tabs).eq, BIG) } else { ((r.x + r.w - 14.0 - 20.5, r.y + r.h / 2.0 - 6.5), SMALL) };
+        let ((x, y), size) = if fr.open == Layer::IN { (Places::new(kit, r, f, &fr.tabs).eq, BIG) } else { let r = between(r, f); ((r.x + r.w - 14.0 - 20.5, r.y + r.h / 2.0 - 6.5), SMALL) };
         if t.is_some() {
             for (b, k) in bars(s, x, y, size, t) {
                 s.pill(Rect { y: b.y + b.h / 2.0 * (1.0 - k), h: b.h * k, ..b }, (b.w / 2.0, 2.0 * k), MINT);
             }
         }
         Rect::new(x, y, 5.0 * size.0 + 4.0 * size.1, size.2)
+    }
+
+    /// The System tab's bars over a still picture drawn without them, straight into the pixels as
+    /// the wave is. Gives back the part they are in.
+    pub fn bars(&self, s: &Surface, fr: &Frame, f: &Facts) -> Rect {
+        let r = Rect { x: s.snap(fr.rect().x), ..fr.rect() };
+        for b in full_bars(s, r, &f.sys).into_iter().filter(|b| b.w > 0.0) {
+            s.pill(b, (3f32.min(b.w / 2.0), 2.5), MINT);
+        }
+        Rect::new(r.x + 16.0, 112.0, 468.0, 96.0)
     }
 
     fn eq(&self, s: &Surface, x: f32, y: f32, size: (f32, f32, f32), t: Option<f32>) -> Result<()> {
@@ -960,6 +1051,9 @@ impl Scene {
         }
         if f.tab == 3 {
             return self.sound(kit, s, r, f, t);
+        }
+        if f.tab == 4 {
+            return self.system(kit, s, r, &f.sys, t, fr.wave.is_some());
         }
         if !f.has {
             return self.empty(kit, s, r);
@@ -1299,6 +1393,79 @@ impl Scene {
         Ok(())
     }
 
+    fn system(&self, kit: &Kit, s: &Surface, r: Rect, v: &system::View, t: &Touch, bars: bool) -> Result<()> {
+        let (x, h) = (r.x + 16.0, system_row(r));
+        let (name, sub) = (font(12.0, 500), Font { tabular: true, ..font(12.0, 400) });
+        let big = Font { size: 20.0, ..TIME };
+        let small = Font { tabular: true, ..font(13.0, 400) };
+        // a number with a word after it and its bar; its middle at `y`
+        let meter = |x: f32, w: f32, y: f32, h: f32, label: &str, value: String, after: Option<(String, Rgba)>| -> Result<()> {
+            panel(kit, s, s.snap_rect(Rect::new(x, y - h / 2.0, w, h)), 16.0)?;
+            let (x, w) = (x + 12.0, w - 24.0);
+            s.text(kit, label, name, x, y - 27.5, 0.0, 1000.0, false, SOFT)?;
+            s.text(kit, &value, big, x, y - 10.9, 0.0, 1000.0, false, WHITE)?;
+            if let Some((word, c)) = after {
+                s.text(kit, &word, small, x + kit.measure(&value, big) + 6.0, y - 3.7, 0.0, 1000.0, false, c)?;
+            }
+            s.fill(s.snap_rect(Rect::new(x, y + 22.5, w, 5.0)), 3.0, white(0.14))
+        };
+        let percent = |p: f32| format!("{}%", (p * 100.0).round());
+        // the internet, and the battery
+        let first = h.max(77.0);
+        panel(kit, s, s.snap_rect(Rect::new(x, 54.0, 306.663, first)), 16.0)?;
+        let y = 54.0 + first / 2.0;
+        s.text(kit, "Internet", name, x + 12.0, y - 30.5, 0.0, 1000.0, false, SOFT)?;
+        let down = v.stats.as_ref().map_or("—".into(), |n| format!("↓ {}", system::rate(n.rx)));
+        s.text(kit, &down, big, x + 12.0, y - 13.9, 0.0, 1000.0, false, WHITE)?;
+        if let Some(n) = &v.stats {
+            let up = format!("↑ {}{}", system::rate(n.tx), if n.ping.is_some() { ", " } else { "" });
+            s.text(kit, &up, sub, x + 12.0, y + 14.5, 0.0, 1000.0, false, DIM)?;
+            if let Some(ms) = n.ping {
+                s.text(kit, &format!("{ms} ms"), sub, x + 12.0 + kit.measure(&up, sub), y + 14.5, 0.0, 1000.0, false, if ms < 60 { GOOD } else if ms <= 120 { FAIR } else { BAD })?;
+            }
+        }
+        let (full, plugged) = v.bat.unwrap_or((100, true));
+        let word = if !plugged { "on battery" } else if full >= 100 { "full" } else { "charging" };
+        meter(x + 314.663, 153.337, y, first, "Battery", format!("{full}%"), Some((word.into(), DIM)))?;
+        // the processor, the graphics card, the memory
+        let (second, top) = (h.max(71.0), 62.0 + h);
+        let y = top + second / 2.0;
+        let (cpu, ram) = v.stats.as_ref().map_or((0.0, 0.0), |n| (n.cpu, n.ram));
+        let w = if v.gpu.is_some() { 150.663 } else { 230.0 };
+        meter(x, w, y, second, "CPU", percent(cpu), None)?;
+        if let Some((load, temp)) = v.gpu {
+            let c = if temp >= 85.0 { BAD } else if temp >= 75.0 { FAIR } else { DIM };
+            meter(x + w + 8.0, w, y, second, "GPU", percent(load), Some((format!("{}°C", temp.round()), c)))?;
+        }
+        meter(x + 468.0 - w, w, y, second, "Memory", percent(ram), None)?;
+        for b in full_bars(s, r, v).into_iter().filter(|b| bars && b.w > 0.0) {
+            s.fill(b, 3.0, MINT)?;
+        }
+
+        // the brightness, and who uses the microphone or camera
+        let line = bright_line(r);
+        let mut at = x + 4.0;
+        if let Some(b) = v.bright {
+            s.icon(kit, SUN, Rect::new(at, line.1 - 8.5, 17.0, 17.0), S, SOFT)?;
+            slider(kit, s, line, b as f32 / 100.0, t.hover[Target::Bright.index()])?;
+            self.to_right(kit, s, &format!("{b}%"), Font { tabular: true, ..font(13.0, 500) }, x + 194.0, line.1 - 8.79, 0.0, WHITE)?;
+            at = x + 208.0;
+        }
+        let [mic, cam] = &v.used;
+        let who: Vec<String> = [("Camera", cam), ("Mic", mic)].iter().filter(|(_, u)| !u.is_empty()).map(|(n, u)| format!("{n}: {}", u.join(", "))).collect();
+        if who.is_empty() {
+            return s.text(kit, "Camera and mic not in use", font(13.0, 400), at, line.1 - 8.79, 0.0, 1000.0, false, DIM);
+        }
+        let c = if cam.is_empty() { ORANGE } else { GREEN };
+        let dot = s.snap_rect(Rect::new(at, line.1 - 3.2, 8.0, 8.0));
+        // the page cuts the glow where the words' box starts and ends
+        s.push_box(Rect::new(at, line.1 - 8.79, x + 464.0 - at, 17.5));
+        s.shadow(kit, dot, 4.0, false, Shadow { y: 0.0, blur: 8.0, spread: 0.0, color: c })?;
+        s.fill(dot, 4.0, c)?;
+        s.pop_box();
+        s.text(kit, &who.join(" · "), font(13.0, 500), at + 16.0, line.1 - 8.79, 0.0, x + 448.0 - at, false, WHITE)
+    }
+
     /// An alert in the notch.
     fn toast(&self, kit: &Kit, s: &Surface, r: Rect, f: &Facts) -> Result<()> {
         let (t, face) = (&f.toast, Font { size: 13.0, ..TIME });
@@ -1309,17 +1476,35 @@ impl Scene {
             Note::Done => (BELL, ORANGE, ORANGE),
             Note::MicOff => (MIC, ALARM, WHITE),
             Note::MicOn => (MIC, GREEN, WHITE),
+            Note::Bright => (SUN, YELLOW, WHITE),
+            Note::MicUsed => (MIC, ORANGE, WHITE),
+            Note::CamUsed => (CAMERA, GREEN, WHITE),
+            Note::Hot => (&[] as &[&str], WHITE, WHITE),
             Note::Volume => (if f.muted || f.vol <= 0.0 { SPEAKER_MUTE } else if f.vol < 0.4 { SPEAKER_LOW } else { SPEAKER }, WHITE, WHITE),
         };
         s.icon(kit, icon, Rect::new(r.x + 14.0, r.y + r.h / 2.0 - 8.5, 17.0, 17.0), S, tint)?;
-        if t.note == Note::Volume {
-            let b = s.snap_rect(Rect::new(r.x + 35.0, r.y + r.h / 2.0 - 3.0, 190.0, 6.0));
+        if matches!(t.note, Note::Volume | Note::Bright) {
+            // the page squeezes the volume's: its class has a meaning of its own there
+            let gap = if t.note == Note::Volume { 4.0 } else { 12.0 };
+            let b = s.snap_rect(Rect::new(r.x + 31.0 + gap, r.y + r.h / 2.0 - 3.0, 190.0, 6.0));
             s.fill(b, 3.0, white(0.18))?;
             if t.level > 0.0 {
                 s.fill(s.snap_rect(Rect { w: b.w * t.level, ..b }), 3.0, MINT)?;
             }
-            let x = r.x + 229.0 + (34.0 - kit.measure(&t.value, face)).max(0.0);
+            let x = r.x + 221.0 + 2.0 * gap + (34.0 - kit.measure(&t.value, face)).max(0.0);
             return s.text(kit, &t.value, face, x, y, 0.0, 1000.0, false, WHITE);
+        }
+        if matches!(t.note, Note::MicUsed | Note::CamUsed) {
+            return s.text(kit, &t.label, Font { weight: 500, ..face }, r.x + 38.0, y, 0.0, 242.0, false, WHITE);
+        }
+        if t.note == Note::Hot {
+            s.text(kit, &t.label, face, r.x + 14.0, y, 0.0, 1000.0, false, WHITE)?;
+            self.to_right(kit, s, &t.value, face, r.x + r.w - 47.0, y, 0.0, WHITE)?;
+            // the page's battery outline, empty
+            let b = s.snap_rect(Rect::new(r.x + r.w - 40.0, r.y + r.h / 2.0 - 6.5, 26.0, 13.0));
+            let thin = 1.0 / s.k;
+            s.ring(kit, b, 4.5, b.inset(thin), 4.5 - thin, white(0.42))?;
+            return s.fill(s.snap_rect(Rect::new(b.x + b.w + 2.0 - thin, b.y + 3.5 + thin, 2.0, 4.0)), 1.0, white(0.42));
         }
         self.to_right(kit, s, &t.label, face, r.x + 38.0 + kit.measure(&t.label, face), y, 0.0, ink)?;
         if matches!(t.note, Note::MicOff | Note::MicOn) {

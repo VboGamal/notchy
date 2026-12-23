@@ -1,0 +1,137 @@
+//! The System tab's numbers and who uses the microphone or camera, read on a thread of its own with
+//! the current Notchy's own code (nova_sys, nova_services). The numbers are read only while the tab
+//! is seen, and nothing asks the graphics card anything while something is full screen.
+use std::{os::windows::process::CommandExt, path::PathBuf, process::Command, sync::mpsc::{Receiver, RecvTimeoutError}, time::{Duration, Instant}};
+
+use nova_services::{netspeed, privacy};
+use nova_sys::sysinfo;
+
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Stats {
+    /// bytes a second
+    pub rx: f64,
+    pub tx: f64,
+    pub ping: Option<i64>,
+    pub cpu: f32,
+    pub ram: f32,
+}
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct View {
+    pub stats: Option<Stats>,
+    /// the graphics card's load, 0..1, and °C (NVIDIA only)
+    pub gpu: Option<(f32, f32)>,
+    /// percent and plugged in; None: no battery
+    pub bat: Option<(i64, bool)>,
+    /// percent; None: this screen has no brightness control
+    pub bright: Option<i64>,
+    /// the apps using the microphone, the camera
+    pub used: [Vec<String>; 2],
+    /// the bars on their way: CPU, graphics card, memory, battery
+    pub bars: [f32; 4],
+}
+
+pub enum Told {
+    Stats(Stats),
+    Gpu(f32, f32),
+    Used([Vec<String>; 2]),
+}
+
+/// "2.5 MB/s" (system-cc.js rate)
+pub fn rate(b: f64) -> String {
+    match b {
+        b if b < 50.0 => "0 KB/s".into(),
+        b if b < 1e4 => format!("{:.1} KB/s", b / 1e3),
+        b if b < 1e6 => format!("{} KB/s", (b / 1e3).round()),
+        b if b < 1e7 => format!("{:.1} MB/s", b / 1e6),
+        b => format!("{} MB/s", (b / 1e6).round()),
+    }
+}
+
+/// "47, 3": °C and percent
+fn parse_gpu(out: &str) -> Option<(f32, f32)> {
+    let (temp, load) = out.lines().next()?.split_once(',')?;
+    Some((load.trim().parse::<f32>().ok()? / 100.0, temp.trim().parse().ok()?))
+}
+
+struct Counted {
+    at: Instant,
+    net: (u64, u64),
+    cpu: (u64, u64),
+}
+impl Counted {
+    fn now() -> Counted {
+        Counted { at: Instant::now(), net: netspeed::counters(), cpu: sysinfo::cpu_times() }
+    }
+    fn since(&self, was: &Counted, ping: Option<i64>) -> Stats {
+        let secs = (self.at - was.at).as_secs_f64().max(0.001);
+        let speed = |now: u64, was: u64| (now.saturating_sub(was) as f64 / secs).round();
+        let all = self.cpu.1.saturating_sub(was.cpu.1);
+        let (total, free) = sysinfo::memory();
+        Stats { rx: speed(self.net.0, was.net.0), tx: speed(self.net.1, was.net.1), ping, cpu: if all > 0 { 1.0 - self.cpu.0.saturating_sub(was.cpu.0) as f32 / all as f32 } else { 0.0 }, ram: ((total - free) / total) as f32 }
+    }
+}
+
+/// `seen`: the tab is open, something is full screen. Ends when the other end is gone.
+pub fn work(seen: Receiver<(bool, bool)>, dots: bool, tell: impl Fn(Told)) {
+    const EVERY: Duration = Duration::from_secs(2);
+    let smi = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\nvidia-smi.exe");
+    let has_gpu = smi.exists();
+    let (mut open, mut full) = (false, true);
+    let mut used = Default::default();
+    let mut was: Option<Counted> = None;
+    let (mut pinged, mut gpu_at): (Option<Instant>, Option<Instant>) = (None, None);
+    let due = |at: Option<Instant>, every: u64| at.is_none_or(|t| t.elapsed() >= Duration::from_secs(every));
+    loop {
+        if dots {
+            let now = [privacy::query("microphone"), privacy::query("webcam")];
+            if now != used {
+                used = now.clone();
+                tell(Told::Used(now));
+            }
+        }
+        if open {
+            let now = Counted::now();
+            if let Some(was) = &was {
+                let ping = netspeed::PING_MS.load(std::sync::atomic::Ordering::Relaxed);
+                tell(Told::Stats(now.since(was, (ping >= 0).then_some(ping))));
+            }
+            was = Some(now);
+        }
+        // closed, only for the alert that it is hot: once a minute is enough
+        if has_gpu && !full && due(gpu_at, if open { 10 } else { 60 }) {
+            gpu_at = Some(Instant::now());
+            let out = Command::new(&smi).args(["--query-gpu=temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits"]).creation_flags(0x0800_0000).output();
+            if let Some((load, temp)) = out.ok().and_then(|o| parse_gpu(&String::from_utf8_lossy(&o.stdout))) {
+                tell(Told::Gpu(load, temp));
+            }
+        }
+        if open && due(pinged, 10) {
+            netspeed::ping_now();
+            pinged = Some(Instant::now());
+        }
+        match seen.recv_timeout(EVERY) {
+            Ok(s) => {
+                let opened = s.0 && !open;
+                (open, full) = s;
+                if opened {
+                    // the first numbers after a quarter of a second
+                    was = Some(Counted::now());
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn numbers_like_the_page() {
+        assert_eq!([20.0, 1500.0, 250e3, 2.5e6, 45e6].map(rate), ["0 KB/s", "1.5 KB/s", "250 KB/s", "2.5 MB/s", "45 MB/s"]);
+        assert_eq!(parse_gpu("47, 3\r\n"), Some((0.03, 47.0)));
+        assert!(parse_gpu("").is_none() && parse_gpu("[N/A], 3").is_none());
+    }
+}
