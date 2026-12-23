@@ -23,6 +23,21 @@ fn left_button_down() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
     unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000 != 0 }
 }
+/// My version: the cursor is on a popup the page opened (the date picker, a list's menu). Those are
+/// windows of their own (WebView2's), owned by the island's, so they lie outside the island's rect.
+fn on_own_popup(own: windows::Win32::Foundation::HWND) -> bool {
+    use windows::Win32::{Foundation::POINT, UI::WindowsAndMessaging::{GetAncestor, GetCursorPos, WindowFromPoint, GA_ROOT, GA_ROOTOWNER}};
+    unsafe {
+        let mut p = POINT::default();
+        if GetCursorPos(&mut p).is_err() {
+            return false;
+        }
+        let h = WindowFromPoint(p);
+        !h.0.is_null() && GetAncestor(h, GA_ROOT) != own && GetAncestor(h, GA_ROOTOWNER) == own
+    }
+}
+/// after such a popup closes (a date picked under the island) the cursor has this long to come back
+const POPUP_GRACE_MS: u128 = 1500;
 /// (1.8.7) the thin line stays this long after it last looked over the browser's tabs
 const LINE_KEEP: std::time::Duration = std::time::Duration::from_millis(1500);
 /// how much of the browser window's top is its tab strip, DIPs (a maximized window starts 8px
@@ -88,6 +103,8 @@ pub struct Core {
     line_rect: Rect,
     /// since when it no longer looks over the tabs while it's a line (it waits LINE_KEEP first)
     line_off_since: Option<Instant>,
+    /// my version: when the cursor was last on a popup of the page's (on_own_popup)
+    popup_at: Option<Instant>,
     /// the browser in front, its window (DIPs): the line's "over the tabs" is the top of it
     browser_rect: Option<Rect>,
     ghost: bool,
@@ -119,7 +136,7 @@ impl Core {
         Core {
             win, send, store, features, prefs,
             anchor: None, last_layout: String::new(), omni: None, omni_key: String::new(), drag: None, drag_from: None,
-            user_hidden: false, fullscreen_hidden: false, tab_rects: Vec::new(), line: false, line_rect: Rect::default(), line_off_since: None, browser_rect: None, ghost: false, ghost_open: false, dimmed: false, clickable: false,
+            user_hidden: false, fullscreen_hidden: false, tab_rects: Vec::new(), line: false, line_rect: Rect::default(), line_off_since: None, popup_at: None, browser_rect: None, ghost: false, ghost_open: false, dimmed: false, clickable: false,
             island_rect: Rect::default(), rest_rect: Rect::default(), pending_rest: None, inside: false, active: false, entered_at: Instant::now(), suppress_until_leave: false,
             near_sent: None, cursor_far: false,
         }
@@ -617,7 +634,14 @@ impl Core {
         self.send_near(x, y, fx.hypot(fy));
         // the thin line is 4px: a little more room to rest the cursor on it
         let pad = if self.active { 8.0 } else if self.line { 6.0 } else { 2.0 };
-        let now = x >= r.x - pad && x <= r.x + r.width + pad && y >= r.y - pad && y <= r.y + r.height + pad;
+        let mut now = x >= r.x - pad && x <= r.x + r.width + pad && y >= r.y - pad && y <= r.y + r.height + pad;
+        // open, and the cursor went onto the page's date picker: it is still on the island
+        if !now && self.active {
+            if on_own_popup(self.win.hwnd) {
+                self.popup_at = Some(Instant::now());
+            }
+            now = self.popup_at.is_some_and(|t| t.elapsed().as_millis() < POPUP_GRACE_MS);
+        }
         if now && !self.inside {
             self.entered_at = Instant::now();
         }

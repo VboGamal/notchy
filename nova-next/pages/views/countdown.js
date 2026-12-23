@@ -32,6 +32,8 @@
   row.addEventListener('wheel', (e) => { if (row.scrollWidth > row.clientWidth) { row.scrollLeft += e.deltaY; e.preventDefault(); e.stopPropagation(); } }, { passive: false });
 
   let adding = false;
+  // what was typed stays if the island closes before Add (the form comes back filled in)
+  const draft = { name: '', date: '' };
   function render() {
     const items = [];
     const r = nextRamadan();
@@ -58,6 +60,9 @@
       const form = document.createElement('form');
       form.className = 'cd-chip cd-form';
       form.innerHTML = '<input name="name" maxlength="30" placeholder="Name, like Exam" required><input name="date" type="date" required><button class="cd-save">Add</button>';
+      form.name.value = draft.name;
+      form.date.value = draft.date;
+      form.addEventListener('input', () => { draft.name = form.name.value; draft.date = form.date.value; });
       const typing = () => bridge.focusInput(true);
       form.addEventListener('pointerdown', typing);
       form.addEventListener('submit', (e) => {
@@ -68,11 +73,12 @@
         mine.push({ name, date });
         mine.sort((a, b) => a.date.localeCompare(b.date));
         save(mine);
+        draft.name = draft.date = '';
         adding = false;
         bridge.focusInput(false);
         render();
       });
-      form.addEventListener('keydown', (e) => { if (e.key === 'Escape') { adding = false; bridge.focusInput(false); render(); } });
+      form.addEventListener('keydown', (e) => { if (e.key === 'Escape') { draft.name = draft.date = ''; adding = false; bridge.focusInput(false); render(); } });
       row.append(form);
       bridge.focusInput(true);
       setTimeout(() => form.name.focus({ preventScroll: true }), 60);

@@ -3,7 +3,7 @@
 A notch for the top of your Windows screen, in liquid glass. Closed, it is a small black notch with the
 time; rest the mouse on it or click it and it opens.
 
-Version **1.1.1**. Open, it is 500 x 260 on every tab, the tabs shown as icons (the open one with its name).
+Version **1.1.2**. Open, it is 500 x 260 on every tab, the tabs shown as icons (the open one with its name).
 
 ## What it does
 
