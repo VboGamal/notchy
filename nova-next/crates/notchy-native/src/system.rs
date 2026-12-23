@@ -1,6 +1,7 @@
 //! The System tab's numbers and who uses the microphone or camera, read on a thread of its own with
 //! the current Notchy's own code (nova_sys, nova_services). The numbers are read only while the tab
-//! is seen, and nothing asks the graphics card anything while something is full screen.
+//! is seen, and the graphics card is not asked while the island is hidden over a full-screen app:
+//! its alert could not be seen. It is asked as soon as the island is back.
 use std::{os::windows::process::CommandExt, path::PathBuf, process::Command, sync::mpsc::{Receiver, RecvTimeoutError}, time::{Duration, Instant}};
 
 use nova_services::{netspeed, privacy};
@@ -71,7 +72,7 @@ impl Counted {
     }
 }
 
-/// `seen`: the tab is open, something is full screen. Ends when the other end is gone.
+/// `seen`: the tab is open, the island is hidden over a full-screen app. Ends when the other end is gone.
 pub fn work(seen: Receiver<(bool, bool)>, dots: bool, tell: impl Fn(Told)) {
     const EVERY: Duration = Duration::from_secs(2);
     let smi = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\nvidia-smi.exe");

@@ -319,7 +319,7 @@ struct App {
     line: bool,
     line_off: Option<Instant>,
     browser: Option<RECT>,
-    /// something is full screen (taken as so until the first word from the system: no flash over a game)
+    /// hidden: something is full screen and the user wants that (taken as so until the first word from the system: no flash over a game)
     full: bool,
     recording: bool,
     front: isize,
@@ -1061,7 +1061,7 @@ impl App {
         }
         let px = |k: &str| v["browser"][k].as_i64().unwrap_or(0) as i32;
         self.browser = v["browser"].is_object().then(|| RECT { left: px("x"), top: px("y"), right: px("x") + px("w"), bottom: px("y") + px("h") });
-        self.full = v["fs"] == true && !self.trial.hidden;
+        self.full = v["fs"] == true && self.features.bool("hideFullscreen") && !self.trial.hidden;
         let rec = v["rec"] == true;
         self.dirty |= rec != self.recording;
         self.recording = rec;
