@@ -22,6 +22,7 @@ mod mini;
 mod router;
 mod screen;
 mod shot;
+mod sleep;
 mod startup;
 mod tasks;
 mod taskbar;
@@ -60,6 +61,8 @@ const WM_SHOW_ISLAND: u32 = WM_APP + 9; // Nova was started again: show the isla
 const TIMER_CURSOR: usize = 1;
 const TIMER_DRAG: usize = 2;
 const TIMER_CAPTURE: usize = 3;
+const TIMER_SLEEP: usize = 11; // my version: once a second, the page may sleep or wake (sleep.rs)
+pub const WM_SLEEP_WAKE: u32 = WM_APP + 20; // something came that the sleeping page must show
 const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
 const HOTKEY_TOGGLE: i32 = 1;
 const HOTKEY_NOTE: i32 = 2; // my version: Ctrl+Alt+N, a quick note (pages/views/notes.js)
@@ -379,6 +382,8 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                         capture_tick(&a, h);
                     } else if w.0 == TIMER_DRAG {
                         a.borrow_mut().core.follow_cursor();
+                    } else if w.0 == TIMER_SLEEP {
+                        sleep::tick(&a);
                     }
                 }
                 return LRESULT(0);
@@ -423,6 +428,11 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             bus::WM_BUS => {
                 if let Some(a) = app() {
                     drain_bus(&a);
+                }
+            }
+            WM_SLEEP_WAKE => {
+                if let Some(a) = app() {
+                    sleep::wake_up(&a);
                 }
             }
             WM_SYS => {
@@ -527,6 +537,9 @@ fn drain_bus(a: &Rc<RefCell<App>>) {
                     if let Some(p) = a.borrow().page.clone() {
                         p.run(&format!("{APP_NOTIFY_JS}({v})"));
                     }
+                    continue;
+                }
+                if sleep::intercept(&ch, &v) {
                     continue;
                 }
                 let page = a.borrow().page.clone();
@@ -675,6 +688,9 @@ fn drain_sys(a: &Rc<RefCell<App>>) {
         }
         // (1.8.7) the Nova strip on the taskbar, when it's on
         taskbar::on_line(a, &data);
+        if sleep::intercept("media", &data) {
+            continue;
+        }
         let page = a.borrow().page.clone();
         if let Some(p) = page {
             p.event("media", data);
@@ -761,6 +777,9 @@ fn run() -> Result<(), String> {
     PAGE_SLOT.with(|s| *s.borrow_mut() = Some(page_slot.clone()));
     let send_slot = page_slot.clone();
     let send: Box<dyn Fn(&str, Value)> = Box::new(move |ch, data| {
+        if sleep::intercept(ch, &data) {
+            return;
+        }
         if let Some(p) = send_slot.borrow().as_ref() {
             if ch == core::DIM {
                 p.run(&format!("{DIM_JS}({})", data == true));
@@ -938,6 +957,10 @@ fn run() -> Result<(), String> {
                 }
             }
             schedule_cursor(hwnd, 40);
+            unsafe {
+                SetTimer(Some(hwnd), TIMER_SLEEP, 1000, None);
+            }
+            sleep::set_hwnd(hwnd);
             unsafe {
                 let _ = windows::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(hwnd, 0);
             }

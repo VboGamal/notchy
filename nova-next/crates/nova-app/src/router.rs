@@ -721,6 +721,12 @@ pub fn handle(app: &Rc<RefCell<App>>, msg: Msg, src: Src) {
             if rec {
                 (app.borrow().core.send)("recording", json!(true));
             }
+            crate::sleep::ready(app); // made again after sleeping: what came meanwhile
+            Value::Null
+        }
+        // my version: the page's shape and its next timer, for sleeping (sleep.rs, views/sleep.js)
+        "island-mode" => {
+            crate::sleep::page_mode(&arg0);
             Value::Null
         }
         _ => {
