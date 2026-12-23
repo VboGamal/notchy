@@ -52,7 +52,7 @@ pub fn defaults() -> Map<String, Value> {
         ("batterySaver", json!(false)),
         ("batterySaverAt", json!(20)), // percent
         ("news", json!(true)),         // plugins, updates and news from the Nova team (news.json on GitHub)
-        ("theme", json!("madar")),     // the island's look (themes.css; 1.8.7: Madar for new users)
+        ("theme", json!("liquid")),    // the island's look (themes.css; my version: Liquid)
         ("prefsLang", json!("en")),    // the Settings window in English or Arabic (1.8: "en" | "ar")
         ("clock24", json!(false)),     // times in 24 hours on the island and the widgets (1.8; off: 12 hours)
         // System tab
@@ -121,7 +121,7 @@ fn range(key: &str) -> Option<(f64, f64)> {
 }
 
 /// Settings that are one of a fixed list.
-pub const THEMES: &[&str] = &["original", "bakka", "outline", "midnight", "forest", "snow", "cat", "galaxy", "aurora", "ocean", "nody", "lava", "retro", "madar"];
+pub const THEMES: &[&str] = &["liquid", "original", "bakka", "outline", "midnight", "forest", "snow", "cat", "galaxy", "aurora", "ocean", "nody", "lava", "retro", "madar"];
 /// Themes without glass: no screen capture behind them.
 pub const SOLID_THEMES: &[&str] = &["bakka", "midnight", "forest", "cat", "galaxy", "aurora", "ocean", "nody", "lava", "retro", "madar"];
 

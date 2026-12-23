@@ -682,6 +682,11 @@ pub fn handle(app: &Rc<RefCell<App>>, msg: Msg, src: Src) {
             nova_core::log::info("island ready");
             crate::set_page_alive(true);
             app.borrow_mut().core.relayout();
+            // a recorder seen before the page listened: tell it again, or the glass stays see-through
+            let rec = app.borrow().glass.recording;
+            if rec {
+                (app.borrow().core.send)("recording", json!(true));
+            }
             Value::Null
         }
         _ => {

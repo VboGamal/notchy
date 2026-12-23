@@ -431,6 +431,10 @@ const PATCHES: &[(&str, &str, &str)] = &[
   <script src="views/adhan.js"></script>
 "##),
     ("index.html", "https://qurango.net https://*.qurango.net https://cdn.mp3quran.net", "https://qurango.net https://*.qurango.net https://cdn.mp3quran.net 'self'"),
+    // my version: the Liquid theme (its look on the island is in pages/style-2.css), first in the gallery
+    ("themes.css", "  --th-prev: #15171b;\n}\n", "  --th-prev: #15171b;\n}\n[data-theme=\"liquid\"] {\n  --th-glass: 1;\n  --th-tint: rgba(255, 255, 255, .08); --th-tint-strong: rgba(16, 18, 30, .52);\n  --th-line: rgba(255, 255, 255, .30); --th-line-w: 1px;\n  --th-text: #fff; --th-soft: rgba(255, 255, 255, .72); --th-hi: #8cc8ff;\n  --th-solid: linear-gradient(180deg, #3a3f5c, #24273a);\n  --th-prev: #2f3550;\n}\n"),
+    ("prefs/prefs.js", "const THEMES = [\n", "const THEMES = [\n  ['liquid', 'Liquid', 'Black notch, clear glass when open'],\n"),
+    ("prefs/prefs.js", "const GLASS_THEMES = ['original', 'outline', 'snow'];", "const GLASS_THEMES = ['liquid', 'original', 'outline', 'snow'];"),
 ];
 
 /// The file's bytes with this file's PATCHES made (each must match exactly once).
