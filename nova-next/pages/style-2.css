@@ -359,3 +359,10 @@ body[data-theme="liquid"] #island.addr-line.pv-cam:not(.vertical) .clip { backgr
 .cd-form input { height: 30px; border-radius: 9px; border: 0; padding: 0 10px; background: rgba(0, 0, 0, .22); color: var(--text-1); font: inherit; font-size: 13px; color-scheme: dark; }
 .cd-form input[name="name"] { width: 150px; }
 .cd-save { height: 30px; padding: 0 14px; border-radius: 9px; border: 0; background: rgba(255, 255, 255, .9); color: #1d1d1f; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+/* the open island's shadow was cut off by the window's edges (a darker box around it): one that fits */
+body[data-theme="liquid"] #island:is(.expanded, .peek) .clip { box-shadow: 0 1px 3px rgba(0, 0, 0, .18), 0 8px 14px -6px rgba(0, 0, 0, .45), 0 0 0 .5px rgba(0, 0, 0, .35); }
+/* the device lists stay inside the island: the mic's opens upward, the speaker's is shorter */
+#cc-display .cc-menu { top: auto; bottom: calc(100% + 6px); }
+#cc-sound .cc-menu { max-height: 118px; }
+#cc-display .cc-menu { max-height: 150px; }
+.cc-menu { background: rgba(30, 32, 46, .985); }
