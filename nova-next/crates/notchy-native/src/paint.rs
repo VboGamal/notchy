@@ -1,0 +1,688 @@
+//! Direct2D drawing on the CPU (a software target on a DIB, so no graphics card memory and no GPU
+//! work while a game runs), in CSS pixels, with the browser's rules: boxes snap to whole device
+//! pixels, text sits on a whole device row, shadows are blurred by half their CSS radius.
+use std::{cell::RefCell, collections::HashMap, ffi::c_void, rc::Rc};
+
+use windows::{
+    core::{w, Interface, Result, BOOL},
+    Win32::{
+        Foundation::RECT,
+        Graphics::{
+            Direct2D::{Common::*, *},
+            DirectWrite::*,
+            Dxgi::Common::{DXGI_FORMAT_A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM},
+            Gdi::*,
+            Imaging::*,
+        },
+        System::Com::*,
+    },
+};
+use windows_numerics::{Matrix3x2, Vector2};
+
+use crate::{
+    blur,
+    text::{self, Mask, TextKey},
+};
+
+/// r, g, b (0..255), a (0..1)
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Rgba(pub f32, pub f32, pub f32, pub f32);
+
+impl Rgba {
+    pub fn d2d(self) -> D2D1_COLOR_F {
+        D2D1_COLOR_F { r: self.0 / 255.0, g: self.1 / 255.0, b: self.2 / 255.0, a: self.3 }
+    }
+    pub fn alpha(self, k: f32) -> Rgba {
+        Rgba(self.0, self.1, self.2, self.3 * k)
+    }
+    /// CSS colour interpolation (premultiplied)
+    pub fn mix(self, to: Rgba, t: f32) -> Rgba {
+        let a = self.3 + (to.3 - self.3) * t;
+        if a <= 0.0 {
+            return Rgba(0.0, 0.0, 0.0, 0.0);
+        }
+        let m = |x: f32, y: f32| (x * self.3 + (y * to.3 - x * self.3) * t) / a;
+        Rgba(m(self.0, to.0), m(self.1, to.1), m(self.2, to.2), a)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Rect {
+    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Rect {
+        Rect { x, y, w, h }
+    }
+    pub fn inset(self, d: f32) -> Rect {
+        Rect::new(self.x + d, self.y + d, self.w - 2.0 * d, self.h - 2.0 * d)
+    }
+    pub fn has(&self, x: f32, y: f32) -> bool {
+        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+    }
+    pub fn center(&self) -> (f32, f32) {
+        (self.x + self.w / 2.0, self.y + self.h / 2.0)
+    }
+    fn d2d(self) -> D2D_RECT_F {
+        D2D_RECT_F { left: self.x, top: self.y, right: self.x + self.w, bottom: self.y + self.h }
+    }
+    fn rounded(self, r: f32) -> D2D1_ROUNDED_RECT {
+        let r = r.min(self.w / 2.0).min(self.h / 2.0).max(0.0);
+        D2D1_ROUNDED_RECT { rect: self.d2d(), radiusX: r, radiusY: r }
+    }
+}
+
+/// CSS box-shadow: offset y, blur radius, spread, colour (x is always 0 here)
+#[derive(Clone, Copy, Debug)]
+pub struct Shadow {
+    pub y: f32,
+    pub blur: f32,
+    pub spread: f32,
+    pub color: Rgba,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Font {
+    pub size: f32,
+    pub weight: i32,
+    pub spacing: f32,
+    pub tabular: bool,
+}
+
+pub const fn font(size: f32, weight: i32) -> Font {
+    Font { size, weight, spacing: 0.0, tabular: false }
+}
+
+/// A picture on the CPU: premultiplied BGRA.
+#[derive(Clone, Default)]
+pub struct Pixels {
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<u8>,
+}
+
+/// The factories, shared by every surface, and the text at `k` device pixels per CSS pixel.
+pub struct Kit {
+    k: f32,
+    pub d2d: ID2D1Factory,
+    pub dw: IDWriteFactory,
+    wic: IWICImagingFactory,
+    round: ID2D1StrokeStyle,
+    pub masks: RefCell<HashMap<TextKey, Rc<Mask>>>,
+    formats: RefCell<HashMap<(u32, i32), (IDWriteTextFormat, f32, f32)>>,
+    icons: RefCell<HashMap<(usize, usize), ID2D1PathGeometry>>,
+    tabular: IDWriteTypography,
+}
+
+pub const FAMILY: windows::core::PCWSTR = w!("Segoe UI Variable Display");
+
+impl Kit {
+    /// COM must be ready on this thread.
+    pub fn new(k: f32) -> Result<Kit> {
+        unsafe {
+            let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let round = d2d.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, dashCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 10.0, ..Default::default() }, None)?;
+            let tabular = dw.CreateTypography()?;
+            tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
+            Ok(Kit { k, d2d, dw, wic, round, masks: Default::default(), formats: Default::default(), icons: Default::default(), tabular })
+        }
+    }
+
+    /// The format of a size and weight, and the browser's ascent and descent for it (whole device px).
+    fn format(&self, f: Font) -> Result<(IDWriteTextFormat, f32, f32)> {
+        let key = (f.size.to_bits(), f.weight);
+        if let Some(x) = self.formats.borrow().get(&key) {
+            return Ok(x.clone());
+        }
+        let made = unsafe {
+            let fmt = self.dw.CreateTextFormat(FAMILY, None, DWRITE_FONT_WEIGHT(f.weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, f.size, w!("en-us"))?;
+            let mut fonts = None;
+            self.dw.GetSystemFontCollection(&mut fonts, false)?;
+            let fonts = fonts.unwrap();
+            let (mut i, mut found) = (0, BOOL(0));
+            fonts.FindFamilyName(FAMILY, &mut i, &mut found)?;
+            let face = fonts.GetFontFamily(i)?.GetFirstMatchingFont(DWRITE_FONT_WEIGHT(f.weight), DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL)?;
+            let mut m = DWRITE_FONT_METRICS::default();
+            face.GetMetrics(&mut m);
+            let px = |v: u16| (v as f32 / m.designUnitsPerEm as f32 * f.size * self.k).round();
+            (fmt, px(m.ascent), px(m.descent))
+        };
+        self.formats.borrow_mut().insert(key, made.clone());
+        Ok(made)
+    }
+
+    /// The height of a line of text with line-height: normal, CSS px.
+    pub fn line(&self, f: Font) -> f32 {
+        self.format(f).map_or(0.0, |(_, a, d)| (a + d) / self.k)
+    }
+
+    pub fn layout(&self, s: &str, f: Font, width: f32, wrap: bool) -> Result<IDWriteTextLayout> {
+        let (fmt, ..) = self.format(f)?;
+        let t: Vec<u16> = s.encode_utf16().collect();
+        let all = DWRITE_TEXT_RANGE { startPosition: 0, length: t.len() as u32 };
+        unsafe {
+            let l = self.dw.CreateTextLayout(&t, &fmt, width.max(0.0), 1000.0)?;
+            if f.tabular {
+                l.SetTypography(&self.tabular, all)?;
+            }
+            if f.spacing != 0.0 {
+                l.cast::<IDWriteTextLayout1>()?.SetCharacterSpacing(0.0, f.spacing, 0.0, all)?;
+            }
+            if !wrap {
+                l.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                let dots = self.dw.CreateEllipsisTrimmingSign(&fmt)?;
+                l.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &dots)?;
+            }
+            // dir="auto": an Arabic title reads from the right
+            if rtl(s) {
+                l.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT)?;
+            }
+            Ok(l)
+        }
+    }
+
+    /// The width a line of text takes, in the browser's steps of 1/64 device px.
+    pub fn measure(&self, s: &str, f: Font) -> f32 {
+        let mut m = DWRITE_TEXT_METRICS::default();
+        match self.layout(s, f, 10_000.0, false) {
+            Ok(l) if unsafe { l.GetMetrics(&mut m) }.is_ok() => (m.widthIncludingTrailingWhitespace * self.k * 64.0).ceil() / 64.0 / self.k,
+            _ => 0.0,
+        }
+    }
+
+    /// An SVG path (a 24 x 24 icon's), made once. `d` is a constant: its address is its name.
+    fn icon(&self, d: &'static str) -> Result<ID2D1PathGeometry> {
+        let key = (d.as_ptr() as usize, d.len());
+        if let Some(g) = self.icons.borrow().get(&key) {
+            return Ok(g.clone());
+        }
+        let g = svg_path(&self.d2d, d)?;
+        self.icons.borrow_mut().insert(key, g.clone());
+        Ok(g)
+    }
+
+    /// A PNG / JPEG in memory, cut to a square from its middle (object-fit: cover) at `side` pixels.
+    pub fn decode_square(&self, bytes: &[u8], side: u32) -> Result<Pixels> {
+        unsafe {
+            let stream = self.wic.CreateStream()?;
+            stream.InitializeFromMemory(bytes)?;
+            let dec = self.wic.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
+            let frame = dec.GetFrame(0)?;
+            let (mut w, mut h) = (0, 0);
+            frame.GetSize(&mut w, &mut h)?;
+            let s = w.min(h);
+            let clip = self.wic.CreateBitmapClipper()?;
+            clip.Initialize(&frame, &WICRect { X: ((w - s) / 2) as i32, Y: ((h - s) / 2) as i32, Width: s as i32, Height: s as i32 })?;
+            let conv = self.wic.CreateFormatConverter()?;
+            conv.Initialize(&clip, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+            let scale = self.wic.CreateBitmapScaler()?;
+            scale.Initialize(&conv, side, side, if side < s { WICBitmapInterpolationModeFant } else { WICBitmapInterpolationModeLinear })?;
+            let mut px = vec![0u8; (side * side * 4) as usize];
+            scale.CopyPixels(std::ptr::null(), side * 4, &mut px)?;
+            Ok(Pixels { w: side as usize, h: side as usize, px })
+        }
+    }
+
+    /// A PNG file's pixels, premultiplied (the comparison's reference pictures).
+    pub fn read_png(&self, path: &str) -> Result<Pixels> {
+        let bytes = std::fs::read(path)?;
+        unsafe {
+            let stream = self.wic.CreateStream()?;
+            stream.InitializeFromMemory(&bytes)?;
+            let frame = self.wic.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
+            let (mut w, mut h) = (0, 0);
+            frame.GetSize(&mut w, &mut h)?;
+            let conv = self.wic.CreateFormatConverter()?;
+            conv.Initialize(&frame, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+            let mut px = vec![0u8; (w * h * 4) as usize];
+            conv.CopyPixels(std::ptr::null(), w * 4, &mut px)?;
+            Ok(Pixels { w: w as usize, h: h as usize, px })
+        }
+    }
+
+    pub fn write_png(&self, path: &str, p: &Pixels) -> Result<()> {
+        unsafe {
+            let stream = self.wic.CreateStream()?;
+            stream.InitializeFromFilename(&windows::core::HSTRING::from(path), 0x4000_0000)?;
+            let enc = self.wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+            enc.Initialize(&stream, WICBitmapEncoderNoCache)?;
+            let mut frame = None;
+            enc.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
+            let frame = frame.unwrap();
+            frame.Initialize(None)?;
+            let bmp = self.wic.CreateBitmapFromMemory(p.w as u32, p.h as u32, &GUID_WICPixelFormat32bppPBGRA, p.w as u32 * 4, &p.px)?;
+            frame.WriteSource(&bmp, std::ptr::null())?;
+            frame.Commit()?;
+            enc.Commit()
+        }
+    }
+}
+
+/// dir="auto": the first letter with a direction decides.
+pub fn rtl(s: &str) -> bool {
+    s.chars().find(|c| c.is_alphabetic()).is_some_and(|c| matches!(c as u32, 0x590..=0x8FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF))
+}
+
+/// SVG path data to a geometry: M L H V C S A Z, upper and lower case (all the icons use).
+fn svg_path(d2d: &ID2D1Factory, d: &str) -> Result<ID2D1PathGeometry> {
+    struct P<'a>(&'a [u8], usize);
+    impl P<'_> {
+        fn skip(&mut self) {
+            while self.0.get(self.1).is_some_and(|c| c.is_ascii_whitespace() || *c == b',') {
+                self.1 += 1;
+            }
+        }
+        fn number_next(&mut self) -> bool {
+            self.skip();
+            self.0.get(self.1).is_some_and(|c| c.is_ascii_digit() || matches!(c, b'-' | b'.' | b'+'))
+        }
+        fn num(&mut self) -> f32 {
+            self.skip();
+            let s = self.1;
+            let mut dot = false;
+            while let Some(&c) = self.0.get(self.1) {
+                match c {
+                    b'0'..=b'9' => {}
+                    b'-' | b'+' if self.1 == s => {}
+                    b'.' if !dot => dot = true,
+                    _ => break,
+                }
+                self.1 += 1;
+            }
+            std::str::from_utf8(&self.0[s..self.1]).unwrap().parse().expect("svg number")
+        }
+        fn flag(&mut self) -> bool {
+            self.skip();
+            self.1 += 1;
+            self.0[self.1 - 1] == b'1'
+        }
+    }
+    let v = |x: f32, y: f32| Vector2 { X: x, Y: y };
+    unsafe {
+        let g = d2d.CreatePathGeometry()?;
+        let s = g.Open()?;
+        s.SetFillMode(D2D1_FILL_MODE_WINDING);
+        let mut p = P(d.as_bytes(), 0);
+        let (mut x, mut y, mut sx, mut sy) = (0f32, 0f32, 0f32, 0f32);
+        let (mut cx, mut cy) = (0f32, 0f32); // the last curve's second control point
+        let mut open = false;
+        let mut cmd = b'M';
+        loop {
+            p.skip();
+            let Some(&c) = p.0.get(p.1) else { break };
+            if c.is_ascii_alphabetic() {
+                cmd = c;
+                p.1 += 1;
+            }
+            let rel = cmd.is_ascii_lowercase();
+            let (ox, oy) = if rel { (x, y) } else { (0.0, 0.0) };
+            let op = cmd.to_ascii_uppercase();
+            if op == b'Z' {
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+                open = false;
+                (x, y) = (sx, sy);
+                continue;
+            }
+            if op == b'M' {
+                if open {
+                    s.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+                (x, y) = (ox + p.num(), oy + p.num());
+                (sx, sy) = (x, y);
+                s.BeginFigure(v(x, y), D2D1_FIGURE_BEGIN_FILLED);
+                open = true;
+                cmd = if rel { b'l' } else { b'L' };
+                continue;
+            }
+            if !open {
+                s.BeginFigure(v(x, y), D2D1_FIGURE_BEGIN_FILLED);
+                (sx, sy) = (x, y);
+                open = true;
+            }
+            debug_assert!(p.number_next());
+            match op {
+                b'L' => (x, y) = (ox + p.num(), oy + p.num()),
+                b'H' => x = ox + p.num(),
+                b'V' => y = oy + p.num(),
+                b'C' | b'S' => {
+                    let (x1, y1) = if op == b'C' { (ox + p.num(), oy + p.num()) } else { (2.0 * x - cx, 2.0 * y - cy) };
+                    (cx, cy) = (ox + p.num(), oy + p.num());
+                    (x, y) = (ox + p.num(), oy + p.num());
+                    s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v(x1, y1), point2: v(cx, cy), point3: v(x, y) });
+                    continue;
+                }
+                b'A' => {
+                    let (rx, ry, rot) = (p.num(), p.num(), p.num());
+                    let (large, sweep) = (p.flag(), p.flag());
+                    (x, y) = (ox + p.num(), oy + p.num());
+                    s.AddArc(&D2D1_ARC_SEGMENT {
+                        point: v(x, y),
+                        size: D2D_SIZE_F { width: rx, height: ry },
+                        rotationAngle: rot,
+                        sweepDirection: if sweep { D2D1_SWEEP_DIRECTION_CLOCKWISE } else { D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE },
+                        arcSize: if large { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
+                    });
+                    (cx, cy) = (x, y);
+                    continue;
+                }
+                _ => panic!("svg command {}", cmd as char),
+            }
+            (cx, cy) = (x, y);
+            s.AddLine(v(x, y));
+        }
+        if open {
+            s.EndFigure(D2D1_FIGURE_END_OPEN);
+        }
+        s.Close()?;
+        Ok(g)
+    }
+}
+
+/// A picture to draw on: a DIB (what UpdateLayeredWindow takes) with a Direct2D target over it.
+pub struct Surface {
+    pub dc: HDC,
+    bmp: HBITMAP,
+    old: HGDIOBJ,
+    bits: *mut u8,
+    pub w: i32,
+    pub h: i32,
+    pub k: f32,
+    pub rt: ID2D1DCRenderTarget,
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            let _ = DeleteObject(self.bmp.into());
+            let _ = DeleteDC(self.dc);
+        }
+    }
+}
+
+impl Surface {
+    /// `w` x `h` device pixels at `k` device pixels per CSS pixel.
+    pub fn new(kit: &Kit, w: i32, h: i32, k: f32) -> Result<Surface> {
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() }, ..Default::default() };
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            let bmp = CreateDIBSection(Some(dc), &bi, DIB_RGB_COLORS, &mut bits, None, 0)?;
+            let old = SelectObject(dc, bmp.into());
+            let props = D2D1_RENDER_TARGET_PROPERTIES { r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE, pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, ..Default::default() };
+            let rt = kit.d2d.CreateDCRenderTarget(&props)?;
+            rt.BindDC(dc, &RECT { left: 0, top: 0, right: w, bottom: h })?;
+            rt.SetDpi(96.0 * k, 96.0 * k);
+            rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            Ok(Surface { dc, bmp, old, bits: bits as *mut u8, w, h, k, rt })
+        }
+    }
+
+    pub fn begin(&self) {
+        unsafe {
+            self.rt.BeginDraw();
+            self.rt.SetTransform(&Matrix3x2::identity());
+            self.rt.Clear(Some(&D2D1_COLOR_F::default()));
+        }
+    }
+    pub fn end(&self) -> Result<()> {
+        unsafe {
+            self.rt.EndDraw(None, None)?;
+            let _ = GdiFlush();
+        }
+        Ok(())
+    }
+
+    /// The pixels (premultiplied BGRA), after end().
+    pub fn pixels(&self) -> &[u8] {
+        unsafe { std::slice::from_raw_parts(self.bits, (self.w * self.h * 4) as usize) }
+    }
+
+    /// A CSS px value on a whole device pixel.
+    pub fn snap(&self, v: f32) -> f32 {
+        (v * self.k + 0.001).round() / self.k
+    }
+    /// A box as the browser paints it: each edge on a whole device pixel.
+    pub fn snap_rect(&self, r: Rect) -> Rect {
+        let (x, y) = (self.snap(r.x), self.snap(r.y));
+        Rect::new(x, y, self.snap(r.x + r.w) - x, self.snap(r.y + r.h) - y)
+    }
+
+    pub fn transform(&self, m: &Matrix3x2) {
+        unsafe { self.rt.SetTransform(m) }
+    }
+
+    fn brush(&self, c: Rgba) -> Result<ID2D1SolidColorBrush> {
+        unsafe { self.rt.CreateSolidColorBrush(&c.d2d(), None) }
+    }
+
+    pub fn fill(&self, r: Rect, radius: f32, c: Rgba) -> Result<()> {
+        if r.w <= 0.0 || r.h <= 0.0 || c.3 <= 0.0 {
+            return Ok(());
+        }
+        unsafe {
+            let b = self.brush(c)?;
+            if radius > 0.0 { self.rt.FillRoundedRectangle(&r.rounded(radius), &b) } else { self.rt.FillRectangle(&r.d2d(), &b) }
+        }
+        Ok(())
+    }
+
+    /// The ring between two rounded boxes (box-shadow without blur: outside or inset).
+    pub fn ring(&self, kit: &Kit, outer: Rect, ro: f32, inner: Rect, ri: f32, c: Rgba) -> Result<()> {
+        unsafe {
+            let a = kit.d2d.CreateRoundedRectangleGeometry(&outer.rounded(ro))?;
+            let b = kit.d2d.CreateRoundedRectangleGeometry(&inner.rounded(ri))?;
+            let g = kit.d2d.CreateGeometryGroup(D2D1_FILL_MODE_ALTERNATE, &[Some(a.cast()?), Some(b.cast()?)])?;
+            self.rt.FillGeometry(&g, &self.brush(c)?, None);
+        }
+        Ok(())
+    }
+
+    /// linear-gradient(<angle>, stops) over the box `r`, painted in the rounded box `fill`.
+    pub fn linear(&self, fill: Rect, radius: f32, r: Rect, deg: f32, stops: &[(f32, Rgba)]) -> Result<()> {
+        let (sin, cos) = deg.to_radians().sin_cos();
+        let len = (r.w * sin).abs() + (r.h * cos).abs();
+        let (cx, cy) = r.center();
+        let (dx, dy) = (sin * len / 2.0, -cos * len / 2.0);
+        unsafe {
+            let b = self.rt.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { X: cx - dx, Y: cy - dy }, endPoint: Vector2 { X: cx + dx, Y: cy + dy } }, None, &self.stops(stops)?)?;
+            self.rt.FillRoundedRectangle(&fill.rounded(radius), &b);
+        }
+        Ok(())
+    }
+
+    /// radial-gradient(<rx> <ry> at <cx> <cy>, stops) painted in the rounded box `fill`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn radial(&self, fill: Rect, radius: f32, c: (f32, f32), radii: (f32, f32), stops: &[(f32, Rgba)], opacity: f32) -> Result<()> {
+        unsafe {
+            let b = self.rt.CreateRadialGradientBrush(&D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center: Vector2 { X: c.0, Y: c.1 }, gradientOriginOffset: Vector2::default(), radiusX: radii.0, radiusY: radii.1 }, None, &self.stops(stops)?)?;
+            b.SetOpacity(opacity);
+            self.rt.FillRoundedRectangle(&fill.rounded(radius), &b);
+        }
+        Ok(())
+    }
+
+    fn stops(&self, stops: &[(f32, Rgba)]) -> Result<ID2D1GradientStopCollection> {
+        let s: Vec<_> = stops.iter().map(|(p, c)| D2D1_GRADIENT_STOP { position: *p, color: c.d2d() }).collect();
+        unsafe { self.rt.CreateGradientStopCollection(&s, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) }
+    }
+
+    /// Text whose line box starts at `y` and is `line` CSS px high (0: line-height normal), cut with an
+    /// ellipsis at `width`, or going on below when it may `wrap`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text(&self, kit: &Kit, s: &str, f: Font, x: f32, y: f32, line: f32, width: f32, wrap: bool, c: Rgba) -> Result<()> {
+        if s.is_empty() || c.3 <= 0.0 {
+            return Ok(());
+        }
+        let (_, up, down) = kit.format(f)?;
+        let l = kit.layout(s, f, width, wrap)?;
+        let lead = if line > 0.0 { ((line * self.k - up - down) / 2.0).floor() } else { 0.0 };
+        // the baseline on a whole device row
+        let base = (y * self.k + lead + up).round() / self.k;
+        unsafe {
+            l.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, if line > 0.0 { line } else { (up + down) / self.k }, up / self.k)?;
+            let (box_y, y) = (y, base - up / self.k);
+            if text::has_emoji(s) {
+                self.rt.DrawTextLayout(Vector2 { X: x, Y: y }, &l, &self.brush(c)?, D2D1_DRAW_TEXT_OPTIONS_NO_SNAP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+                return Ok(());
+            }
+            // the same words in the same place are drawn once and kept: moving frames only copy them
+            let (px, py) = (x * self.k, y * self.k);
+            let key = TextKey::new(s, f, width, line, (px.fract(), py.fract()), c, self.k);
+            let kept = kit.masks.borrow().get(&key).cloned();
+            let m = match kept {
+                Some(m) => m,
+                None => {
+                    let m = Rc::new(text::mask(&kit.dw, &l, px.fract(), py.fract(), self.k, c)?);
+                    let mut all = kit.masks.borrow_mut();
+                    if all.len() >= 64 {
+                        all.clear();
+                    }
+                    all.insert(key, m.clone());
+                    m
+                }
+            };
+            // a cut line is cut at its box's top and bottom too: the tail of a "g" can lose a row
+            let cut = !wrap && line > 0.0;
+            if cut {
+                self.rt.PushAxisAlignedClip(&Rect { x: 0.0, w: self.w as f32, ..self.snap_rect(Rect::new(x, box_y, 1.0, line)) }.d2d(), D2D1_ANTIALIAS_MODE_ALIASED);
+            }
+            let done = self.stamp(&m.a, m.w, m.h, (px.trunc() + m.x as f32, py.trunc() + m.y as f32), c);
+            if cut {
+                self.rt.PopAxisAlignedClip();
+            }
+            done
+        }
+    }
+
+    /// An icon's paths (viewBox 24) in a box: stroked `Some(width)` (viewBox units) or filled. It
+    /// starts on a whole device pixel.
+    pub fn icon(&self, kit: &Kit, paths: &[&'static str], r: Rect, stroke: Option<f32>, c: Rgba) -> Result<()> {
+        unsafe {
+            // nothing of it shows outside its own box
+            self.rt.PushAxisAlignedClip(&self.snap_rect(r).d2d(), D2D1_ANTIALIAS_MODE_ALIASED);
+            let r = Rect { x: self.snap(r.x), y: self.snap(r.y), ..r };
+            let mut was = Matrix3x2::identity();
+            self.rt.GetTransform(&mut was);
+            self.rt.SetTransform(&(Matrix3x2 { M11: r.w / 24.0, M12: 0.0, M21: 0.0, M22: r.h / 24.0, M31: r.x, M32: r.y } * was));
+            let b = self.brush(c)?;
+            for d in paths {
+                let g = kit.icon(d)?;
+                match stroke {
+                    Some(w) => self.rt.DrawGeometry(&g, &b, w, &kit.round),
+                    None => self.rt.FillGeometry(&g, &b, None),
+                }
+            }
+            self.rt.SetTransform(&was);
+            self.rt.PopAxisAlignedClip();
+        }
+        Ok(())
+    }
+
+    pub fn bitmap(&self, p: &Pixels) -> Result<ID2D1Bitmap> {
+        let props = D2D1_BITMAP_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0 };
+        unsafe { self.rt.CreateBitmap(D2D_SIZE_U { width: p.w as u32, height: p.h as u32 }, Some(p.px.as_ptr() as *const c_void), p.w as u32 * 4, &props) }
+    }
+
+    pub fn image(&self, b: &ID2D1Bitmap, r: Rect, opacity: f32) {
+        unsafe { self.rt.DrawBitmap(b, Some(&r.d2d()), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) }
+    }
+
+    /// A picture filling a box with rounded corners.
+    pub fn image_rounded(&self, b: &ID2D1Bitmap, r: Rect, radius: f32) -> Result<()> {
+        self.image_in(b, r, r, radius)
+    }
+    /// A picture over the box `r`, painted in the rounded box `fill`.
+    pub fn image_in(&self, b: &ID2D1Bitmap, r: Rect, fill: Rect, radius: f32) -> Result<()> {
+        unsafe {
+            let s = b.GetSize();
+            let m = Matrix3x2 { M11: r.w / s.width, M12: 0.0, M21: 0.0, M22: r.h / s.height, M31: r.x, M32: r.y };
+            let brush = self.rt.CreateBitmapBrush(b, Some(&D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR }), Some(&D2D1_BRUSH_PROPERTIES { opacity: 1.0, transform: m }))?;
+            self.rt.FillRoundedRectangle(&fill.rounded(radius), &brush);
+        }
+        Ok(())
+    }
+
+    /// Everything until pop() is cut to a rounded box.
+    pub fn push_clip(&self, kit: &Kit, r: Rect, radius: f32) -> Result<()> {
+        unsafe {
+            let g: ID2D1Geometry = kit.d2d.CreateRoundedRectangleGeometry(&r.rounded(radius))?.cast()?;
+            let p = D2D1_LAYER_PARAMETERS {
+                contentBounds: r.d2d(),
+                geometricMask: std::mem::ManuallyDrop::new(Some(g)),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: Matrix3x2::identity(),
+                opacity: 1.0,
+                opacityBrush: std::mem::ManuallyDrop::new(None),
+                layerOptions: D2D1_LAYER_OPTIONS_NONE,
+            };
+            self.rt.PushLayer(&p, None);
+            drop(std::mem::ManuallyDrop::into_inner(p.geometricMask));
+        }
+        Ok(())
+    }
+    pub fn pop(&self) {
+        unsafe { self.rt.PopLayer() }
+    }
+
+    /// Colour through a coverage picture whose top left is at a whole device pixel.
+    fn stamp(&self, a: &[u8], w: usize, h: usize, at: (f32, f32), c: Rgba) -> Result<()> {
+        if w == 0 || h == 0 {
+            return Ok(());
+        }
+        unsafe {
+            let props = D2D1_BITMAP_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0 };
+            let bmp = self.rt.CreateBitmap(D2D_SIZE_U { width: w as u32, height: h as u32 }, Some(a.as_ptr() as *const c_void), w as u32, &props)?;
+            self.rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+            let dest = Rect::new(at.0 / self.k, at.1 / self.k, w as f32 / self.k, h as f32 / self.k).d2d();
+            self.rt.FillOpacityMask(&bmp, &self.brush(c)?, D2D1_OPACITY_MASK_CONTENT_GRAPHICS, Some(&dest), None);
+            self.rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        }
+        Ok(())
+    }
+
+    /// A blurred box-shadow of a rounded box, outside the box only (as browsers paint it). `square`:
+    /// the top corners are square (the docked island).
+    pub fn shadow(&self, r: Rect, radius: f32, square: bool, s: Shadow) -> Result<()> {
+        if s.color.3 <= 0.0 {
+            return Ok(());
+        }
+        let k = self.k;
+        let sigma = s.blur / 2.0 * k;
+        let m = (sigma * 3.0).ceil() + 1.0;
+        let b = Rect::new(r.x - s.spread, r.y + s.y - s.spread, r.w + 2.0 * s.spread, r.h + 2.0 * s.spread);
+        if b.w <= 0.0 || b.h <= 0.0 {
+            return Ok(());
+        }
+        let br = if radius > 0.0 { (radius + s.spread).max(0.0) } else { 0.0 };
+        // what falls on the picture, with room for the blur
+        let x0 = (b.x * k - m).floor().max(-m);
+        let y0 = (b.y * k - m).floor().max(-m * 2.0);
+        let x1 = ((b.x + b.w) * k + m).ceil().min(self.w as f32 + m);
+        let y1 = ((b.y + b.h) * k + m).ceil().min(self.h as f32 + m);
+        if x1 <= x0 || y1 <= y0 {
+            return Ok(());
+        }
+        let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
+        let cover = |r: Rect, radius: f32, x: usize, y: usize| cover(r, radius, square, k, x0 + x as f32 + 0.5, y0 + y as f32 + 0.5);
+        let mut a: Vec<f32> = (0..w * h).map(|i| cover(b, br, i % w, i / w)).collect();
+        blur::blur::<1>(&mut a, w, h, sigma);
+        let mask: Vec<u8> = a.iter().enumerate().map(|(i, v)| (v * (1.0 - cover(r, radius, i % w, i / w)) * 255.0).round().clamp(0.0, 255.0) as u8).collect();
+        self.stamp(&mask, w, h, (x0, y0), s.color)
+    }
+}
+
+/// How much of the device pixel centred at (x, y) a rounded box (CSS px, `k` device px each) covers.
+fn cover(r: Rect, radius: f32, square: bool, k: f32, x: f32, y: f32) -> f32 {
+    let (hw, hh) = (r.w * k / 2.0, r.h * k / 2.0);
+    let rad = if square && y < r.y * k + hh { 0.0 } else { (radius * k).min(hw).min(hh * if square { 2.0 } else { 1.0 }) };
+    let (dx, dy) = ((x - (r.x * k + hw)).abs() - hw + rad, (y - (r.y * k + hh)).abs() - hh + rad);
+    let d = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - rad;
+    (0.5 - d).clamp(0.0, 1.0)
+}

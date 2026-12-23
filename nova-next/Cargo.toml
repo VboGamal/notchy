@@ -11,3 +11,16 @@ panic = "abort"
 # build by the installer scripts): Partner Center's crash stacks were bare offsets without one
 strip = false
 debug = "line-tables-only"
+
+# the pixel loops (glass, shadows, wave) run on the CPU: speed over size there
+[profile.release.package.notchy-native]
+opt-level = 3
+
+# trying things out: release speed without the slow whole-program step
+[profile.quick]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true
+opt-level = 2
+debug = false
