@@ -106,7 +106,7 @@ fn hsl(h: u32, s: f32, l: f32) -> Rgba {
 }
 
 /// The song and the small facts the open island shows.
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Default, Debug, PartialEq)]
 pub struct Facts {
     pub time: String,
     pub temp: Option<String>,
@@ -175,8 +175,6 @@ pub struct Frame {
     pub is_line: bool,
     /// closed (0) to open (1) shadows; may pass 1 on the way
     pub shadow: f32,
-    /// the closed shadow itself: the thin line (0) has none
-    pub lift: f32,
     pub tint: f32,
     pub sheen_open: bool,
     pub edge: f32,
@@ -187,8 +185,10 @@ pub struct Frame {
     /// the cover: playing 1, paused 0
     pub art: f32,
     pub art_glow: f32,
-    /// the wave's clock, seconds
-    pub wave: f32,
+    /// the wave's clock, seconds; None: left out (draw_wave() puts it on top)
+    pub wave: Option<f32>,
+    /// the gear's turn, 0..1 (it springs, so not the same as its hover)
+    pub gear: f32,
     /// a screen recorder runs: the solid look
     pub solid: bool,
 }
@@ -203,7 +203,10 @@ pub struct Scene {
     glass: Option<Pixels>,
     glass_bmp: Option<ID2D1Bitmap>,
     art: Art,
-    art_bmp: Option<[ID2D1Bitmap; 3]>,
+    /// the cover's bitmaps on the main surface and on the one aside
+    art_bmp: [Option<[ID2D1Bitmap; 3]>; 2],
+    /// where a layer on its way in or out is drawn first
+    aside: Option<Surface>,
 }
 
 /// Where the open island's parts are, for drawing and for the mouse.
@@ -228,6 +231,9 @@ pub struct Places {
 const TIME: Font = Font { size: 14.0, weight: 600, spacing: 0.0, tabular: true };
 const TITLE: Font = Font { size: 16.0, weight: 600, spacing: -0.16, tabular: false };
 const LYRIC: Font = font(13.0, 400);
+// the wave: a bar's width, the gap, the height
+const BIG: (f32, f32, f32) = (3.0, 3.0, 18.0);
+const SMALL: (f32, f32, f32) = (2.5, 2.0, 13.0);
 const DIGITS: Font = Font { size: 12.0, weight: 500, spacing: 0.0, tabular: true };
 
 impl Places {
@@ -330,29 +336,36 @@ fn wave(t: Option<f32>) -> [f32; 5] {
     })
 }
 
+/// The wave's bars at full height, and how much of it each has at `t`.
+fn bars(s: &Surface, x: f32, y: f32, (w, gap, h): (f32, f32, f32), t: Option<f32>) -> [(Rect, f32); 5] {
+    let tall = wave(t);
+    // each bar as wide as the others, wherever it starts
+    std::array::from_fn(|i| (Rect { x: s.snap(x + i as f32 * (w + gap)), w: s.snap(w), ..s.snap_rect(Rect::new(x, y, w, h)) }, tall[i]))
+}
+
 fn about(x: f32, y: f32, sx: f32, sy: f32) -> Matrix3x2 {
     Matrix3x2 { M11: sx, M12: 0.0, M21: 0.0, M22: sy, M31: x - x * sx, M32: y - y * sy }
 }
 
 impl Scene {
     pub fn new() -> Scene {
-        Scene { glass: None, glass_bmp: None, art: Art::default(), art_bmp: None }
+        Scene { glass: None, glass_bmp: None, art: Art::default(), art_bmp: [None, None], aside: None }
     }
     pub fn set_glass(&mut self, g: Option<Vec<u8>>) {
         self.glass = g.map(|px| Pixels { w: blur::GLASS_W, h: blur::GLASS_H, px });
         self.glass_bmp = None;
     }
-    pub fn glass(&self) -> Option<&[u8]> {
-        self.glass.as_ref().map(|g| &g.px[..])
-    }
     pub fn set_art(&mut self, a: Art) {
         self.art = a;
-        self.art_bmp = None;
+        self.art_bmp = [None, None];
     }
-    /// The bitmaps belong to a surface: a new one (another scale) needs them again.
-    pub fn forget_bitmaps(&mut self) {
-        self.glass_bmp = None;
-        self.art_bmp = None;
+    /// Once nothing moves: what only a moving layer needs is given back.
+    pub fn settle(&mut self, closed: bool) {
+        self.aside = None;
+        if closed {
+            self.glass_bmp = None;
+        }
+        self.art_bmp[1] = None;
     }
 
     pub fn draw(&mut self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: &Touch) -> Result<()> {
@@ -382,23 +395,36 @@ impl Scene {
             if w <= 0 || h <= 0 {
                 continue;
             }
-            let aside = Surface::new(kit, w, h, s.k)?;
-            let kept = self.art_bmp.take(); // bitmaps are the main surface's
+            let aside = match self.aside.take() {
+                Some(a) => a,
+                None => Surface::new(kit, s.w, s.h, s.k)?,
+            };
             aside.begin();
             self.layer(kit, &aside, which, r, fr, f, t)?;
             aside.end()?;
-            self.art_bmp = kept;
-            let px = if layer.blur > 0.05 {
-                let mut p: Vec<f32> = aside.pixels().iter().map(|v| *v as f32).collect();
-                blur::blur::<4>(&mut p, w as usize, h as usize, layer.blur * s.k);
+            let (w, h) = (w.min(s.w) as usize, h.min(s.h) as usize);
+            let row = s.w as usize * 4;
+            let rows = aside.pixels().chunks_exact(row).take(h).flat_map(|r| &r[..w * 4]);
+            // blurred, half the pixels show the same picture at a quarter of the work
+            let step = if layer.blur > 0.8 { 2 } else { 1 };
+            let (mut w, mut h) = (w, h);
+            let px = if step == 2 {
+                let mut p;
+                (p, w, h) = blur::half(aside.pixels(), row, w, h);
+                blur::blur::<4>(&mut p, w, h, layer.blur * s.k / 2.0);
+                p.iter().map(|v| (v + 0.5) as u8).collect()
+            } else if layer.blur > 0.05 {
+                let mut p: Vec<f32> = rows.map(|v| *v as f32).collect();
+                blur::blur::<4>(&mut p, w, h, layer.blur * s.k);
                 p.iter().map(|v| (v + 0.5) as u8).collect()
             } else {
-                aside.pixels().to_vec()
+                rows.copied().collect()
             };
-            let b = s.bitmap(&Pixels { w: w as usize, h: h as usize, px })?;
+            let b = s.bitmap(&Pixels { w, h, px })?;
+            self.aside = Some(aside);
             let (cx, cy) = r.center();
             s.transform(&about(cx, cy, layer.scale, layer.scale));
-            s.image(&b, Rect::new(0.0, 0.0, w as f32 / s.k, h as f32 / s.k), layer.opacity);
+            s.image(&b, Rect::new(0.0, 0.0, (w * step) as f32 / s.k, (h * step) as f32 / s.k), layer.opacity);
             s.transform(&Matrix3x2::identity());
         }
         s.pop();
@@ -412,10 +438,9 @@ impl Scene {
         if t > 0.0 {
             let spread = 0.5 * t;
             s.ring(kit, shape.inset(-spread), fr.r + spread, shape, fr.r, black(0.35 * t.min(1.0)))?;
-            s.shadow(r, fr.r, true, Shadow { y: 8.0 * t, blur: 14.0 * t, spread: -6.0 * t, color: black(0.45 * t.min(1.0)) })?;
+            s.shadow(kit, r, fr.r, true, Shadow { y: 8.0 * t, blur: 14.0 * t, spread: -6.0 * t, color: black(0.45 * t.min(1.0)) })?;
         }
-        let l = fr.lift.clamp(0.0, 1.0);
-        s.shadow(r, fr.r, true, Shadow { y: m(6.0, 1.0) * l, blur: m(18.0, 3.0) * l, spread: m(-6.0, 0.0) * l, color: black(m(0.45, 0.18) * l) })
+        s.shadow(kit, r, fr.r, true, Shadow { y: m(6.0, 1.0), blur: m(18.0, 3.0), spread: m(-6.0, 0.0), color: black(m(0.45, 0.18)) })
     }
 
     fn surface(&mut self, kit: &Kit, s: &Surface, r: Rect, shape: Rect, fr: &Frame) -> Result<()> {
@@ -451,16 +476,17 @@ impl Scene {
         Ok(())
     }
 
-    fn arts(&mut self, s: &Surface) -> Result<[ID2D1Bitmap; 3]> {
-        if self.art_bmp.is_none() {
-            self.art_bmp = Some([s.bitmap(&self.art.big)?, s.bitmap(&self.art.small)?, s.bitmap(&self.art.glow)?]);
+    fn arts(&mut self, s: &Surface, moving: bool) -> Result<[ID2D1Bitmap; 3]> {
+        let at = &mut self.art_bmp[moving as usize];
+        if at.is_none() {
+            *at = Some([s.bitmap(&self.art.big)?, s.bitmap(&self.art.small)?, s.bitmap(&self.art.glow)?]);
         }
-        Ok(self.art_bmp.clone().unwrap())
+        Ok(at.clone().unwrap())
     }
 
     #[allow(clippy::too_many_arguments)]
     fn layer(&mut self, kit: &Kit, s: &Surface, which: usize, r: Rect, fr: &Frame, f: &Facts, t: &Touch) -> Result<()> {
-        let result = match which {
+        match which {
             0 => {
                 let font = Font { size: 13.0, ..TIME };
                 let w = kit.measure(&f.time, font);
@@ -468,19 +494,26 @@ impl Scene {
             }
             1 => self.compact(kit, s, r, fr, f),
             _ => self.open(kit, s, r, fr, f, t),
-        };
-        if fr.open != Layer::IN && fr.compact != Layer::IN {
-            self.art_bmp = None; // made for the surface aside
         }
-        result
+    }
+
+    /// The wave of a still frame drawn without it: where it is, and its bars at `t` when asked to.
+    /// They go straight into the pixels: Direct2D keeps its helper threads awake after each drawing,
+    /// and for five bars 60 times a second that was most of a core.
+    pub fn wave(&self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: Option<f32>) -> Rect {
+        let r = Rect { x: s.snap(fr.rect().x), ..fr.rect() };
+        let ((x, y), size) = if fr.open == Layer::IN { (Places::new(kit, r, f).eq, BIG) } else { ((r.x + r.w - 14.0 - 20.5, r.y + r.h / 2.0 - 6.5), SMALL) };
+        if t.is_some() {
+            for (b, k) in bars(s, x, y, size, t) {
+                s.pill(Rect { y: b.y + b.h / 2.0 * (1.0 - k), h: b.h * k, ..b }, (b.w / 2.0, 2.0 * k), MINT);
+            }
+        }
+        Rect::new(x, y, 5.0 * size.0 + 4.0 * size.1, size.2)
     }
 
     fn eq(&self, s: &Surface, x: f32, y: f32, size: (f32, f32, f32), t: Option<f32>) -> Result<()> {
-        let (w, gap, h) = size;
-        for (i, k) in wave(t).into_iter().enumerate() {
-            // each bar as wide as the others, wherever it starts
-            let b = Rect { x: s.snap(x + i as f32 * (w + gap)), w: s.snap(w), ..s.snap_rect(Rect::new(x, y, w, h)) };
-            s.transform(&about(0.0, b.y + h / 2.0, 1.0, k));
+        for (b, k) in bars(s, x, y, size, t) {
+            s.transform(&about(0.0, b.y + size.2 / 2.0, 1.0, k));
             s.fill(b, 2.0, MINT)?;
         }
         s.transform(&Matrix3x2::identity());
@@ -491,11 +524,14 @@ impl Scene {
     fn compact(&mut self, kit: &Kit, s: &Surface, r: Rect, fr: &Frame, f: &Facts) -> Result<()> {
         let a = s.snap_rect(Rect::new(r.x + 10.0, r.y + r.h / 2.0 - 10.0, 20.0, 20.0));
         if !self.art.small.px.is_empty() {
-            let [_, small, _] = self.arts(s)?;
+            let [_, small, _] = self.arts(s, fr.compact != Layer::IN)?;
             s.ring(kit, a.inset(-0.5), 6.5, a, 6.0, white(0.15))?;
             s.image_rounded(&small, a, 6.0)?;
         }
-        self.eq(s, r.x + r.w - 14.0 - 20.5, r.y + r.h / 2.0 - 6.5, (2.5, 2.0, 13.0), f.playing.then_some(fr.wave))
+        match (fr.wave, f.playing) {
+            (None, true) => Ok(()),
+            (t, p) => self.eq(s, r.x + r.w - 14.0 - 20.5, r.y + r.h / 2.0 - 6.5, SMALL, t.filter(|_| p)),
+        }
     }
 
     fn open(&mut self, kit: &Kit, s: &Surface, r: Rect, fr: &Frame, f: &Facts, t: &Touch) -> Result<()> {
@@ -507,7 +543,7 @@ impl Scene {
         // it slides (a transform), so it is not on whole pixels itself
         let th = s.snap_rect(Rect { x: p.seg.x, ..p.thumb });
         let th = Rect { x: th.x + p.thumb.x - p.seg.x, ..th };
-        s.shadow(th, 11.0, false, Shadow { y: 2.0, blur: 8.0, spread: 0.0, color: black(0.25) })?;
+        s.shadow(kit, th, 11.0, false, Shadow { y: 2.0, blur: 8.0, spread: 0.0, color: black(0.25) })?;
         s.fill(th, 11.0, white(0.92))?;
         let speaker = if f.vol <= 0.0 { SPEAKER_MUTE } else if f.vol < 0.4 { SPEAKER_LOW } else { SPEAKER };
         for (i, icon) in [NOTE, MOON, CLOCK, speaker, PULSE, PAGE, CLIP].into_iter().enumerate() {
@@ -524,7 +560,7 @@ impl Scene {
         let g = t.hover[Target::Settings.index()];
         s.fill(p.gear, 13.0, FILL_1.alpha(g))?;
         let (gx, gy) = p.gear.center();
-        s.transform(&Matrix3x2::rotation_around(60f32.to_radians() * g, Vector2 { X: gx, Y: gy }));
+        s.transform(&Matrix3x2::rotation_around(60f32.to_radians() * fr.gear, Vector2 { X: gx, Y: gy }));
         s.icon(kit, GEAR, Rect::new(p.gear.x + 5.5, p.gear.y + 5.5, 15.0, 15.0), S, DIM.mix(WHITE, g))?;
         s.transform(&Matrix3x2::identity());
 
@@ -533,7 +569,7 @@ impl Scene {
         }
 
         // the cover and its glow
-        let [big, _, glow] = self.arts(s)?;
+        let [big, _, glow] = self.arts(s, fr.open != Layer::IN)?;
         let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
         let (ax, ay) = p.art.center();
         let gs = mix(0.8, 0.92, fr.art);
@@ -550,7 +586,9 @@ impl Scene {
         let (bx, top) = p.title;
         s.text(kit, &f.title, TITLE, bx, top, 20.0, p.text_w, false, WHITE)?;
         s.text(kit, &f.artist, font(12.5, 400), bx, top + 22.0, 16.875, p.text_w, false, SOFT)?;
-        self.eq(s, p.eq.0, p.eq.1, (3.0, 3.0, 18.0), f.playing.then_some(fr.wave))?;
+        if fr.wave.is_some() || !f.playing {
+            self.eq(s, p.eq.0, p.eq.1, BIG, fr.wave.filter(|_| f.playing))?;
+        }
         if let Some(b) = p.pip {
             let h = t.hover[Target::PopOut.index()];
             s.fill(s.snap_rect(b), 15.0, FILL_1)?;
@@ -576,7 +614,7 @@ impl Scene {
             if h > 0.0 {
                 let (kx, ky) = (b.x + fw, y + 9.0);
                 let knob = Rect::new(kx - 6.0 * h, ky - 6.0 * h, 12.0 * h, 12.0 * h);
-                s.shadow(knob, 6.0 * h, false, Shadow { y: h, blur: 4.0 * h, spread: 0.0, color: black(0.4) })?;
+                s.shadow(kit, knob, 6.0 * h, false, Shadow { y: h, blur: 4.0 * h, spread: 0.0, color: black(0.4) })?;
                 s.fill(knob, 6.0 * h, MINT)?;
             }
         }
@@ -590,7 +628,7 @@ impl Scene {
             s.transform(&about(x, y, k, k));
             let box_ = s.snap_rect(b);
             if i == 1 {
-                s.shadow(box_, 22.0, false, Shadow { y: 4.0, blur: 14.0, spread: 0.0, color: black(0.25) })?;
+                s.shadow(kit, box_, 22.0, false, Shadow { y: 4.0, blur: 14.0, spread: 0.0, color: black(0.25) })?;
                 // :hover keeps style.css's own rule (a fainter white fill) over the mint
                 s.fill(box_, 22.0, MINT.mix(white(0.20), h))?;
                 s.push_clip(kit, box_, 22.0)?;

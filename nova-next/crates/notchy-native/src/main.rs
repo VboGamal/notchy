@@ -1,9 +1,15 @@
 //! Notchy without a browser inside: the same look, drawn by the app itself.
 //!   --shots <ref/out> <out>   draws each reference state and says how far it is from the page's
+//!   --hidden [<film dir>]     runs without showing itself; each moving frame is saved there
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod app;
 mod blur;
+mod grab;
+mod motion;
 mod paint;
 mod scene;
 mod shots;
+mod song;
 mod text;
 
 fn main() {
@@ -11,7 +17,8 @@ fn main() {
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
     }
-    if args.get(1).map(String::as_str) == Some("--shots") {
-        shots::run(&args[2], &args[3]).expect("shots");
+    match args.get(1).map(String::as_str) {
+        Some("--shots") => shots::run(&args[2], &args[3]).expect("shots"),
+        a => app::run(app::Trial { hidden: a == Some("--hidden"), film: args.get(2).cloned() }).expect("the island"),
     }
 }

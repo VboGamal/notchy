@@ -8,7 +8,9 @@ import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { tmpdir } from 'node:os';
 
-const [pages, out] = process.argv.slice(2);
+// With a third argument "motion" it writes only motion.txt: the island's values moment by moment while
+// it opens, closes, and closes again before it has opened (app.rs tests against it).
+const [pages, out, only] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
 const BW = 213, BH = 120;
 
@@ -127,6 +129,37 @@ await call('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0,
 const ART = `(() => { const c = document.createElement('canvas'); c.width = c.height = 300; const x = c.getContext('2d'); const g = x.createLinearGradient(0, 0, 300, 300); g.addColorStop(0, '#ff7a59'); g.addColorStop(1, '#43207a'); x.fillStyle = g; x.fillRect(0, 0, 300, 300); x.fillStyle = '#ffd98a'; x.beginPath(); x.arc(200, 110, 55, 0, 7); x.fill(); x.fillStyle = '#1b1035'; x.fillRect(0, 210, 300, 90); return c.toDataURL('image/png').split(',')[1]; })()`;
 const song = (o) => `window.__m = { has: true, title: 'Blinding Lights', artist: 'The Weeknd', album: 'After Hours', app: 'Spotify.exe', playing: true, pos: 83, dur: 200, vol: .4, muted: false, bright: 60, ...${JSON.stringify(o)} };
   if (__m.thumb !== '') __m.thumb = window.__art; window.mediaPos = () => __m.pos; fire('onMedia', __m); state.peekUntil = 0; render();`;
+
+if (only === 'motion') {
+  // each transition held at the same moment, and read
+  const at = (name, ms) => js(`(() => {
+    const moving = document.getAnimations().filter((a) => a instanceof CSSTransition);
+    moving.forEach((a) => { a.pause(); a.currentTime = ${ms}; });
+    const s = (q) => getComputedStyle(document.querySelector('#island' + q));
+    const layer = (q) => { const l = s(q); return [l.opacity, (l.filter.match(/blur\\((.*?)px/) || [0, 0])[1], new DOMMatrix(l.transform).a].join(' '); };
+    const tint = s(' .tint').backgroundColor.match(/[\\d.]+/g).map(Number);
+    const shadow = s(' .clip').boxShadow.match(/0px (-?[\\d.]+)px/);
+    return ['${name}', ${ms}, parseFloat(s('').width), parseFloat(s('').height), parseFloat(s(' .clip').borderBottomLeftRadius),
+      (6 - parseFloat(shadow[1])) / 5, tint[3] ?? 1, s(' .glow').opacity, layer(' .l-compact'), layer(' .l-expanded')].join(' ');
+  })()`);
+  const settle = async () => { await js(`document.getAnimations().forEach((a) => a instanceof CSSTransition && a.finish()); void 0`); await sleep(300); };
+  const rows = [];
+  await fresh();
+  await js(`window.__art = ''; void 0`); await js(song({})); await sleep(1100);
+  await js(`fire('onHover', true)`);
+  for (const ms of [0, 40, 80, 120, 160, 200, 260, 320, 400, 500, 700]) rows.push(await at('open', ms));
+  await settle();
+  await js(`fire('onHover', false)`); await sleep(260); // the page waits 160 ms before it closes
+  for (const ms of [0, 40, 80, 120, 160, 200, 260, 320, 400, 500]) rows.push(await at('close', ms));
+  await settle();
+  await js(`fire('onHover', true)`); await at('open', 200);
+  // held as it starts: turned back, the fade is over in under 100 ms
+  await js(`new Promise((r) => { fire('onHover', false); setTimeout(() => { document.getAnimations().forEach((a) => a.pause()); r(); }, 165); })`);
+  for (const ms of [0, 40, 80, 120, 160, 200, 260, 320, 400, 500]) rows.push(await at('back', ms));
+  writeFileSync(join(out, 'motion.txt'), rows.join('\n') + '\n');
+  ws.close(); edge.kill(); server.close();
+  process.exit(0);
+}
 
 await fresh();
 await shot('idle');

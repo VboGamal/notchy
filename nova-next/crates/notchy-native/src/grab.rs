@@ -1,0 +1,63 @@
+//! What is on the screen under the island, a third of its size: the glass is made of it
+//! (nova-app glass.rs, grab_box: the same pixels as the page gets).
+use windows::Win32::{
+    Foundation::{HWND, RECT},
+    Graphics::{Dwm::DwmFlush, Gdi::*},
+    UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE},
+};
+
+/// The island is left out of the picture: out of captures for one frame, then back at once.
+pub fn behind(hwnd: HWND, r: RECT, origin: (i32, i32), k: f64, cw: i32, ch: i32) -> Option<Vec<u8>> {
+    unsafe {
+        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        let _ = DwmFlush();
+        let g = grab(r, origin, k, cw, ch);
+        let _ = SetWindowDisplayAffinity(hwnd, WDA_NONE);
+        g
+    }
+}
+
+fn grab(r: RECT, origin: (i32, i32), k: f64, cw: i32, ch: i32) -> Option<Vec<u8>> {
+    // the first small pixel on the display's own grid
+    let gx = ((r.left - origin.0) as f64 * k).round() as i32;
+    let gy = ((r.top - origin.1) as f64 * k).round() as i32;
+    let inv = 1.0 / k;
+    let sx0 = origin.0 + (gx as f64 * inv).floor() as i32;
+    let sy0 = origin.1 + (gy as f64 * inv).floor() as i32;
+    let sw = ((cw as f64 + 1.0) * inv).ceil() as i32 + 2;
+    let sh = ((ch as f64 + 1.0) * inv).ceil() as i32 + 2;
+    let mut src = vec![0u8; (sw * sh * 4) as usize];
+    unsafe {
+        let screen = GetDC(None);
+        let mem = CreateCompatibleDC(Some(screen));
+        let bmp = CreateCompatibleBitmap(screen, sw, sh);
+        let old = SelectObject(mem, bmp.into());
+        let ok = BitBlt(mem, 0, 0, sw, sh, Some(screen), sx0, sy0, SRCCOPY).is_ok();
+        let mut info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: sw, biHeight: -sh, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        let rows = GetDIBits(mem, bmp, 0, sh as u32, Some(src.as_mut_ptr() as *mut _), &mut info, DIB_RGB_COLORS);
+        SelectObject(mem, old);
+        let _ = DeleteObject(bmp.into());
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+        if !ok || rows == 0 {
+            return None;
+        }
+    }
+    // each small pixel is the display's at its own centre (bilinear)
+    let px = |x: i32, y: i32, c: usize| src[((y.clamp(0, sh - 1) * sw + x.clamp(0, sw - 1)) * 4) as usize + c] as f64;
+    let mut out = vec![255u8; (cw * ch * 4) as usize];
+    for j in 0..ch {
+        let fy = (gy + j) as f64 * inv + 0.5 * inv - 0.5 - (sy0 - origin.1) as f64;
+        let (y0, ay) = (fy.floor() as i32, fy - fy.floor());
+        for i in 0..cw {
+            let fx = (gx + i) as f64 * inv + 0.5 * inv - 0.5 - (sx0 - origin.0) as f64;
+            let (x0, ax) = (fx.floor() as i32, fx - fx.floor());
+            for c in 0..3 {
+                let top = px(x0, y0, c) * (1.0 - ax) + px(x0 + 1, y0, c) * ax;
+                let low = px(x0, y0 + 1, c) * (1.0 - ax) + px(x0 + 1, y0 + 1, c) * ax;
+                out[((j * cw + i) * 4) as usize + c] = (top * (1.0 - ay) + low * ay).round() as u8;
+            }
+        }
+    }
+    Some(out)
+}

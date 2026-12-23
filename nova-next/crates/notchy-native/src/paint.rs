@@ -113,6 +113,7 @@ pub struct Kit {
     wic: IWICImagingFactory,
     round: ID2D1StrokeStyle,
     pub masks: RefCell<HashMap<TextKey, Rc<Mask>>>,
+    shadows: RefCell<HashMap<[u32; 8], Rc<Mask>>>,
     formats: RefCell<HashMap<(u32, i32), (IDWriteTextFormat, f32, f32)>>,
     icons: RefCell<HashMap<(usize, usize), ID2D1PathGeometry>>,
     tabular: IDWriteTypography,
@@ -130,7 +131,7 @@ impl Kit {
             let round = d2d.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, dashCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 10.0, ..Default::default() }, None)?;
             let tabular = dw.CreateTypography()?;
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
-            Ok(Kit { k, d2d, dw, wic, round, masks: Default::default(), formats: Default::default(), icons: Default::default(), tabular })
+            Ok(Kit { k, d2d, dw, wic, round, masks: Default::default(), shadows: Default::default(), formats: Default::default(), icons: Default::default(), tabular })
         }
     }
 
@@ -155,6 +156,11 @@ impl Kit {
         };
         self.formats.borrow_mut().insert(key, made.clone());
         Ok(made)
+    }
+
+    /// Once nothing moves: the shadows of shapes on the way are given back.
+    pub fn trim(&self) {
+        self.shadows.borrow_mut().clear();
     }
 
     /// The height of a line of text with line-height: normal, CSS px.
@@ -439,9 +445,37 @@ impl Surface {
         Ok(())
     }
 
+    #[allow(clippy::mut_from_ref)]
+    pub fn pixels_mut(&self) -> &mut [u8] {
+        unsafe { std::slice::from_raw_parts_mut(self.bits, (self.w * self.h * 4) as usize) }
+    }
     /// The pixels (premultiplied BGRA), after end().
     pub fn pixels(&self) -> &[u8] {
         unsafe { std::slice::from_raw_parts(self.bits, (self.w * self.h * 4) as usize) }
+    }
+
+    /// A small rounded box painted without Direct2D, 4 x 4 samples a pixel (between end() and begin()).
+    pub fn pill(&self, r: Rect, (rx, ry): (f32, f32), c: Rgba) {
+        let k = self.k;
+        let (x0, y0) = ((r.x * k) as i32, (r.y * k) as i32);
+        let (x1, y1) = ((((r.x + r.w) * k).ceil() as i32).min(self.w), (((r.y + r.h) * k).ceil() as i32).min(self.h));
+        let (mx, my) = r.center();
+        let inside = |x: f32, y: f32| {
+            let (dx, dy) = ((x - mx).abs() - r.w / 2.0, (y - my).abs() - r.h / 2.0);
+            let (cx, cy) = (((dx + rx) / rx).max(0.0), ((dy + ry) / ry).max(0.0));
+            dx <= 0.0 && dy <= 0.0 && cx * cx + cy * cy <= 1.0
+        };
+        let px = self.pixels_mut();
+        for y in y0.max(0)..y1 {
+            for x in x0.max(0)..x1 {
+                let n = (0..16).filter(|i| inside((x as f32 + (i % 4) as f32 / 4.0 + 0.125) / k, (y as f32 + (i / 4) as f32 / 4.0 + 0.125) / k)).count();
+                let a = n as f32 / 16.0 * c.3;
+                let p = &mut px[((y * self.w + x) * 4) as usize..][..4];
+                for (p, v) in p.iter_mut().zip([c.2, c.1, c.0, 255.0]) {
+                    *p = (v * a + *p as f32 * (1.0 - a)).round() as u8;
+                }
+            }
+        }
     }
 
     /// A CSS px value on a whole device pixel.
@@ -649,9 +683,13 @@ impl Surface {
 
     /// A blurred box-shadow of a rounded box, outside the box only (as browsers paint it). `square`:
     /// the top corners are square (the docked island).
-    pub fn shadow(&self, r: Rect, radius: f32, square: bool, s: Shadow) -> Result<()> {
+    pub fn shadow(&self, kit: &Kit, r: Rect, radius: f32, square: bool, s: Shadow) -> Result<()> {
         if s.color.3 <= 0.0 {
             return Ok(());
+        }
+        let key = [r.x, r.y, r.w, r.h, radius, s.y, s.blur, s.spread].map(f32::to_bits);
+        if let Some(m) = kit.shadows.borrow().get(&key) {
+            return self.stamp(&m.a, m.w, m.h, (m.x as f32, m.y as f32), s.color);
         }
         let k = self.k;
         let sigma = s.blur / 2.0 * k;
@@ -670,19 +708,57 @@ impl Surface {
             return Ok(());
         }
         let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
-        let cover = |r: Rect, radius: f32, x: usize, y: usize| cover(r, radius, square, k, x0 + x as f32 + 0.5, y0 + y as f32 + 0.5);
-        let mut a: Vec<f32> = (0..w * h).map(|i| cover(b, br, i % w, i / w)).collect();
+        // past the corners and the blur every column (and row) of the middle is the same one: the
+        // shadow is worked out for a box without them, then they are put back
+        let side = radius.max(br) * k + m + s.spread.abs() * k + 2.0;
+        let cut = |len: f32| (len * k - 2.0 * side - 4.0).max(0.0) as usize;
+        let (dx, dy) = (cut(b.w), cut(b.h));
+        let (cx, cy) = ((b.x * k + side - x0).max(0.0) as usize + 1, (b.y * k + side - y0).max(0.0) as usize + 1);
+        let small = |r: Rect| Rect { w: r.w - dx as f32 / k, h: r.h - dy as f32 / k, ..r };
+        let (b, inner, full, w, h) = (small(b), small(r), (w, h), w - dx, h - dy);
+        let cover = |r: Rect, radius: f32| {
+            let mut a = vec![0f32; w * h];
+            for (y, row) in a.chunks_exact_mut(w).enumerate() {
+                cover(r, radius, square, k, x0 + 0.5, y0 + y as f32 + 0.5, row);
+            }
+            a
+        };
+        let mut a = cover(b, br);
         blur::blur::<1>(&mut a, w, h, sigma);
-        let mask: Vec<u8> = a.iter().enumerate().map(|(i, v)| (v * (1.0 - cover(r, radius, i % w, i / w)) * 255.0).round().clamp(0.0, 255.0) as u8).collect();
-        self.stamp(&mask, w, h, (x0, y0), s.color)
+        let mask: Vec<u8> = a.iter().zip(cover(inner, radius)).map(|(v, i)| (v * (1.0 - i) * 255.0 + 0.5) as u8).collect();
+        let mask = if dx + dy > 0 {
+            let mut all = Vec::with_capacity(full.0 * full.1);
+            for y in 0..full.1 {
+                let row = &mask[if y < cy { y } else { (y - dy.min(y - cy)).max(cy) } * w..][..w];
+                all.extend_from_slice(&row[..cx.min(w)]);
+                all.resize(all.len() + dx, row[cx.min(w - 1)]);
+                all.extend_from_slice(&row[cx.min(w)..]);
+            }
+            all
+        } else {
+            mask
+        };
+        let (w, h) = full;
+        self.stamp(&mask, w, h, (x0, y0), s.color)?;
+        let mut all = kit.shadows.borrow_mut();
+        if all.len() >= 8 {
+            all.clear();
+        }
+        all.insert(key, Rc::new(Mask { x: x0 as i32, y: y0 as i32, w, h, a: mask }));
+        Ok(())
     }
 }
 
-/// How much of the device pixel centred at (x, y) a rounded box (CSS px, `k` device px each) covers.
-fn cover(r: Rect, radius: f32, square: bool, k: f32, x: f32, y: f32) -> f32 {
+/// How much of each device pixel of a row, the first one centred at (x, y), a rounded box (CSS px,
+/// `k` device px each) covers.
+fn cover(r: Rect, radius: f32, square: bool, k: f32, x: f32, y: f32, row: &mut [f32]) {
     let (hw, hh) = (r.w * k / 2.0, r.h * k / 2.0);
     let rad = if square && y < r.y * k + hh { 0.0 } else { (radius * k).min(hw).min(hh * if square { 2.0 } else { 1.0 }) };
-    let (dx, dy) = ((x - (r.x * k + hw)).abs() - hw + rad, (y - (r.y * k + hh)).abs() - hh + rad);
-    let d = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - rad;
-    (0.5 - d).clamp(0.0, 1.0)
+    let (mid, dy) = (r.x * k + hw - x, (y - (r.y * k + hh)).abs() - hh + rad);
+    for (i, c) in row.iter_mut().enumerate() {
+        let dx = (i as f32 - mid).abs() - hw + rad;
+        let (ox, oy) = (dx.max(0.0), dy.max(0.0));
+        let d = (ox * ox + oy * oy).sqrt() + dx.max(dy).min(0.0) - rad;
+        *c = (0.5 - d).clamp(0.0, 1.0);
+    }
 }
