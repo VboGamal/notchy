@@ -293,3 +293,20 @@ body[data-theme="liquid"] .topbar #x-date, body[data-theme="liquid"] .topbar #op
 body[data-theme="liquid"] .topbar .wx-mini svg { display: none; }
 body[data-theme="liquid"] .topbar .tab { padding: 0 8px; }
 body[data-theme="liquid"] .topbar .clock { padding-right: 4px; }
+/* the speaker and mic pickers (views/system-cc.js) */
+.cc-pick { position: relative; }
+.cc-pick-btn { width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 12px; border: 0; background: rgba(0, 0, 0, .18); color: var(--text-1); font: inherit; font-size: 13px; cursor: pointer; text-align: start; }
+.cc-pick-btn:hover { background: rgba(0, 0, 0, .26); }
+.cc-pick-btn span { color: var(--text-3); flex: none; }
+.cc-pick-btn b { flex: 1; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cc-pick-btn svg { width: 13px; height: 13px; flex: none; color: var(--text-2); }
+.cc-menu { position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 5; padding: 6px; border-radius: 14px; max-height: 150px; overflow-y: auto;
+  background: rgba(30, 32, 46, .92); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14), 0 12px 30px rgba(0, 0, 0, .35); }
+.cc-menu [data-id] { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 9px; font-size: 13px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cc-menu [data-id]:hover { background: rgba(255, 255, 255, .08); }
+.cc-menu [data-id].on { background: rgba(255, 255, 255, .12); }
+.cc-menu i { width: 14px; height: 14px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 1.5px var(--text-3); }
+.cc-menu .on i { box-shadow: 0 0 0 3px rgba(140, 200, 255, .25); background: var(--th-hi, #8cc8ff); }
+.cc-none { font-size: 13px; color: var(--text-3); padding: 8px 10px; }
+.cc-mod { gap: 10px; }
+.cc-menu [data-id] span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }

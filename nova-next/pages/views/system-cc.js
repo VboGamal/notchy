@@ -59,6 +59,46 @@
     b.addEventListener('chargingchange', show);
   });
 
+  // where the sound plays and which mic listens: a button with the device now, a list on click
+  const CHEVRON = '<svg class="s" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>';
+  function picker(kind, label, where) {
+    const el = document.createElement('div');
+    el.className = 'cc-pick';
+    el.innerHTML = `<button class="cc-pick-btn" aria-haspopup="listbox"><span>${label}</span><b>…</b>${CHEVRON}</button><div class="cc-menu" role="listbox" hidden></div>`;
+    where.append(el);
+    const btn = el.querySelector('.cc-pick-btn');
+    const menu = el.querySelector('.cc-menu');
+    btn.addEventListener('click', async () => {
+      const open = menu.hidden;
+      for (const m of cc.querySelectorAll('.cc-menu')) m.hidden = true;
+      if (open) { await refresh(); menu.hidden = false; }
+    });
+    menu.addEventListener('click', async (e) => {
+      const item = e.target.closest('[data-id]');
+      if (!item) return;
+      menu.hidden = true;
+      await bridge.audioSet?.(item.dataset.id);
+      refresh();
+    });
+    return { kind, btn, menu };
+  }
+  const pickers = [picker('out', 'Plays on', $('#cc-sound')), picker('mic', 'Mic', $('#cc-display'))];
+  async function refresh() {
+    const d = await bridge.audioDevices?.().catch(() => null);
+    if (!d) return;
+    for (const p of pickers) {
+      const list = d[p.kind] || [];
+      p.btn.querySelector('b').textContent = (list.find((x) => x.on) || {}).name || 'None';
+      p.menu.innerHTML = list.map((x) => `<div role="option" data-id="${esc(x.id)}" aria-selected="${x.on}" class="${x.on ? 'on' : ''}"><span>${esc(x.name)}</span><i></i></div>`).join('') || '<div class="cc-none">No devices</div>';
+    }
+  }
+  refresh();
+  // closing the island closes the lists; a device plugged in shows the next time the tab opens
+  window.addEventListener('island:mode', (e) => {
+    if (e.detail.mode !== 'expanded') for (const p of pickers) p.menu.hidden = true;
+    else if (state.tab === 'system') refresh();
+  });
+
   setInterval(() => {
     if (state.vol !== null && !vol.dragging) vol.set(state.vol);
     pct.textContent = state.vol === null ? '' : state.muted ? 'Muted' : `${Math.round(state.vol * 100)}%`;

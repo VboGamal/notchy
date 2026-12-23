@@ -492,6 +492,23 @@ pub fn handle(app: &Rc<RefCell<App>>, msg: Msg, src: Src) {
             });
             return;
         }
+        // my version: the speakers and mics (Settings › Sound's list), and choosing the default
+        "audio-devices" => {
+            later(app, id, || {
+                let list = |mic| nova_sys::audio::devices(mic).unwrap_or_default().into_iter().map(|d| json!({ "id": d.id, "name": d.name, "on": d.default })).collect::<Vec<_>>();
+                json!({ "out": list(false), "mic": list(true) })
+            });
+            return;
+        }
+        "audio-set" => {
+            let want = arg0.as_str().unwrap_or("").to_string();
+            later(app, id, move || {
+                // only an id Windows listed: the page names a device, it can't pass anything else
+                let known = [false, true].iter().any(|&m| nova_sys::audio::devices(m).unwrap_or_default().iter().any(|d| d.id == want));
+                json!(known && nova_sys::audio::set_default(&want).is_ok())
+            });
+            return;
+        }
         "cal-get" => app.borrow().calendar.snapshot(),
         "cal-set" => app.borrow().calendar.set_url(arg0.as_str().unwrap_or("")),
         "open-meeting" => {
