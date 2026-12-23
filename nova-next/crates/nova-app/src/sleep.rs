@@ -153,8 +153,8 @@ pub fn tick(app: &Rc<RefCell<App>>) {
             s.waking = false;
         }
     });
-    // (not while a test drives the page through devtools, unless it tests this: --test-sleep)
-    let allowed = crate::arg("--devtools-port").is_none() || crate::arg("--test-sleep").is_some();
+    // shortcut: off for now (Ahmad: all the features first, memory last); --test-sleep turns it on
+    let allowed = crate::arg("--test-sleep").is_some();
     // only the Liquid notch stuck to the top is drawn here; floating, vertical or other themes stay awake
     let fits = {
         let a = app.borrow();

@@ -366,3 +366,12 @@ body[data-theme="liquid"] #island:is(.expanded, .peek) .clip { box-shadow: 0 1px
 #cc-sound .cc-menu { max-height: 118px; }
 #cc-display .cc-menu { max-height: 150px; }
 .cc-menu { background: rgba(30, 32, 46, .985); }
+
+/* my version (Liquid): other apps' notifications (main.rs APP_NOTIFY_JS). Roomier than the other
+   toasts: a wider, taller black notch, the app's icon bigger, the text larger; "Open" on the right */
+body[data-theme="liquid"] #island.toast:has(.l-toast.appnote):not(.vertical):not(.addr-line) { --w: 440px; --h: 52px; --r: 22px; }
+body[data-theme="liquid"] .l-toast.appnote { padding: 0 12px 0 14px; gap: 12px; }
+body[data-theme="liquid"] .l-toast.appnote .t-left { gap: 12px; }
+body[data-theme="liquid"] .l-toast.appnote .t-shot { width: 30px !important; height: 30px !important; max-width: 30px !important; border-radius: 8px !important; }
+body[data-theme="liquid"] .l-toast.appnote #t-label { font-size: 14px; }
+body[data-theme="liquid"] .l-toast.appnote #t-value:not(:empty) { height: 30px; padding: 0 16px; font-size: 13px; }

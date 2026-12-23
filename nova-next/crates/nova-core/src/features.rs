@@ -64,7 +64,7 @@ pub fn defaults() -> Map<String, Value> {
         // mic / camera in use
         ("privacyDots", json!(true)),
         // other apps' notifications on the island (1.8; they hold messages, so off until asked)
-        ("appNotify", json!(false)),
+        ("appNotify", json!(true)), // my version: on (Ahmad wants other apps' notifications on the island)
         // Apps tab: apps with a window open come first (1.8)
         ("appsRunningFirst", json!(true)),
         // companion
@@ -158,7 +158,7 @@ pub const FIXED_ON: &[&str] = &["netToasts", "smartClipboard"];
 /// My version: removed features (downloads, shelf, apps, other apps' notifications, the Nova
 /// character and her reminders), off whatever was saved.
 pub const FIXED_OFF: &[&str] = &[
-    "tabApps", "tabShelf", "downloads", "dlToasts", "folderDownloads", "shotAutoShelf", "appNotify",
+    "tabApps", "tabShelf", "downloads", "dlToasts", "folderDownloads", "shotAutoShelf",
     "welcomeBack", "morningBrief", "wellbeing", "novaEyes", "novaPrayer", "novaFocus", "celebrate", "water",
 ];
 

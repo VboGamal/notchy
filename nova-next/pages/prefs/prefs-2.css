@@ -69,4 +69,4 @@ html.i18n-wait body { visibility: hidden; }
 /* my version: the removed features (forced off in nova-core features.rs FIXED_OFF) leave Settings */
 .group:has([data-feature="downloads"]), .group:has([data-feature="water"]),
 .chip:has([data-feature="tabApps"]), .chip:has([data-feature="tabShelf"]),
-.row:has([data-feature="appNotify"]), .row:has([data-feature="shotAutoShelf"]) { display: none !important; }
+.row:has([data-feature="shotAutoShelf"]) { display: none !important; }
