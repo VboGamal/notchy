@@ -380,3 +380,19 @@ body[data-theme="liquid"] .l-toast.appnote .t-left { gap: 12px; }
 body[data-theme="liquid"] .l-toast.appnote .t-shot { width: 30px !important; height: 30px !important; max-width: 30px !important; border-radius: 8px !important; }
 body[data-theme="liquid"] .l-toast.appnote #t-label { font-size: 14px; }
 body[data-theme="liquid"] .l-toast.appnote #t-value:not(:empty) { height: 30px; padding: 0 16px; font-size: 13px; }
+
+/* my version: the microphone muted (views/micmute.js). A red crossed mic at the closed notch's left,
+   the notch a little wider for it; the toast with the mic in red (muted) or green (on) */
+.mic-mark { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); z-index: 6; display: none; color: #ff453a; pointer-events: none; }
+.mic-mark svg { width: 15px; height: 15px; stroke-width: 2.2; }
+#island.mic-off:is(.idle, .compact):not(.vertical):not(.addr-line) .mic-mark { display: block; }
+body[data-theme="liquid"] #island.idle.mic-off:not(.vertical):not(.addr-line):not(.addr-slim) { --w: 172px; }
+body[data-theme="liquid"] #island.idle.mic-off:is(.pv-mic, .pv-cam):not(.vertical):not(.addr-line):not(.addr-slim) { --w: 194px; }
+body[data-theme="liquid"] #island.compact.mic-off:not(.vertical):not(.addr-line):not(.addr-slim) { --w: 192px; }
+#island.mic-off:is(.idle, .compact):not(.vertical) .layer:is(.l-info, .l-compact) { left: 24px; }
+#island.mic-off.addr-line:not(.vertical) .clip { background: #ff453a !important; }
+.l-toast:is(.mic-off, .mic-on) .ico-mic { display: block; }
+.l-toast.mic-off .ico-mic { color: #ff453a; }
+.l-toast.mic-on .ico-mic { color: #30d158; }
+.l-toast:is(.mic-off, .mic-on) .batt { display: none; }
+.l-toast:is(.mic-off, .mic-on) #t-value { color: var(--text-3); font-weight: 500; font-size: 12px; }

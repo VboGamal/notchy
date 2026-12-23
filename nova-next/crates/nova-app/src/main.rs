@@ -67,6 +67,14 @@ pub const WM_SLEEP_WAKE: u32 = WM_APP + 20; // something came that the sleeping 
 const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
 const HOTKEY_TOGGLE: i32 = 1;
 const HOTKEY_NOTE: i32 = 2; // my version: Ctrl+Alt+N, a quick note (pages/views/notes.js)
+const HOTKEY_MIC: i32 = 3; // my version: Ctrl+Alt+K (M is often taken), the microphone muted / on (pages/views/micmute.js)
+
+/// my version: the default mic's mute to the island (\"mic-muted\"), every 2 s and after Ctrl+Alt+K.
+fn send_mic(a: &Rc<RefCell<App>>, by_key: bool) {
+    if let Ok(on) = nova_sys::audio::mic_muted() {
+        (a.borrow().core.send)("mic-muted", json!({ "on": on, "key": by_key }));
+    }
+}
 
 /// (1.8.7) WM_SHOW_ISLAND's answer from a copy that's fine (its page alive).
 const SHOWN_OK: usize = 0x4e4f5641; // "NOVA"
@@ -405,6 +413,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                         a.borrow_mut().core.follow_cursor();
                     } else if w.0 == TIMER_SLEEP {
                         sleep::tick(&a);
+                        send_mic(&a, false);
                         // my version: apps that sent their first notification since: their banners off too
                         static TICKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
                         if TICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 60 == 59 && a.borrow().core.features.bool("appNotify") {
@@ -444,6 +453,14 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             WM_HOTKEY if w.0 as i32 == HOTKEY_TOGGLE => {
                 if let Some(a) = app() {
                     a.borrow_mut().core.toggle();
+                }
+            }
+            WM_HOTKEY if w.0 as i32 == HOTKEY_MIC => {
+                if let Some(a) = app() {
+                    if let Ok(m) = nova_sys::audio::mic_muted() {
+                        let _ = nova_sys::audio::set_mic_mute(!m);
+                    }
+                    send_mic(&a, true);
                 }
             }
             WM_HOTKEY if w.0 as i32 == HOTKEY_NOTE => {
@@ -961,6 +978,9 @@ fn run() -> Result<(), String> {
             unsafe {
                 if RegisterHotKey(Some(hwnd), HOTKEY_TOGGLE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'I' as u32).is_err() {
                     nova_core::log::warn("Ctrl+Alt+I is taken by another app");
+                }
+                if RegisterHotKey(Some(hwnd), HOTKEY_MIC, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'K' as u32).is_err() {
+                    nova_core::log::warn("Ctrl+Alt+K is taken by another app");
                 }
                 if RegisterHotKey(Some(hwnd), HOTKEY_NOTE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'N' as u32).is_err() {
                     nova_core::log::warn("Ctrl+Alt+N is taken by another app");

@@ -127,3 +127,20 @@ mod tests {
         assert!(out.is_empty() || out.iter().filter(|d| d.default).count() == 1);
     }
 }
+
+/// my version: the default microphone muted or not (for Ctrl+Alt+M on the island).
+fn mic_endpoint() -> windows::core::Result<IAudioEndpointVolume> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        en.GetDefaultAudioEndpoint(eCapture, eMultimedia)?.Activate(CLSCTX_ALL, None)
+    }
+}
+
+pub fn mic_muted() -> windows::core::Result<bool> {
+    unsafe { Ok(mic_endpoint()?.GetMute()?.as_bool()) }
+}
+
+pub fn set_mic_mute(m: bool) -> windows::core::Result<()> {
+    unsafe { mic_endpoint()?.SetMute(m, &GUID::zeroed()) }
+}
