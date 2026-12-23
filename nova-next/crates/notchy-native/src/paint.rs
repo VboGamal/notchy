@@ -179,6 +179,12 @@ impl Kit {
 
     pub fn layout(&self, s: &str, f: Font, width: f32, wrap: bool) -> Result<IDWriteTextLayout> {
         let (fmt, ..) = self.format(f)?;
+        // DirectWrite's own "…" swallows the space before it, the browser's doesn't: cut here instead
+        if !wrap && !rtl(s) && width < 1000.0 && !s.ends_with('…') && self.measure(s, f) > width {
+            let ends: Vec<usize> = s.char_indices().map(|(i, _)| i).collect();
+            let n = ends.partition_point(|&i| self.measure(&format!("{}…", &s[..i]), f) <= width);
+            return self.layout(&format!("{}…", &s[..ends[n.max(1) - 1]]), f, width, false);
+        }
         let t: Vec<u16> = s.encode_utf16().collect();
         let all = DWRITE_TEXT_RANGE { startPosition: 0, length: t.len() as u32 };
         unsafe {

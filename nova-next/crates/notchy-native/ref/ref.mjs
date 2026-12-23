@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 
 // With a third argument "motion" it writes only motion.txt: the island's values moment by moment while
 // it opens, closes, and closes again before it has opened (app.rs tests against it). "prayer": only the
-// Prayer tab, its alerts and the reminder cards. "timer": only the timer. "tabs": only tabs.txt, a tab switch as it runs.
+// Prayer tab, its alerts and the reminder cards. "timer": only the timer. "sound": only the Sound tab. "tabs": only tabs.txt, a tab switch as it runs.
 const [pages, out, only] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
 const BW = 213, BH = 120;
@@ -35,6 +35,7 @@ const mock = `<script>(() => {
   const F = ${readFileSync(join(process.env.APPDATA, 'notchy', 'features.json'), 'utf8')};
   const group = () => new Proxy({}, { get: () => () => later(null) });
   window.nova = new Proxy({ apps: group(), shelf: group(), system: group(), downloads: group(), features: () => later(F),
+    audioApps: () => later(window.__apps || []), audioDevices: () => later({ out: [{ id: '1', name: 'Speakers (Realtek(R) Audio)', on: true }, { id: '2', name: 'Headphones (AirPods Pro)', on: false }], mic: [{ id: '3', name: 'Microphone Array (Intel Smart Sound Technology for Digital Microphones)', on: true }, { id: '4', name: 'Headset', on: false }] }),
     lyrics: () => later(window.__lyrics ? { syncedLyrics: window.__lyrics } : null) }, {
     get: (t, k) => k in t ? t[k] : typeof k === 'string' && k.startsWith('on') ? (cb) => (cbs[k] ||= []).push(cb) : () => later(null) });
   window.fire = (name, data) => (cbs[name] || []).forEach((cb) => cb(data));
@@ -51,7 +52,7 @@ const server = createServer((q, s) => {
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const PORT = 9357;
-const edge = spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', ['--headless=new', '--force-device-scale-factor=1.25', `--remote-debugging-port=${PORT}`, `--user-data-dir=${mkdtempSync(join(tmpdir(), 'notchy-ref-'))}`, '--no-first-run', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore' });
+const edge = spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', ['--headless=new', '--force-device-scale-factor=1.25', `--remote-debugging-port=${PORT}`, `--user-data-dir=${mkdtempSync(join(tmpdir(), 'notchy-ref-'))}`, '--no-first-run', ...(only === 'sound' ? [] : ['--hide-scrollbars']), 'about:blank'], { stdio: 'ignore' });
 
 let t;
 for (let i = 0; i < 60 && !t; i++) {
@@ -235,6 +236,28 @@ async function timer() {
   await fresh(); await js(open); await shot('timer-countdowns');
   await js(`localStorage.removeItem('my-countdowns')`);
 }
+// the Sound tab, its two lists, and the microphone muted (made-up apps and devices)
+async function sound() {
+  const apps = (l) => `window.__apps = ${JSON.stringify(l)}; void 0`;
+  const open = `selectTab('sound'); fire('onHover', true)`;
+  await fresh(); await js(`window.__art = ''; void 0`); await js(song({ has: false })); await js(apps([{ pid: 1, name: 'Chrome', vol: .8, muted: false }, { pid: 2, name: 'Spotify', vol: .35, muted: false }, { pid: 3, name: 'A long app name', vol: 1, muted: true }]));
+  await js(open); await sleep(800); await shot('sound');
+  await js(`document.querySelector('#cc-sound .cc-pick-btn').click()`); await shot('sound-out');
+  await js(`document.querySelector('#cc-mic .cc-pick-btn').click()`); await shot('sound-mic');
+  await js(`document.querySelector('#cc-mic .cc-pick-btn').click()`);
+  await js(apps(Array.from({ length: 7 }, (_, i) => ({ pid: 10 + i, name: 'App ' + (i + 1), vol: (i + 1) / 7, muted: false })))); await sleep(3500); await shot('sound-many');
+  await fresh(); await js(`window.__art = ''; void 0`); await js(song({ has: false, muted: true })); await js(`fire('onMicMuted', { on: true })`); await js(open); await sleep(800); await shot('sound-quiet');
+  await js(`fire('onHover', false)`); await shot('idle-mic');
+  await js(`window.__art = '${await js(ART)}'; void 0`); await js(song({})); await js(`state.toastUntil = 0; render()`); await shot('compact-mic');
+  for (const [name, o] of [['toast-vol', { vol: .8 }], ['toast-vol-low', { vol: .2 }], ['toast-vol-mute', { muted: true }]]) { await js(song(o)); await js(`state.toastUntil = Date.now() + 1e6; render()`); await shot(name); }
+  await js(`fire('onMicMuted', { on: false, key: true })`); await js(`state.toastUntil = Date.now() + 1e6; render()`); await shot('toast-mic-on');
+  await js(`fire('onMicMuted', { on: true, key: true })`); await js(`state.toastUntil = Date.now() + 1e6; render()`); await shot('toast-mic-off');
+}
+if (only === 'sound') {
+  await sound();
+  ws.close(); edge.kill(); server.close();
+  process.exit(0);
+}
 if (only === 'timer') {
   await timer();
   ws.close(); edge.kill(); server.close();
@@ -274,6 +297,7 @@ await js(`fire('onAnchor', { x: 320, y: 0, docked: true, vertical: false, side: 
 await shot('line');
 await prayer();
 await timer();
+await sound();
 
 ws.close(); edge.kill(); server.close();
 process.exit(0);

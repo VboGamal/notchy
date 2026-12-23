@@ -19,7 +19,7 @@ use windows::{
     },
 };
 
-use crate::{blur, card, card::Card, grab, motion::*, paint::*, prayer, prayer::Prayer, scene::*, song, song::Song, timer::{self, Done, Timer}};
+use crate::{blur, card, card::Card, grab, motion::*, paint::*, prayer, prayer::Prayer, scene::*, sound::{self, Ask, Told}, song, song::Song, timer::{self, Done, Timer}};
 
 const HOVER_INTENT: Duration = Duration::from_millis(280);
 const LINE_INTENT: Duration = Duration::from_millis(2000);
@@ -30,11 +30,12 @@ const TAB_BAND: f32 = 56.0;
 const WAVE_STEP: Duration = Duration::from_millis(16);
 const WAKE: u32 = WM_APP; // something is waiting in the channel
 const MOVED: u32 = WM_APP + 1; // the displays changed
-const TRY: u32 = WM_APP + 2; // hidden runs only: 1 a card now, 2 a prayer's alert now, 3 to 9 a tab, 10 the timer ends in lParam ms
+const TRY: u32 = WM_APP + 2; // hidden runs only: 1 a card now, 2 a prayer's alert now, 3 to 9 a tab, 10 the timer ends in lParam ms, 11 the microphone, 12 the volume, 13 made-up apps
 
 enum Event {
     System(String),
     Lyrics(String, song::Lines),
+    Sound(Told),
     /// None: the screen behind is the same as last time
     Glass(Option<Vec<u8>>),
 }
@@ -65,6 +66,8 @@ struct Alarm {
 const ALARM: Duration = Duration::from_secs(30);
 const ALARM_EVERY: Duration = Duration::from_secs(2);
 const SHAKE: f32 = 0.9;
+const SEND_EVERY: Duration = Duration::from_millis(60);
+const LOOK_EVERY: Duration = Duration::from_secs(3);
 
 /// How far the island is shaken aside after `t` seconds: twice .45s, eased between each stop.
 fn shake(t: f32) -> f32 {
@@ -142,24 +145,26 @@ struct Moves {
     gear: Anim,
     /// the timer's ring, on its way after a press
     ring: Anim,
+    /// the volume's bar in the notch
+    level: Anim,
     hover: [Anim; TARGETS],
     press: [Anim; TARGETS],
 }
 impl Moves {
     fn new() -> Moves {
         let z = Anim::new(0.0);
-        Moves { w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, ring: z, hover: [z; TARGETS], press: [z; TARGETS] }
+        Moves { w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, ring: z, level: z, hover: [z; TARGETS], press: [z; TARGETS] }
     }
     /// Where everything goes for this mode (style.css's transitions).
-    fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, tall: f32, alert: bool) {
+    fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, tall: f32, alert: bool, mark: f32) {
         let open = matches!(mode, Mode::Open | Mode::Card);
         let size = match mode {
             Mode::Open => OPEN,
             Mode::Card => (card::WIDTH, tall, CARD_R),
             Mode::Toast => TOAST,
             _ if line => LINE,
-            Mode::Compact => COMPACT,
-            Mode::Idle => IDLE,
+            Mode::Compact => (COMPACT.0 + mark, COMPACT.1, COMPACT.2),
+            Mode::Idle => (IDLE.0 + mark, IDLE.1, IDLE.2),
         };
         if open {
             let to = (mode == Mode::Card) as u8 as f32;
@@ -195,7 +200,7 @@ impl Moves {
         self.view.go(now, 1.0, 0.38, 0.0, SPRING);
     }
     fn moving(&self, now: Instant) -> bool {
-        [self.w, self.h, self.r, self.shadow, self.tint, self.edge, self.glow, self.art, self.art_glow, self.gear, self.ring, self.carded, self.view]
+        [self.w, self.h, self.r, self.shadow, self.tint, self.edge, self.glow, self.art, self.art_glow, self.gear, self.ring, self.level, self.carded, self.view]
             .iter()
             .chain(self.tabs.iter().flatten())
             .chain(&self.thumb)
@@ -261,12 +266,23 @@ struct App {
     tx: Sender<Event>,
     system: Sender<String>,
     glass: Sender<Shot>,
+    sound: Sender<Ask>,
+    /// when the devices and apps were last looked at
+    sound_at: Instant,
+    /// the volume, and an app's, not sent yet (one every 60 ms while it is dragged)
+    vol_due: Option<f32>,
+    app_due: Option<(u32, f32)>,
+    vol_sent: Instant,
+    /// the slider held on the Sound tab
+    slide: Option<Target>,
 
     song: Song,
     song_at: Instant,
     play_lock: Option<(bool, Instant)>,
     facts: Facts,
     vol_until: Instant,
+    /// the volume was heard once
+    vol_known: bool,
     lines: song::Lines,
     /// Dragging the song's bar: 0..1
     seek: Option<f32>,
@@ -439,6 +455,14 @@ pub fn run(trial: Trial) -> Result<()> {
             }
         })?;
 
+        let (sound, asks) = channel();
+        let t = tx.clone();
+        std::thread::Builder::new().name("sound".into()).spawn(move || sound::work(asks, |told| send(&t, Event::Sound(told))))?;
+        // Ctrl+Alt+K, unless the current Notchy runs and has it
+        if !trial.hidden {
+            let _ = RegisterHotKey(Some(hwnd), 3, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'K' as u32);
+        }
+
         let place = Place::main_display();
         let kit = Kit::new(place.k)?;
         let s = Surface::new(&kit, place.size().0, place.size().1, place.k)?;
@@ -447,8 +471,8 @@ pub fn run(trial: Trial) -> Result<()> {
         let features = Features::load(Store::new(dir.clone()));
         let facts = Facts { time: clock(), temp: temperature(), alerts: features.bool("prayerAlerts"), ..Default::default() };
         let mut app = App {
-            hwnd, trial, times: Vec::new(), sent: Vec::new(), place, kit, s, scene: Scene::new(), m: Moves::new(), tx, system, glass,
-            song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, lines: Vec::new(), seek: None, down: None, over: None,
+            hwnd, trial, times: Vec::new(), sent: Vec::new(), place, kit, s, scene: Scene::new(), m: Moves::new(), tx, system, glass, sound, sound_at: now, vol_due: None, app_due: None, vol_sent: now, slide: None,
+            song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None,
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None,
@@ -500,6 +524,7 @@ impl App {
             }
             self.count_down(now);
             self.run_timer(now);
+            self.run_sound(now);
             if self.out_at.is_some_and(|t| now - t >= HOVER_OUT) {
                 (self.out_at, self.hover) = (None, false);
             }
@@ -525,6 +550,9 @@ impl App {
             if let Some(e) = self.timer.end {
                 // the next second it shows
                 until = until.min(e).min(now + Duration::from_secs_f32(self.timer.left(now).fract() + 0.001));
+            }
+            if self.vol_due.is_some() || self.app_due.is_some() {
+                until = until.min(self.vol_sent + SEND_EVERY);
             }
             if let Some(a) = &self.alarm {
                 until = until.min(a.next).min(a.until);
@@ -557,7 +585,7 @@ impl App {
                     if !self.trial.hidden {
                         prayer::chime();
                     }
-                    self.toast(now, Toast { now: true, stays: true, done: false, label: format!("حان الآن موعد صلاة {name}"), value: at }, 9000);
+                    self.toast(now, Toast { note: Note::Prayer, stays: true, level: 0.0, label: format!("حان الآن موعد صلاة {name}"), value: at }, 9000);
                 }
                 Some(prayer::Call::Soon(name, at)) => self.toast(now, Toast { label: format!("{name} بعد 10 دقائق"), value: at, ..Default::default() }, 5000),
                 None => {}
@@ -643,7 +671,7 @@ impl App {
                     Done::Break => ("Break over".into(), "Focus".into(), 30_000),
                     Done::Plain => ("Timer Done".into(), String::new(), 30_000),
                 };
-                self.toast(now, Toast { done: true, stays: done == Done::Break, label, value, now: false }, ms);
+                self.toast(now, Toast { note: Note::Done, stays: done == Done::Break, label, value, level: 0.0 }, ms);
                 self.alarm = Some(Alarm { until: now + ALARM, next: now, soft: matches!(done, Done::Focus(_)) });
             }
         }
@@ -667,8 +695,98 @@ impl App {
     /// Touched, or long enough: quiet, still, and the words that said so go too.
     fn stop_alarm(&mut self) {
         (self.alarm, self.shaken, self.dirty) = (None, None, true);
-        if self.facts.toast.done {
+        if self.facts.toast.note == Note::Done {
             self.toast_until = None;
+        }
+    }
+
+    // ---- sound ----
+    /// Asks Windows to do it; a trial only notes it down.
+    fn ask(&mut self, a: Ask) {
+        if self.trial.hidden {
+            match a {
+                Ask::App(pid, v) => self.sent.push(format!("app {} {v:.2}", self.facts.sound.apps.iter().position(|a| a.pid == pid).unwrap_or(99))),
+                Ask::Default(id) => self.sent.push(format!("default {}", self.facts.sound.devices.iter().flatten().position(|d| d.id == id).unwrap_or(99))),
+                Ask::Mic => self.sent.push("mic".into()),
+                Ask::Look => {
+                    let _ = self.sound.send(a);
+                }
+            }
+        } else {
+            let _ = self.sound.send(a);
+        }
+    }
+
+    /// What waits to be sent, and a new look at the apps while the tab is seen.
+    fn run_sound(&mut self, now: Instant) {
+        if now - self.vol_sent >= SEND_EVERY && (self.vol_due.is_some() || self.app_due.is_some()) {
+            self.send_sound(now);
+        }
+        if self.facts.tab == 3 && self.mode == Mode::Open && now - self.sound_at >= LOOK_EVERY {
+            self.sound_at = now;
+            self.ask(Ask::Look);
+        }
+    }
+
+    fn send_sound(&mut self, now: Instant) {
+        self.vol_sent = now;
+        if let Some(v) = self.vol_due.take() {
+            self.command(format!("vol {v:.3}"));
+        }
+        if let Some((pid, v)) = self.app_due.take() {
+            self.ask(Ask::App(pid, v));
+        }
+    }
+
+    fn told(&mut self, now: Instant, t: Told) {
+        match t {
+            Told::Found(devices, apps) => {
+                // a held app's slider keeps its place in the list
+                if matches!(self.slide, Some(Target::App(_))) {
+                    return;
+                }
+                let was = self.facts.sound.clone();
+                self.facts.sound.take(devices, apps);
+                self.dirty |= was != self.facts.sound && self.facts.tab == 3 && self.mode == Mode::Open;
+            }
+            Told::Mic(off, key) => {
+                let changed = off != self.facts.mic_off;
+                (self.facts.mic_off, self.dirty) = (off, true);
+                if key || (changed && self.shown) {
+                    let (note, label) = if off { (Note::MicOff, "Microphone muted") } else { (Note::MicOn, "Microphone on") };
+                    self.toast(now, Toast { note, label: label.into(), value: "Ctrl+Alt+K".into(), ..Default::default() }, 2200);
+                }
+            }
+        }
+    }
+
+    /// The user's own change of the volume: shown at once, and what the system says is left aside for a moment.
+    fn set_volume(&mut self, now: Instant, v: f32) {
+        (self.facts.vol, self.facts.muted, self.dirty) = ((v.clamp(0.0, 1.0) * 100.0).round() / 100.0, false, true);
+        self.vol_until = now + Duration::from_millis(900);
+        self.vol_due = Some(self.facts.vol);
+    }
+
+    /// The volume's bar in the notch: it goes on from where it is.
+    fn show_volume(&mut self, now: Instant) {
+        let f = &self.facts;
+        let (to, value) = if f.muted { (0.0, "Muted".into()) } else { (f.vol, format!("{:.0}%", f.vol * 100.0)) };
+        self.m.level.go(now, to, 0.15, 0.0, OUT);
+        let level = self.m.level.get(now);
+        self.toast(now, Toast { note: Note::Volume, value, level, ..Default::default() }, 1600);
+    }
+
+    /// The held slider follows the mouse.
+    fn slide_to(&mut self, now: Instant, x: f32) {
+        let Some(t) = self.slide else { return };
+        let v = along_slider(t, &self.facts.sound, x);
+        if let Target::App(i) = t {
+            if let Some(a) = self.facts.sound.apps.get_mut(i) {
+                (a.vol, self.dirty) = (v, true);
+                self.app_due = Some((a.pid, v));
+            }
+        } else {
+            self.set_volume(now, v);
         }
     }
 
@@ -762,6 +880,7 @@ impl App {
                     self.lines = lines;
                 }
             }
+            Event::Sound(t) => self.told(Instant::now(), t),
             Event::Glass(g) => {
                 self.glass_asked = false;
                 if let Some(g) = g {
@@ -818,9 +937,13 @@ impl App {
         }
         if now >= self.vol_until {
             if let Some(vol) = v["vol"].as_f64() {
-                let vol = if v["muted"] == true { 0.0 } else { vol as f32 };
-                self.dirty |= vol != self.facts.vol;
-                self.facts.vol = vol;
+                let (vol, muted) = (vol as f32, v["muted"] == true);
+                let changed = self.vol_known && ((vol - self.facts.vol).abs() > 0.004 || muted != self.facts.muted);
+                self.dirty |= vol != self.facts.vol || muted != self.facts.muted;
+                (self.facts.vol, self.facts.muted, self.vol_known) = (vol, muted, true);
+                if changed && !(self.mode == Mode::Open && self.facts.tab == 0) && self.features.bool("hudVolume") {
+                    self.show_volume(now);
+                }
             }
         }
         let px = |k: &str| v["browser"][k].as_i64().unwrap_or(0) as i32;
@@ -942,20 +1065,21 @@ impl App {
             (self.hover, self.out_at) = (true, None);
         } else {
             self.out_at = Some(now);
+            self.slide = None;
             (self.seek, self.down) = (None, None);
         }
     }
 
     fn set_over(&mut self, now: Instant, over: Option<Target>) {
         // the bar stays grown while it is dragged
-        let over = if self.seek.is_some() { Some(Target::Seek) } else { over };
+        let over = if self.seek.is_some() { Some(Target::Seek) } else { self.slide.or(over) };
         if over == self.over {
             return;
         }
         self.over = over;
         let on = over.map(Target::index);
         for (i, a) in self.m.hover.iter_mut().enumerate() {
-            a.go(now, (on == Some(i)) as u8 as f32, 0.18, 0.0, if i == Target::Seek.index() { OUT } else { EASE });
+            a.go(now, (on == Some(i)) as u8 as f32, 0.18, 0.0, if i == Target::Seek.index() || i == Target::Volume.index() || (Target::App(0).index()..Target::Device(0).index()).contains(&i) { OUT } else { EASE });
         }
         self.m.gear.go(now, (over == Some(Target::Settings)) as u8 as f32, 0.5, 0.0, SPRING);
     }
@@ -980,15 +1104,20 @@ impl App {
         let now = Instant::now();
         if m.message == WM_LBUTTONDOWN && self.alarm.is_some() {
             self.stop_alarm();
+            // "Break over": the press starts the next focus (in the page it only stops the alarm)
+            if self.mode == Mode::Toast && self.facts.toast.note == Note::Done && self.facts.toast.stays {
+                self.change(now, |t, len| t.begin(now, timer::Phase::Focus, len));
+            }
         }
         let at = || ((m.lParam.0 & 0xffff) as i16 as f32 / self.place.k, (m.lParam.0 >> 16 & 0xffff) as i16 as f32 / self.place.k);
         match m.message {
-            WM_MOUSEMOVE if self.active => {
+            WM_MOUSEMOVE if self.active || self.slide.is_some() => {
                 let (x, y) = at();
                 if self.seek.is_some() {
                     self.seek = Some(self.along(x));
                     self.dirty = true;
                 }
+                self.slide_to(now, x);
                 let over = self.hit(x, y);
                 self.set_over(now, over);
             }
@@ -998,20 +1127,30 @@ impl App {
                 if let Some(t) = self.down {
                     self.m.press[t.index()].go(now, 1.0, 0.25, 0.0, SPRING);
                 }
+                if matches!(self.down, Some(Target::Volume | Target::App(_))) {
+                    unsafe { SetCapture(self.hwnd) };
+                    self.slide = self.down;
+                    self.slide_to(now, x);
+                }
                 if self.down == Some(Target::Seek) {
                     unsafe { SetCapture(self.hwnd) };
                     self.seek = Some(self.along(x));
                     self.dirty = true;
                 }
             }
-            WM_LBUTTONUP if self.mode == Mode::Toast && self.facts.toast.now => {
+            WM_LBUTTONUP if self.mode == Mode::Toast && self.facts.toast.note == Note::Prayer => {
                 (self.toast_until, self.hover) = (None, false);
             }
             WM_LBUTTONUP => {
                 let (x, y) = at();
                 self.m.press.iter_mut().for_each(|a| a.go(now, 0.0, 0.25, 0.0, SPRING));
                 let down = self.down.take();
-                if let Some(v) = self.seek.take() {
+                if self.slide.take().is_some() {
+                    unsafe {
+                        let _ = ReleaseCapture();
+                    }
+                    self.send_sound(now);
+                } else if let Some(v) = self.seek.take() {
                     unsafe {
                         let _ = ReleaseCapture();
                     }
@@ -1030,15 +1169,23 @@ impl App {
                 v.scroll = if down { (v.scroll + 1).min(v.chips.len() - 3) } else { v.scroll.saturating_sub(1) };
                 self.dirty = true;
             }
+            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == 3 && apps_over(&self.facts.sound, self.cursor().0, self.cursor().1) > 0.0 => {
+                let most = apps_over(&self.facts.sound, self.cursor().0, self.cursor().1);
+                let v = &mut self.facts.sound;
+                // 100 px a notch, as the browser
+                v.scroll = (v.scroll - (m.wParam.0 >> 16) as i16 as f32 / 1.2).clamp(0.0, most);
+                self.dirty = true;
+            }
             WM_MOUSEWHEEL if self.active => {
                 // one notch is 3%
                 let step = ((m.wParam.0 >> 16) as i16 as f32 / 120.0 * 0.03).clamp(-0.05, 0.05);
-                self.facts.vol = ((self.facts.vol + step).clamp(0.0, 1.0) * 100.0).round() / 100.0;
-                self.vol_until = now + Duration::from_millis(900);
-                self.command(format!("vol {:.3}", self.facts.vol));
-                self.dirty = true;
+                self.set_volume(now, self.facts.vol + step);
+                if !(self.mode == Mode::Open && self.facts.tab == 0) && self.features.bool("hudVolume") {
+                    self.show_volume(now);
+                }
             }
             WM_RBUTTONUP => self.menu(),
+            WM_HOTKEY if m.wParam.0 == 3 => self.ask(Ask::Mic),
             WM_HOTKEY => {
                 self.pinned = !self.pinned;
                 self.hover &= self.pinned;
@@ -1048,9 +1195,17 @@ impl App {
                     self.ask_glass(now);
                     self.show_card(now)?;
                 }
-                2 => self.toast(now, Toast { now: true, stays: true, done: false, label: "حان الآن موعد صلاة العشاء".into(), value: "6:24 PM".into() }, 1500),
+                2 => self.toast(now, Toast { note: Note::Prayer, stays: true, level: 0.0, label: "حان الآن موعد صلاة العشاء".into(), value: "6:24 PM".into() }, 1500),
                 10 => {
                     self.change(now, |t, _| t.end = t.end.map(|_| now + Duration::from_millis(m.lParam.0 as u64)));
+                }
+                11 => self.told(now, Told::Mic(m.lParam.0 != 0, true)),
+                // seven made-up apps play
+                13 => self.told(now, Told::Found(self.facts.sound.devices.clone(), (1..8).map(|i| sound::App { pid: i, name: format!("App {i}"), vol: 0.5 }).collect())),
+                // the system says the volume is lParam %
+                12 => {
+                    let line = json!({ "has": self.song.has, "vol": m.lParam.0 as f64 / 100.0, "muted": false });
+                    self.system_line(&line)?;
                 }
                 n => self.select(now, n - 3),
             },
@@ -1097,7 +1252,7 @@ impl App {
                 self.play_lock = Some((self.song.playing, now + Duration::from_millis(1800)));
                 self.take_song();
             }
-            Target::Tab(i) if i < 3 => self.select(now, i),
+            Target::Tab(i) if i < 4 => self.select(now, i),
             Target::Preset(i) => self.change(now, |t, _| t.set(PRESETS[i] as f32, None)),
             Target::Focus => self.change(now, |t, len| t.focus(now, len)),
             Target::Reset => self.change(now, |t, _| *t = Timer::default()),
@@ -1108,6 +1263,17 @@ impl App {
                 self.days.remove(i);
                 timer::save(&self.dir, &self.days);
                 self.show_times();
+            }
+            Target::Pick(i) => {
+                (self.facts.sound.menu, self.dirty) = (Some(i), true);
+                self.ask(Ask::Look);
+            }
+            Target::Device(i) => {
+                if let Some(d) = self.facts.sound.menu.take().and_then(|m| self.facts.sound.devices[m].get(i)) {
+                    let id = d.id.clone();
+                    self.ask(Ask::Default(id));
+                }
+                self.dirty = true;
             }
             Target::Bell => {
                 self.facts.alerts = !self.facts.alerts;
@@ -1132,7 +1298,9 @@ impl App {
     fn select(&mut self, now: Instant, tab: usize) {
         if tab != self.facts.tab {
             (self.facts.tab, self.dirty) = (tab, true);
+            self.facts.sound.menu = None;
             self.m.tab(now, tab);
+            self.sound_at = now - LOOK_EVERY;
             self.show_times();
         }
     }
@@ -1180,11 +1348,16 @@ impl App {
             self.mode = next;
             self.dirty = true;
             self.show_times();
+            // the list closes with the island; the devices are looked at as it opens
+            self.facts.sound.menu = None;
+            if next == Mode::Open {
+                self.sound_at = now - LOOK_EVERY;
+            }
         }
         if next == Mode::Compact && self.facts.timer.notch != timing {
             (self.facts.timer.notch, self.dirty) = (timing, true);
         }
-        self.m.shape(now, next, self.shrinking, self.is_line(), self.song.has, self.card_h, self.facts.toast.now);
+        self.m.shape(now, next, self.shrinking, self.is_line(), self.song.has, self.card_h, self.facts.toast.note == Note::Prayer, if self.facts.mic_off { MARK } else { 0.0 });
     }
 
     fn ask_glass(&mut self, now: Instant) {
@@ -1211,6 +1384,7 @@ impl App {
             return Ok(Due::Later);
         }
         self.take_timer(now);
+        self.facts.toast.level = self.m.level.get(now);
         let shaken = self.shaken.map_or(0.0, |t| shake((now - t).as_secs_f32()));
         if self.shaken.is_some_and(|t| (now - t).as_secs_f32() >= SHAKE) {
             (self.shaken, self.dirty) = (None, true);
@@ -1344,7 +1518,7 @@ impl App {
             look: match self.mode {
                 Mode::Open => Look::Open,
                 Mode::Card => Look::Card,
-                Mode::Toast if self.facts.toast.now => Look::Alert,
+                Mode::Toast if self.facts.toast.note == Note::Prayer => Look::Alert,
                 _ => Look::Closed,
             },
             carded: m.carded.get(now),
@@ -1364,6 +1538,7 @@ impl App {
             wave,
             gear: m.gear.get(now),
             solid: self.recording,
+            mark: self.facts.mic_off && self.mode < Mode::Toast && !self.is_line(),
         }
     }
 
@@ -1458,12 +1633,12 @@ mod tests {
         let mut far = Vec::new();
         for name in ["open", "close", "back"] {
             let mut m = Moves::new();
-            m.shape(t, Mode::Compact, false, false, true, 0.0, false);
+            m.shape(t, Mode::Compact, false, false, true, 0.0, false, 0.0);
             let mut from = t + Duration::from_secs(2);
-            m.shape(from, Mode::Open, false, false, true, 0.0, false);
+            m.shape(from, Mode::Open, false, false, true, 0.0, false, 0.0);
             if name != "open" {
                 from += Duration::from_millis(if name == "close" { 2000 } else { 200 });
-                m.shape(from, Mode::Compact, true, false, true, 0.0, false);
+                m.shape(from, Mode::Compact, true, false, true, 0.0, false, 0.0);
             }
             for row in rows.iter().filter(|r| r[0] == name) {
                 let n: Vec<f32> = row[1..].iter().map(|v| v.parse().unwrap()).collect();

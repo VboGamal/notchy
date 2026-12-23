@@ -12,6 +12,7 @@ mod prayer;
 mod scene;
 mod shots;
 mod song;
+mod sound;
 mod text;
 mod timer;
 

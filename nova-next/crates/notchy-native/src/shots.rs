@@ -1,12 +1,12 @@
 //! The same states as ref/ref.mjs, drawn here, against the page's own pictures.
 use windows::core::Result;
 
-use crate::{blur, card::{self, Card, Kind}, paint::*, prayer::{Row, State, View}, scene::*, timer::{self, Chip, Phase}};
+use crate::{blur, card::{self, Card, Kind}, paint::*, prayer::{Row, State, View}, scene::*, sound, timer::{self, Chip, Phase}};
 
 const K: f32 = 1.25;
 
 fn still(size: (f32, f32, f32)) -> Frame {
-    Frame { cx: 320.0, w: size.0, h: size.1, r: size.2, is_line: false, shadow: 0.0, tint: 0.0, look: Look::Closed, carded: 0.0, edge: 0.0, glow: 0.0, info: Layer::OUT, compact: Layer::OUT, toast: Layer::OUT, card: Layer::OUT, open: Layer::OUT, tabs: tab_looks(0), thumb: (3.0, 86.0), view: 1.0, left: Some(1.0), art: 1.0, art_glow: 1.0, wave: Some(0.0), gear: 0.0, solid: false }
+    Frame { cx: 320.0, w: size.0, h: size.1, r: size.2, is_line: false, shadow: 0.0, tint: 0.0, look: Look::Closed, carded: 0.0, edge: 0.0, glow: 0.0, info: Layer::OUT, compact: Layer::OUT, toast: Layer::OUT, card: Layer::OUT, open: Layer::OUT, tabs: tab_looks(0), thumb: (3.0, 86.0), view: 1.0, left: Some(1.0), art: 1.0, art_glow: 1.0, wave: Some(0.0), gear: 0.0, solid: false, mark: false }
 }
 fn opened(glow: f32) -> Frame {
     Frame { shadow: 1.0, tint: 1.0, look: Look::Open, edge: 1.0, glow, open: Layer::IN, ..still(OPEN) }
@@ -64,7 +64,7 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
     }
     for (name, now, label, value) in [("toast-prayer", true, "حان الآن موعد صلاة العشاء", "6:24 PM"), ("toast-soon", false, "العصر بعد 10 دقائق", "2:43 PM")] {
         let fr = Frame { toast: Layer::IN, look: if now { Look::Alert } else { Look::Closed }, glow: now as u8 as f32, ..still(TOAST) };
-        states.push((name, fr, Facts { toast: Toast { now, label: label.into(), value: value.into(), ..Default::default() }, ..none.clone() }, true));
+        states.push((name, fr, Facts { toast: Toast { note: if now { Note::Prayer } else { Note::Soon }, label: label.into(), value: value.into(), ..Default::default() }, ..none.clone() }, true));
     }
     // the timer: minutes, seconds left, running, phase
     let looks = tab_looks(2);
@@ -89,7 +89,29 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
         states.push((name, Frame { compact: Layer::IN, ..still(COMPACT) }, Facts { timer: timer::View { notch: true, ..v }, ..none.clone() }, true));
     }
     for (name, label, value) in [("toast-done", "Timer Done", ""), ("toast-focus", "Focus 1 done", "Break 5 min")] {
-        states.push((name, Frame { toast: Layer::IN, ..still(TOAST) }, Facts { toast: Toast { done: true, label: label.into(), value: value.into(), ..Default::default() }, ..none.clone() }, true));
+        states.push((name, Frame { toast: Layer::IN, ..still(TOAST) }, Facts { toast: Toast { note: Note::Done, label: label.into(), value: value.into(), ..Default::default() }, ..none.clone() }, true));
+    }
+    // the Sound tab, its lists, the volume in the notch and the microphone muted
+    let looks = tab_looks(3);
+    let devices = |l: [&str; 2]| vec![sound::Device { name: l[0].into(), on: true, ..Default::default() }, sound::Device { name: l[1].into(), ..Default::default() }];
+    let app = |name: &str, vol: f32| sound::App { name: name.into(), vol, ..Default::default() };
+    let view = sound::View { devices: [devices(["Speakers (Realtek(R) Audio)", "Headphones (AirPods Pro)"]), devices(["Microphone Array (Intel Smart Sound Technology for Digital Microphones)", "Headset"])], apps: vec![app("Chrome", 0.8), app("Spotify", 0.35), app("A long app name", 0.0)], ..Default::default() };
+    for (name, sound, quiet) in [
+        ("sound", view.clone(), false),
+        ("sound-out", sound::View { menu: Some(0), ..view.clone() }, false),
+        ("sound-mic", sound::View { menu: Some(1), ..view.clone() }, false),
+        ("sound-many", sound::View { apps: (1..8).map(|i| app(&format!("App {i}"), i as f32 / 7.0)).collect(), ..view.clone() }, false),
+        ("sound-quiet", sound::View { apps: vec![], ..view }, true),
+    ] {
+        let f = Facts { tab: 3, sound, muted: quiet, mic_off: quiet, ..none.clone() };
+        states.push((name, Frame { tabs: looks, thumb: Places::new(&kit, r, &f, &looks).thumb(3), ..opened(0.0) }, f, true));
+    }
+    let wide = |s: (f32, f32, f32)| (s.0 + MARK, s.1, s.2);
+    states.push(("idle-mic", Frame { info: Layer::IN, mark: true, ..still(wide(IDLE)) }, Facts { mic_off: true, ..none.clone() }, true));
+    states.push(("compact-mic", Frame { compact: Layer::IN, mark: true, ..still(wide(COMPACT)) }, Facts { mic_off: true, playing: true, has: true, ..none.clone() }, true));
+    for (name, note, label, value, vol, muted) in [("toast-vol", Note::Volume, "", "80%", 0.8, false), ("toast-vol-low", Note::Volume, "", "20%", 0.2, false), ("toast-vol-mute", Note::Volume, "", "Muted", 0.4, true), ("toast-mic-on", Note::MicOn, "Microphone on", "Ctrl+Alt+K", 0.4, false), ("toast-mic-off", Note::MicOff, "Microphone muted", "Ctrl+Alt+K", 0.4, false)] {
+        let toast = Toast { note, label: label.into(), value: value.into(), level: if muted { 0.0 } else { vol }, ..Default::default() };
+        states.push((name, Frame { toast: Layer::IN, ..still(TOAST) }, Facts { toast, vol, muted, ..none.clone() }, true));
     }
     let mut cards = std::collections::HashMap::new();
     for (kind, short, long) in [(Kind::Ayah, "card-ayah-short", "card-ayah-long"), (Kind::Dhikr, "card-dhikr-short", "card-dhikr-long"), (Kind::Dua, "card-dua-short", "card-dua-long")] {

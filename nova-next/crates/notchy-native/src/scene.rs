@@ -4,13 +4,15 @@
 use windows::{core::Result, Win32::Graphics::Direct2D::ID2D1Bitmap};
 use windows_numerics::{Matrix3x2, Vector2};
 
-use crate::{blur, card, card::Card, paint::*, prayer, timer::{self, Phase}};
+use crate::{blur, card, card::Card, paint::*, prayer, sound, timer::{self, Phase}};
 
 pub const WIN_W: f32 = 640.0;
 pub const WIN_H: f32 = 360.0;
 pub const OPEN: (f32, f32, f32) = (500.0, 260.0, 34.0); // width, height, corner radius
 pub const IDLE: (f32, f32, f32) = (150.0, 30.0, 12.0);
 pub const COMPACT: (f32, f32, f32) = (170.0, 30.0, 12.0);
+/// How much wider the closed notch is with the muted microphone's mark.
+pub const MARK: f32 = 22.0;
 pub const TOAST: (f32, f32, f32) = (340.0, 34.0, 17.0);
 pub const CARD_R: f32 = 30.0;
 pub const LINE: (f32, f32, f32) = (120.0, 4.0, 2.0);
@@ -27,6 +29,7 @@ pub const TINT_OPEN: Rgba = Rgba(16.0, 18.0, 30.0, 0.52);
 pub const TINT_CARD: Rgba = Rgba(10.0, 10.0, 16.0, 0.64);
 const ORANGE: Rgba = Rgba(255.0, 159.0, 10.0, 1.0);
 const RED: Rgba = Rgba(255.0, 107.0, 107.0, 1.0); // focus
+const ALARM: Rgba = Rgba(255.0, 69.0, 58.0, 1.0); // --red
 const GREEN: Rgba = Rgba(48.0, 209.0, 88.0, 1.0);
 const GOLD: Rgba = Rgba(255.0, 212.0, 121.0, 1.0);
 const fn white(a: f32) -> Rgba {
@@ -38,6 +41,9 @@ const fn black(a: f32) -> Rgba {
 
 // the icons (index.html, views/notes.js, views/system-cc.js); circles and rects as paths
 const NOTE: &[&str] = &["M9 18V5l12-2v13", "M9 18a3 3 0 1 1-6 0a3 3 0 1 1 6 0Z", "M21 16a3 3 0 1 1-6 0a3 3 0 1 1 6 0Z"];
+const MIC: &[&str] = &["M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3Z", "M5 10a7 7 0 0 0 14 0M12 17v4"];
+const MIC_OFF: &[&str] = &["M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3Z", "M5 10a7 7 0 0 0 11.5 5.4M19 10a7 7 0 0 1-.6 2.8M12 17v4", "M3 3l18 18"];
+const CHEVRON: &[&str] = &["m6 9 6 6 6-6"];
 const MOON: &[&str] = &["M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"];
 const CLOCK: &[&str] = &["M20 13a8 8 0 1 1-16 0a8 8 0 1 1 16 0Z", "M12 9v4l2 2M10 2h4"];
 const SPEAKER: &[&str] = &["M11 5 6 9H2v6h4l5 4z", "M15.5 8.5a5 5 0 0 1 0 7", "M19 5a10 10 0 0 1 0 14"];
@@ -57,7 +63,7 @@ const BELL: &[&str] = &["M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 
 const BELL_OFF: &[&str] = &["M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0", "M3 3l18 18"];
 const COPY: &[&str] = &["M10.5 8h7a2.5 2.5 0 0 1 2.5 2.5v7a2.5 2.5 0 0 1-2.5 2.5h-7a2.5 2.5 0 0 1-2.5-2.5v-7a2.5 2.5 0 0 1 2.5-2.5Z", "M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"];
 const TICK: &[&str] = &["m5 12.5 4.5 4.5L19 7"];
-const FOCUS: &[&str] = &["M20 13a8 8 0 1 1-16 0a8 8 0 1 1 16 0Z", "M12 9v4M9 2h6"];
+const FOCUS: &[&str] = &["M20 13a8 8 0 1 1-16 0a8 8 0 1 1 16 0Z", "M12 9v4M9 2h6M17.5 6.5 19 5"];
 const RESET: &[&str] = &["M3 12a9 9 0 1 0 3-6.7L3 8", "M3 3v5h5"];
 const PLUS: &[&str] = &["M12 5v14M5 12h14"];
 const CROSS: &[&str] = &["M18 6 6 18M6 6l12 12"];
@@ -140,8 +146,11 @@ pub struct Facts {
     pub dur: f32,
     pub browser: bool,
     pub lyric: Option<String>,
-    /// 0..1; 0 when muted (the sound tab's icon follows it)
     pub vol: f32,
+    pub muted: bool,
+    /// the microphone is muted
+    pub mic_off: bool,
+    pub sound: sound::View,
     /// the open tab, 0 Media .. 6 Clipboard
     pub tab: usize,
     /// None: the times are not known yet
@@ -155,15 +164,29 @@ pub struct Facts {
     pub paused: bool,
 }
 
-/// An alert in the notch: a prayer's at its time (gold) or before it, or the timer's end.
+/// What an alert in the notch is about.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub enum Note {
+    /// a prayer soon
+    #[default]
+    Soon,
+    /// a prayer's time (gold)
+    Prayer,
+    /// the timer's end
+    Done,
+    Volume,
+    MicOff,
+    MicOn,
+}
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Toast {
-    pub now: bool,
-    pub done: bool,
+    pub note: Note,
     /// it stays under the cursor
     pub stays: bool,
     pub label: String,
     pub value: String,
+    /// the volume's bar, on its way
+    pub level: f32,
 }
 
 /// A tab button on its way: the gap, the name's room and its opacity, and its colour.
@@ -188,12 +211,17 @@ pub enum Look {
 }
 
 /// Under the mouse, 0..1 each (they fade as in the page).
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Touch {
     pub hover: [f32; TARGETS],
     pub press: [f32; TARGETS],
 }
-pub const TARGETS: usize = 32;
+impl Default for Touch {
+    fn default() -> Self {
+        Self { hover: [0.0; TARGETS], press: [0.0; TARGETS] }
+    }
+}
+pub const TARGETS: usize = 52;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
     Tab(usize), // 0 Media .. 6 Clipboard
@@ -215,6 +243,13 @@ pub enum Target {
     Add,
     /// one of the user's own days
     Drop(usize),
+    Volume,
+    /// the button that opens a list: 0 speakers, 1 microphones
+    Pick(usize),
+    /// an app's volume
+    App(usize),
+    /// a device in the open list
+    Device(usize),
 }
 impl Target {
     pub fn index(self) -> usize {
@@ -238,6 +273,10 @@ impl Target {
             Target::Add => 25,
             // no more than four are in sight at once
             Target::Drop(i) => 26 + i % 6,
+            Target::Volume => 32,
+            Target::Pick(i) => 33 + i,
+            Target::App(i) => 35 + i % 8,
+            Target::Device(i) => 43 + i % 8,
         }
     }
 }
@@ -291,6 +330,8 @@ pub struct Frame {
     pub gear: f32,
     /// a screen recorder runs: the solid look
     pub solid: bool,
+    /// the muted microphone's mark is on the notch
+    pub mark: bool,
 }
 
 impl Frame {
@@ -432,6 +473,9 @@ impl Places {
             let r = Rect::new(self.art.x - 16.0, 0.0, OPEN.0, OPEN.1);
             return timer_hit(&self.presets, r, &f.timer, x, y);
         }
+        if f.tab == 3 {
+            return sound_hit(Rect::new(self.art.x - 16.0, 0.0, OPEN.0, OPEN.1), &f.sound, x, y);
+        }
         if !f.has {
             return None;
         }
@@ -485,6 +529,89 @@ fn timer_hit(parts: &[(Target, Rect)], r: Rect, v: &timer::View, x: f32, y: f32)
     let (row, chips) = days_row(r, v);
     let (chip, _) = v.chips.iter().zip(chips).find(|(_, b)| row.has(x, y) && drop_button(*b).has(x, y))?;
     chip.own.map(Target::Drop)
+}
+
+/// A list's scrollbar: 6 px, cut to whole device pixels at 125%.
+const BAR: f32 = 5.6;
+/// The cards of the Sound tab: the speakers', the microphone's under it, and the apps'.
+fn sound_cards(r: Rect) -> [Rect; 3] {
+    let (x, h) = (r.x + 16.0, (r.h - 70.0).max(30.0));
+    let half = (h - 10.0) / 2.0;
+    [Rect::new(x, 54.0, 229.0, half), Rect::new(x, 64.0 + half, 229.0, half), Rect::new(x + 239.0, 54.0, 229.0, h)]
+}
+fn pick_button(cards: &[Rect; 3], i: usize) -> Rect {
+    Rect::new(cards[i].x + 12.0, cards[i].center().1 - [2.8, 1.8][i], 205.0, 33.6)
+}
+/// left, middle, width
+fn volume_line(cards: &[Rect; 3]) -> (f32, f32, f32) {
+    (cards[0].x + 41.0, cards[0].center().1 - 21.79, 124.0)
+}
+/// The apps' own box, and how much further down they go than it.
+fn apps_box(card: Rect, n: usize) -> (Rect, f32) {
+    let b = Rect::new(card.x + 14.0, card.y + 38.0, 201.0, (card.h - 50.0).max(0.0));
+    (b, (n as f32 * 30.0 - 12.0 - b.h).max(0.0))
+}
+fn still_cards() -> [Rect; 3] {
+    sound_cards(Rect::new((WIN_W - OPEN.0) / 2.0, 0.0, OPEN.0, OPEN.1))
+}
+/// How far the apps can be scrolled, when the mouse is over them.
+pub fn apps_over(v: &sound::View, x: f32, y: f32) -> f32 {
+    let card = still_cards()[2];
+    if card.has(x, y) { apps_box(card, v.apps.len()).1 } else { 0.0 }
+}
+fn app_line(b: Rect, over: f32, scroll: f32, i: usize) -> (f32, f32, f32) {
+    (b.x + 72.0, b.y + 9.0 + i as f32 * 30.0 - scroll, if over > 0.0 { 83.0 - BAR } else { 83.0 })
+}
+fn device_row(cards: &[Rect; 3], i: usize) -> Rect {
+    Rect::new(cards[0].x + 6.0, cards[0].y + 6.0 + i as f32 * 33.6, 217.0, 33.6)
+}
+fn sound_hit(r: Rect, v: &sound::View, x: f32, y: f32) -> Option<Target> {
+    let cards = sound_cards(r);
+    let on = |(lx, ly, w): (f32, f32, f32)| Rect::new(lx, ly - 9.0, w, 18.0).has(x, y);
+    let (b, over) = apps_box(cards[2], v.apps.len());
+    if b.has(x, y) {
+        return (0..v.apps.len()).find(|i| on(app_line(b, over, v.scroll, *i))).map(Target::App);
+    }
+    if let Some(m) = v.menu {
+        return (0..v.devices[m].len()).find(|i| device_row(&cards, *i).has(x, y)).map(Target::Device);
+    }
+    if on(volume_line(&cards)) {
+        return Some(Target::Volume);
+    }
+    (0..2).find(|i| pick_button(&cards, *i).has(x, y)).map(Target::Pick)
+}
+/// Where on a slider of the Sound tab `x` is, 0..1.
+pub fn along_slider(t: Target, v: &sound::View, x: f32) -> f32 {
+    let cards = still_cards();
+    let (b, over) = apps_box(cards[2], v.apps.len());
+    let (left, _, w) = if let Target::App(i) = t { app_line(b, over, v.scroll, i) } else { volume_line(&cards) };
+    ((x - left) / w).clamp(0.0, 1.0)
+}
+
+/// A frosted card inside the island.
+fn panel(kit: &Kit, s: &Surface, b: Rect, r: f32) -> Result<()> {
+    s.shadow(kit, b, r, false, Shadow { y: 6.0, blur: 18.0, spread: 0.0, color: Rgba(6.0, 8.0, 24.0, 0.22) })?;
+    s.linear(b, r, b, 180.0, &[(0.0, white(0.13)), (1.0, white(0.06))])?;
+    s.push_clip(kit, b, r)?;
+    s.ring(kit, b.inset(-4.0), r + 4.0, Rect { y: b.y + 1.0, ..b }, r, white(0.26))?;
+    s.pop();
+    s.ring(kit, b, r, b.inset(1.0), r - 1.0, white(0.12))
+}
+
+/// A slider's line, from `x` along `w` with its middle at `y`; it grows a knob under the mouse.
+fn slider(kit: &Kit, s: &Surface, (x, y, w): (f32, f32, f32), v: f32, h: f32) -> Result<()> {
+    let th = 5.0 + 3.0 * h;
+    s.fill(s.snap_rect(Rect::new(x, y - th / 2.0, w, th)), 3.0, white(0.18))?;
+    let fw = w * v.clamp(0.0, 1.0);
+    if fw > 0.0 {
+        s.fill(s.snap_rect(Rect::new(x, y - th / 2.0, fw, th)), 3.0, MINT)?;
+    }
+    if h > 0.0 {
+        let knob = Rect::new(x + fw - 6.0 * h, y - 6.0 * h, 12.0 * h, 12.0 * h);
+        s.shadow(kit, knob, 6.0 * h, false, Shadow { y: h, blur: 4.0 * h, spread: 0.0, color: black(0.4) })?;
+        s.fill(knob, 6.0 * h, MINT)?;
+    }
+    Ok(())
 }
 
 fn phase_color(p: Option<Phase>) -> Rgba {
@@ -573,7 +700,7 @@ impl Scene {
     /// What a running timer changes in a still picture.
     pub fn timer_box(&self, fr: &Frame) -> Rect {
         let r = fr.rect();
-        if fr.open == Layer::IN { Rect::new(r.x + 16.0, 85.0, 129.0, 129.0) } else { Rect::new(r.x + 100.0, 4.0, 60.0, 22.0) }
+        if fr.open == Layer::IN { Rect::new(r.x + 16.0, 85.0, 129.0, 129.0) } else { Rect::new(r.x + r.w - 70.0, 4.0, 60.0, 22.0) }
     }
 
     /// The picture, or only what is in the box only of it.
@@ -589,7 +716,7 @@ impl Scene {
         }
         self.shadows(kit, s, sr, shape, fr)?;
         if fr.is_line {
-            s.fill(shape, fr.r, MINT.alpha(0.95))?;
+            s.fill(shape, fr.r, if f.mic_off { ALARM } else { MINT.alpha(0.95) })?;
         } else {
             self.surface(kit, s, sr, shape, fr)?;
         }
@@ -638,6 +765,9 @@ impl Scene {
             s.transform(&about(cx, cy, layer.scale, layer.scale));
             s.image(&b, Rect::new(0.0, 0.0, (w * step) as f32 / s.k, (h * step) as f32 / s.k), layer.opacity);
             s.transform(&Matrix3x2::identity());
+        }
+        if fr.mark {
+            s.icon(kit, MIC_OFF, Rect::new(s.snap(r.x + 11.9), s.snap(r.y + r.h / 2.0) - 7.5, 15.0, 15.0), Some(2.2), ALARM)?;
         }
         s.pop();
         if only.is_some() {
@@ -710,6 +840,8 @@ impl Scene {
 
     #[allow(clippy::too_many_arguments)]
     fn layer(&mut self, kit: &Kit, s: &Surface, which: usize, r: Rect, fr: &Frame, f: &Facts, t: &Touch) -> Result<()> {
+        // the closed notch's words make room for the mark
+        let r = if f.mic_off && which < 2 { Rect { x: r.x + 24.0, w: r.w - 24.0, ..r } } else { r };
         match which {
             0 => {
                 let font = Font { size: 13.0, ..TIME };
@@ -717,7 +849,7 @@ impl Scene {
                 s.text(kit, &f.time, font, r.x + (r.w - w) / 2.0, r.y + (r.h - kit.line(font)) / 2.0, 0.0, 1000.0, false, WHITE)
             }
             1 => self.compact(kit, s, r, fr, f),
-            2 => self.toast(kit, s, r, &f.toast),
+            2 => self.toast(kit, s, r, f),
             3 => self.reminder(kit, s, r, fr, f, t),
             _ => self.open(kit, s, r, fr, f, t),
         }
@@ -777,8 +909,7 @@ impl Scene {
         let th = Rect { x: th.x + fr.thumb.0, ..th };
         s.shadow(kit, th, 11.0, false, Shadow { y: 2.0, blur: 8.0, spread: 0.0, color: black(0.25) })?;
         s.fill(th, 11.0, white(0.92))?;
-        let speaker = if f.vol <= 0.0 { SPEAKER_MUTE } else if f.vol < 0.4 { SPEAKER_LOW } else { SPEAKER };
-        for (i, icon) in [NOTE, MOON, CLOCK, speaker, PULSE, PAGE, CLIP].into_iter().enumerate() {
+        for (i, icon) in [NOTE, MOON, CLOCK, SPEAKER, PULSE, PAGE, CLIP].into_iter().enumerate() {
             let b = p.tabs[i];
             let l = fr.tabs[i];
             let c = SOFT.mix(WHITE, t.hover[i] * (1.0 - l.ink)).mix(INK, l.ink);
@@ -827,6 +958,9 @@ impl Scene {
         if f.tab == 2 {
             return self.timer(kit, s, r, p, &f.timer, t);
         }
+        if f.tab == 3 {
+            return self.sound(kit, s, r, f, t);
+        }
         if !f.has {
             return self.empty(kit, s, r);
         }
@@ -867,18 +1001,7 @@ impl Scene {
             s.text(kit, &fmt(f.pos), DIGITS, bx, ty, 0.0, 1000.0, false, DIM)?;
             let left = format!("-{}", fmt(f.dur - f.pos));
             s.text(kit, &left, DIGITS, b.x + b.w + 44.0 - kit.measure(&left, DIGITS), ty, 0.0, 1000.0, false, DIM)?;
-            let h = t.hover[Target::Seek.index()];
-            let th = 5.0 + 3.0 * h;
-            let track = s.snap_rect(Rect::new(b.x, y + 9.0 - th / 2.0, b.w, th));
-            s.fill(track, 3.0, white(0.18))?;
-            let fw = b.w * (f.pos / f.dur).clamp(0.0, 1.0);
-            s.fill(s.snap_rect(Rect::new(b.x, y + 9.0 - th / 2.0, fw, th)), 3.0, MINT)?;
-            if h > 0.0 {
-                let (kx, ky) = (b.x + fw, y + 9.0);
-                let knob = Rect::new(kx - 6.0 * h, ky - 6.0 * h, 12.0 * h, 12.0 * h);
-                s.shadow(kit, knob, 6.0 * h, false, Shadow { y: h, blur: 4.0 * h, spread: 0.0, color: black(0.4) })?;
-                s.fill(knob, 6.0 * h, MINT)?;
-            }
+            slider(kit, s, (b.x, y + 9.0, b.w), f.pos / f.dur, t.hover[Target::Seek.index()])?;
         }
 
         // the buttons
@@ -1067,12 +1190,7 @@ impl Scene {
         s.push_box(row);
         for (chip, b) in v.chips.iter().zip(chips).filter(|(_, b)| b.x < row.x + row.w && b.x + b.w > row.x) {
             let box_ = s.snap_rect(b);
-            s.shadow(kit, box_, 13.0, false, Shadow { y: 6.0, blur: 18.0, spread: 0.0, color: Rgba(6.0, 8.0, 24.0, 0.22) })?;
-            s.linear(box_, 13.0, box_, 180.0, &[(0.0, white(0.13)), (1.0, white(0.06))])?;
-            s.push_clip(kit, box_, 13.0)?;
-            s.ring(kit, box_.inset(-4.0), 17.0, Rect { y: box_.y + 1.0, ..box_ }, 13.0, white(0.26))?;
-            s.pop();
-            s.ring(kit, box_, 13.0, box_.inset(1.0), 12.0, white(0.12))?;
+            panel(kit, s, box_, 13.0)?;
             let (name, f) = (&chip.name, font(12.0, 500));
             if rtl(name) {
                 // the page lays it out from the left: what doesn't fit is lost from its start
@@ -1101,13 +1219,114 @@ impl Scene {
         Ok(())
     }
 
+    fn sound(&self, kit: &Kit, s: &Surface, r: Rect, f: &Facts, t: &Touch) -> Result<()> {
+        let (v, cards) = (&f.sound, sound_cards(r));
+        for c in cards {
+            panel(kit, s, s.snap_rect(c), 16.0)?;
+        }
+        let plain = font(13.0, 400);
+        let bold = font(13.0, 500);
+        let digits = Font { tabular: true, ..bold };
+        // the speakers: how loud, and which
+        let line = volume_line(&cards);
+        s.icon(kit, SPEAKER_LOW, Rect::new(cards[0].x + 12.0, line.1 - 8.5, 17.0, 17.0), S, SOFT)?;
+        slider(kit, s, line, f.vol, t.hover[Target::Volume.index()])?;
+        let loud = if f.muted { "Muted".into() } else { format!("{:.0}%", f.vol * 100.0) };
+        self.to_right(kit, s, &loud, digits, cards[0].x + 217.0, line.1 - 8.8, 0.0, WHITE)?;
+        // the microphone
+        let y = cards[1].center().1 - 21.8;
+        s.icon(kit, MIC, Rect::new(cards[1].x + 12.0, y - 8.5, 17.0, 17.0), S, SOFT)?;
+        let (key, small) = ("Ctrl + Alt + K", font(12.0, 400));
+        let kw = kit.measure(key, small);
+        s.fill(s.snap_rect(Rect::new(cards[1].x + 201.0 - kw, y - 10.0, kw + 16.0, 20.0)), 6.0, FILL_1)?;
+        s.text(kit, key, small, cards[1].x + 209.0 - kw, y - 8.0, 0.0, 1000.0, false, SOFT)?;
+        s.text(kit, if f.mic_off { "Mic muted" } else { "Mic on" }, plain, cards[1].x + 41.0, y - 8.8, 0.0, 148.0 - kw, false, if f.mic_off { Rgba(255.0, 107.0, 97.0, 1.0) } else { WHITE })?;
+        for (i, label) in ["Plays on", "Uses"].into_iter().enumerate() {
+            let b = pick_button(&cards, i);
+            s.fill(s.snap_rect(b), 12.0, black(0.18 + 0.08 * t.hover[Target::Pick(i).index()]))?;
+            s.text(kit, label, plain, b.x + 12.0, b.y + 8.0, 0.0, 1000.0, false, DIM)?;
+            let x = b.x + 20.0 + kit.measure(label, plain);
+            let now = v.devices[i].iter().find(|d| d.on).map_or(if v.devices[i].is_empty() { "…" } else { "None" }, |d| &d.name);
+            s.text(kit, now, bold, x, b.y + 8.0, 0.0, b.x + 172.0 - x, false, WHITE)?;
+            s.icon(kit, CHEVRON, Rect::new(b.x + 180.0, b.y + 10.3, 13.0, 13.0), S, SOFT)?;
+        }
+        // each app's own volume
+        s.text(kit, "Apps", font(12.0, 500), cards[2].x + 14.0, cards[2].y + 12.0, 0.0, 1000.0, false, SOFT)?;
+        let (b, over) = apps_box(cards[2], v.apps.len());
+        s.push_box(b);
+        if v.apps.is_empty() {
+            s.text(kit, "No app is playing sound now", plain, b.x + 10.0, b.y + 8.0, 0.0, 1000.0, false, DIM)?;
+        }
+        for (i, a) in v.apps.iter().enumerate() {
+            let line = app_line(b, over, v.scroll, i);
+            if line.1 < b.y - 9.0 || line.1 > b.y + b.h + 9.0 {
+                continue;
+            }
+            s.text(kit, &a.name, plain, b.x, line.1 - 8.8, 0.0, 64.0, false, WHITE)?;
+            slider(kit, s, line, a.vol, t.hover[Target::App(i).index()])?;
+            self.to_right(kit, s, &format!("{:.0}%", a.vol * 100.0), digits, line.0 + line.2 + 44.0, line.1 - 8.8, 0.0, WHITE)?;
+        }
+        if over > 0.0 {
+            let h = b.h * b.h / (b.h + over);
+            s.fill(s.snap_rect(Rect::new(b.x + b.w - BAR, b.y + (b.h - h) * v.scroll / over, BAR, h)), 3.0, white(0.18))?;
+        }
+        s.pop_box();
+
+        // the open list, over both cards on the left
+        let Some(m) = v.menu else { return Ok(()) };
+        let all = s.snap_rect(Rect::new(cards[0].x, cards[0].y, 229.0, cards[2].h));
+        s.shadow(kit, all, 14.0, false, Shadow { y: 12.0, blur: 30.0, spread: 0.0, color: black(0.35) })?;
+        s.fill(all, 14.0, Rgba(30.0, 32.0, 46.0, 0.985))?;
+        s.ring(kit, all, 14.0, all.inset(1.0), 13.0, white(0.14))?;
+        if v.devices[m].is_empty() {
+            return s.text(kit, "No devices", plain, all.x + 16.0, all.y + 14.0, 0.0, 1000.0, false, DIM);
+        }
+        // shortcut: more than five devices are cut off at the card's end, make it scroll if anyone has them
+        s.push_box(Rect::new(cards[0].x, cards[0].y, 229.0, cards[2].h).inset(6.0));
+        for (i, d) in v.devices[m].iter().enumerate() {
+            let b = device_row(&cards, i);
+            s.fill(s.snap_rect(b), 9.0, white(if d.on { 0.12 } else { 0.08 * t.hover[Target::Device(i).index()] }))?;
+            s.text(kit, &d.name, plain, b.x + 10.0, b.y + 8.0, 0.0, 173.0, false, WHITE)?;
+            let dot = s.snap_rect(Rect::new(b.x + 193.0, b.y + 9.8, 14.0, 14.0));
+            if d.on {
+                s.ring(kit, dot.inset(-3.0), 10.0, dot, 7.0, Rgba(140.0, 200.0, 255.0, 0.25))?;
+                s.fill(dot, 7.0, MINT)?;
+            } else {
+                s.ring(kit, dot, 7.0, dot.inset(1.5), 5.5, DIM)?;
+            }
+        }
+        s.pop_box();
+        Ok(())
+    }
+
     /// An alert in the notch.
-    fn toast(&self, kit: &Kit, s: &Surface, r: Rect, t: &Toast) -> Result<()> {
-        let f = Font { size: 13.0, ..TIME };
-        let y = r.y + (r.h - kit.line(f)) / 2.0;
-        s.icon(kit, if t.done { BELL } else { MOON }, Rect::new(r.x + 14.0, r.y + r.h / 2.0 - 8.5, 17.0, 17.0), S, if t.done { ORANGE } else { GOLD })?;
-        self.to_right(kit, s, &t.label, f, r.x + 38.0 + kit.measure(&t.label, f), y, 0.0, if t.done { ORANGE } else if t.now { GOLD } else { WHITE })?;
-        self.to_right(kit, s, &t.value, f, r.x + r.w - 14.0, y, 0.0, WHITE)
+    fn toast(&self, kit: &Kit, s: &Surface, r: Rect, f: &Facts) -> Result<()> {
+        let (t, face) = (&f.toast, Font { size: 13.0, ..TIME });
+        let y = r.y + (r.h - kit.line(face)) / 2.0;
+        let (icon, tint, ink) = match t.note {
+            Note::Soon => (MOON, GOLD, WHITE),
+            Note::Prayer => (MOON, GOLD, GOLD),
+            Note::Done => (BELL, ORANGE, ORANGE),
+            Note::MicOff => (MIC, ALARM, WHITE),
+            Note::MicOn => (MIC, GREEN, WHITE),
+            Note::Volume => (if f.muted || f.vol <= 0.0 { SPEAKER_MUTE } else if f.vol < 0.4 { SPEAKER_LOW } else { SPEAKER }, WHITE, WHITE),
+        };
+        s.icon(kit, icon, Rect::new(r.x + 14.0, r.y + r.h / 2.0 - 8.5, 17.0, 17.0), S, tint)?;
+        if t.note == Note::Volume {
+            let b = s.snap_rect(Rect::new(r.x + 35.0, r.y + r.h / 2.0 - 3.0, 190.0, 6.0));
+            s.fill(b, 3.0, white(0.18))?;
+            if t.level > 0.0 {
+                s.fill(s.snap_rect(Rect { w: b.w * t.level, ..b }), 3.0, MINT)?;
+            }
+            let x = r.x + 229.0 + (34.0 - kit.measure(&t.value, face)).max(0.0);
+            return s.text(kit, &t.value, face, x, y, 0.0, 1000.0, false, WHITE);
+        }
+        self.to_right(kit, s, &t.label, face, r.x + 38.0 + kit.measure(&t.label, face), y, 0.0, ink)?;
+        if matches!(t.note, Note::MicOff | Note::MicOn) {
+            let small = Font { size: 12.0, weight: 500, ..face };
+            return self.to_right(kit, s, &t.value, small, r.x + r.w - 14.0, r.y + (r.h - kit.line(small)) / 2.0, 0.0, DIM);
+        }
+        self.to_right(kit, s, &t.value, face, r.x + r.w - 14.0, y, 0.0, WHITE)
     }
 
     /// The card's own buttons, for drawing and for the mouse.
