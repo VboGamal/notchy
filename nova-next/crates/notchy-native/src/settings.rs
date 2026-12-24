@@ -18,6 +18,8 @@ use windows::{
     },
 };
 
+use crate::matches::{self, Follow};
+
 pub const CLASS: PCWSTR = w!("NotchyNativeSettings");
 /// To the island: 0 read the settings again, 1 show a reminder now, 2 show it, 3 hide it, 4 back to its own place, 5 on the side, 6 off it, 7 the widgets changed.
 pub const TELL: u32 = WM_APP + 4;
@@ -52,6 +54,14 @@ impl Settings {
     fn changed(&self) {
         self.tell(0);
         say("features", self.features.get());
+    }
+    /// Answers the page when `f` is done, on a thread of its own.
+    fn later(&self, id: Option<u64>, f: impl FnOnce() -> Value + Send + 'static) {
+        let (later, hwnd) = (self.later.clone(), self.hwnd.0 as isize);
+        std::thread::spawn(move || {
+            let _ = later.send((id.unwrap_or(0), f()));
+            let _ = unsafe { PostMessageW(Some(HWND(hwnd as *mut _)), ANSWER, WPARAM(0), LPARAM(0)) };
+        });
     }
     /// The page's messages (prefs/preload.js); None when the answer comes later.
     fn handle(&mut self, channel: &str, args: &[Value], id: Option<u64>) -> Option<Value> {
@@ -125,11 +135,28 @@ impl Settings {
                 self.tell(0);
             }
             "loc-search" => {
-                let (place, later, hwnd) = (self.place.clone(), self.later.clone(), self.hwnd.0 as isize);
-                std::thread::spawn(move || {
-                    let found = place.search_city(arg.as_str().unwrap_or("")).unwrap_or(Value::Null);
-                    let _ = later.send((id.unwrap_or(0), found));
-                    let _ = unsafe { PostMessageW(Some(HWND(hwnd as *mut _)), ANSWER, WPARAM(0), LPARAM(0)) };
+                let place = self.place.clone();
+                self.later(id, move || place.search_city(arg.as_str().unwrap_or("")).unwrap_or(Value::Null));
+                return None;
+            }
+            "matches-get" => return Some(Follow::load(&Store::new(self.dir.clone())).page()),
+            "matches-set" => {
+                let store = Store::new(self.dir.clone());
+                let f = Follow::load(&store).with(&arg);
+                f.save(&store);
+                self.tell(0);
+                return Some(f.page());
+            }
+            "team-search" => {
+                self.later(id, move || json!(matches::search(arg.as_str().unwrap_or(""))));
+                return None;
+            }
+            // the page may only show pictures it is handed
+            "match-pictures" => {
+                self.later(id, move || {
+                    let ids: Vec<String> = arg["ids"].as_array().into_iter().flatten().filter_map(|v| Some(v.as_str()?.into())).take(20).collect();
+                    let l = matches::pictures(arg["leagues"] == true, &ids);
+                    l.into_iter().map(|(id, b)| (id, json!(format!("data:image/png;base64,{}", nova_sys::media::base64(&b))))).collect::<serde_json::Map<_, _>>().into()
                 });
                 return None;
             }
@@ -212,6 +239,8 @@ pub fn web_folder() -> String {
 }
 
 pub fn run(island: isize, dir: PathBuf) -> Result<(), String> {
+    // a test run: nothing on the screen
+    let away = std::env::var_os("NT_PICTURES").is_some();
     let e = |e: windows::core::Error| e.to_string();
     let hwnd = unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -222,7 +251,7 @@ pub fn run(island: isize, dir: PathBuf) -> Result<(), String> {
         let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut _ as *mut _), Default::default());
         let k = GetDpiForSystem() as f32 / 96.0;
         let (w, h) = ((760.0 * k) as i32, (560.0 * k) as i32);
-        CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, w!("Notchy Settings"), WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_SYSMENU | WS_CAPTION, (work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2, w, h, None, None, Some(inst), None).map_err(e)?
+        CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, w!("Notchy Settings"), WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_SYSMENU | WS_CAPTION, if away { -4000 } else { (work.left + work.right - w) / 2 }, (work.top + work.bottom - h) / 2, w, h, None, None, Some(inst), None).map_err(e)?
     };
     let _ = crate::FOLDER.set(dir.clone());
     crate::adhan::apply();
@@ -271,8 +300,10 @@ pub fn run(island: isize, dir: PathBuf) -> Result<(), String> {
     drop(page);
     let mut msg = MSG::default();
     unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = SetForegroundWindow(hwnd);
+        let _ = ShowWindow(hwnd, if away { SW_SHOWNOACTIVATE } else { SW_SHOW });
+        if !away {
+            let _ = SetForegroundWindow(hwnd);
+        }
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             while let Ok((id, v)) = answers.try_recv() {
                 if id == CALENDAR {

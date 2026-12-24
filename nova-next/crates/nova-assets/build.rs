@@ -439,6 +439,39 @@ const PATCHES: &[(&str, &str, &str)] = &[
     ("prefs/prefs.js", "const GLASS_THEMES = ['original', 'outline', 'snow'];", "const GLASS_THEMES = ['liquid', 'original', 'outline', 'snow'];"),
     // my version, Notchy: no Nova name, pages or links in Settings (pages/prefs/notchy-text.js)
     ("prefs/index.html", "  <script src=\"update-check.js\"></script>\n", "  <script src=\"update-check.js\"></script>\n  <script src=\"notchy-text.js\"></script>\n"),
+    // my version: Settings › Matches, the team and the leagues to follow (pages/prefs/matches.js)
+    ("prefs/index.html", r##"      <a href="#alerts" data-page="alerts">"##, r##"      <a href="#matches" data-page="matches"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="m12 7 4.5 3.3-1.7 5.2H9.2l-1.7-5.2zM12 7V2.6M16.5 10.3l4.4-1.4M14.8 15.5l2.8 4.2M9.2 15.5l-2.8 4.2M7.5 10.3 3.1 8.9"/></svg>Matches</a>
+      <a href="#alerts" data-page="alerts">"##),
+    ("prefs/index.html", r##"      <!-- ALERTS & PRIVACY -->
+"##, r##"      <section id="matches" class="page">
+        <h1>Matches</h1>
+        <div class="group">
+          <div class="card">
+            <label class="row"><b>Follow matches</b><input type="checkbox" class="sw" id="mt-on"></label>
+            <div class="row mt-more"><img id="mt-pic" width="28" height="28" alt=""><div class="txt mt-team"><b id="mt-name" data-no-i18n></b><small>Your team</small></div><button class="btn" id="mt-change">Change</button></div>
+            <div class="row field" id="mt-find" hidden><input type="text" id="mt-q" placeholder="Club or national team, in English" spellcheck="false" autocomplete="off" maxlength="60"><button class="btn" id="mt-go">Search</button></div>
+            <div class="loc-results" id="mt-results" hidden></div>
+          </div>
+        </div>
+        <div class="group mt-more">
+          <h2>Leagues</h2>
+          <div class="chips" id="mt-leagues"></div>
+        </div>
+      </section>
+
+      <!-- ALERTS & PRIVACY -->
+"##),
+    ("prefs/index.html", r##"  <script src="adhan.js"></script>
+"##, r##"  <script src="adhan.js"></script>
+  <script src="matches.js"></script>
+"##),
+    ("prefs/preload.js", r##"  adhan: () => ipcRenderer.invoke('adhan-get'),
+"##, r##"  adhan: () => ipcRenderer.invoke('adhan-get'),
+  matches: () => ipcRenderer.invoke('matches-get'),
+  setMatches: (v) => ipcRenderer.invoke('matches-set', v),
+  searchTeam: (q) => ipcRenderer.invoke('team-search', q),
+  matchPictures: (leagues, ids) => ipcRenderer.invoke('match-pictures', { leagues, ids }),
+"##),
     // my version, named Notchy
     ("index.html", "  <title>Nova Island</title>\n", "  <title>Notchy</title>\n"),
     ("prefs/index.html", "<title>Nova Island Settings</title>", "<title>Notchy Settings</title>"),

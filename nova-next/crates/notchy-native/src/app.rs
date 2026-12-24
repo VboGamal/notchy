@@ -924,6 +924,7 @@ impl App {
         }
         prayer::H24.store(self.features.bool("clock24"), std::sync::atomic::Ordering::Relaxed);
         self.facts.time = clock();
+        self.matches.follow(matches::Follow::load(&Store::new(self.dir.clone())));
         // the place too: saved by that process, told to this one's weather
         let place = Store::new(self.dir.clone()).load("location.json").unwrap_or(Value::Null);
         let was = self.weather.location_info();
