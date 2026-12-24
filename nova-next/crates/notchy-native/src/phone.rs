@@ -1,5 +1,6 @@
-//! Photos, files and text from the phone's browser, over the home's own network: one small page at
-//! an address only the QR code tells, served while it is asked for and to the first phone alone.
+//! Photos, files and text from the phone's browser, and files to it, over the home's own network: one
+//! small page at an address only the QR code tells, served while it is asked for and to the first
+//! phone alone. Of this computer it gives the files that were chosen and no others.
 // shortcut: plain http, so whoever listens in on the same Wi-Fi could read it; a browser takes no
 // certificate made at home without a warning
 use std::{
@@ -11,7 +12,7 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
         Arc, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use windows::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
@@ -22,16 +23,35 @@ const PAGE: &str = include_str!("phone.html");
 const AT_ONCE: usize = 8;
 const MAX_HEAD: u64 = 16 << 10;
 const MAX_TEXT: u64 = 1 << 20;
+/// the page asks for the list every 3 s while it is looked at
+const LIVE: Duration = Duration::from_secs(10);
 
 pub enum News {
     /// the phone opened the page
     Joined,
     Text(String),
     File(PathBuf, u64),
+    /// the phone has the whole of a file from here
+    Took,
+}
+
+struct One<T> {
+    key: String,
+    dir: PathBuf,
+    owner: Mutex<Option<IpAddr>>,
+    out: Arc<Out>,
+    tell: T,
+}
+/// What the phone may take, and when its page last asked.
+#[derive(Default)]
+struct Out {
+    files: Mutex<Vec<PathBuf>>,
+    asked: Mutex<Option<Instant>>,
 }
 
 pub struct Server {
     pub url: String,
+    out: Arc<Out>,
     at: SocketAddr,
     stop: Arc<AtomicBool>,
     busy: Arc<AtomicUsize>,
@@ -46,7 +66,8 @@ impl Server {
         let at = ears.local_addr()?;
         let (stop, busy) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
         let (told, count, url) = (stop.clone(), busy.clone(), format!("http://{at}/{key}"));
-        let one = Arc::new((key, dir, Mutex::new(None), tell));
+        let out = Arc::new(Out::default());
+        let one = Arc::new(One { key, dir, owner: Mutex::new(None), out: out.clone(), tell });
         std::thread::spawn(move || {
             for c in ears.incoming() {
                 if told.load(SeqCst) {
@@ -59,12 +80,23 @@ impl Server {
                 count.fetch_add(1, SeqCst);
                 let (one, count) = (one.clone(), count.clone());
                 std::thread::spawn(move || {
-                    let _ = serve(&c, &one.0, &one.1, &one.2, &one.3);
+                    let _ = serve(&c, &one);
                     count.fetch_sub(1, SeqCst);
                 });
             }
         });
-        Ok(Server { url, at, stop, busy })
+        Ok(Server { url, out, at, stop, busy })
+    }
+    /// Files for the phone, after those already there.
+    pub fn give(&self, files: Vec<PathBuf>) {
+        self.out.files.lock().unwrap().extend(files);
+    }
+    pub fn giving(&self) -> usize {
+        self.out.files.lock().unwrap().len()
+    }
+    /// The page is open on the phone now.
+    pub fn live(&self) -> bool {
+        self.out.asked.lock().unwrap().is_some_and(|t| t.elapsed() < LIVE)
     }
     /// Something is on its way.
     pub fn busy(&self) -> bool {
@@ -88,7 +120,7 @@ pub fn address() -> Option<IpAddr> {
     s.local_addr().ok().map(|a| a.ip()).filter(|a| matches!(a, IpAddr::V4(a) if a.is_private()))
 }
 
-fn serve(c: &TcpStream, key: &str, dir: &Path, owner: &Mutex<Option<IpAddr>>, tell: &impl Fn(News)) -> io::Result<()> {
+fn serve(c: &TcpStream, One { key, dir, owner, out, tell }: &One<impl Fn(News)>) -> io::Result<()> {
     c.set_read_timeout(Some(Duration::from_secs(30)))?;
     c.set_write_timeout(Some(Duration::from_secs(30)))?;
     let mut r = BufReader::new(c.take(MAX_HEAD));
@@ -111,7 +143,7 @@ fn serve(c: &TcpStream, key: &str, dir: &Path, owner: &Mutex<Option<IpAddr>>, te
             long = v.trim().parse::<u64>().ok();
         }
     }
-    let Some(rest) = path.strip_prefix('/').and_then(|p| p.strip_prefix(key)) else {
+    let Some(rest) = path.strip_prefix('/').and_then(|p| p.strip_prefix(key.as_str())) else {
         return answer(c, "404 Not Found", "Nothing here.");
     };
     let from = c.peer_addr()?.ip();
@@ -121,13 +153,32 @@ fn serve(c: &TcpStream, key: &str, dir: &Path, owner: &Mutex<Option<IpAddr>>, te
         (*o.get_or_insert(from) == from, new)
     };
     if !mine {
-        return answer(c, "403 Forbidden", "This code was already used. Press From phone in Notchy for a new one.");
+        return answer(c, "403 Forbidden", "This code was already used. Press the button in Notchy again for a new one.");
     }
     if new {
         tell(News::Joined);
     }
     if how == "GET" && rest.is_empty() {
         return answer(c, "200 OK", PAGE);
+    }
+    if how == "GET" && rest == "/list" {
+        *out.asked.lock().unwrap() = Some(Instant::now());
+        let l: Vec<_> = out.files.lock().unwrap().iter().map(|f| serde_json::json!([f.file_name().unwrap_or_default().to_string_lossy(), std::fs::metadata(f).map_or(String::new(), |m| size(m.len()))])).collect();
+        return answer(c, "200 OK", &serde_json::Value::from(l).to_string());
+    }
+    if let Some(i) = rest.strip_prefix("/get/").filter(|_| how == "GET") {
+        let f = i.parse().ok().and_then(|i: usize| out.files.lock().unwrap().get(i).cloned());
+        let Some((f, mut from)) = f.and_then(|f| Some((f.clone(), File::open(f).ok()?))) else {
+            return answer(c, "404 Not Found", "This file is no longer on the PC.");
+        };
+        // the phone may ask its owner first, and takes nothing until then
+        c.set_write_timeout(Some(Duration::from_secs(300)))?;
+        let (long, mut to) = (from.metadata()?.len(), c);
+        write!(to, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {long}\r\nContent-Disposition: attachment; filename*=UTF-8''{}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n", encode(&f.file_name().unwrap_or_default().to_string_lossy()))?;
+        if io::copy(&mut Read::by_ref(&mut from).take(long), &mut to)? == long {
+            tell(News::Took);
+        }
+        return Ok(());
     }
     let Some(long) = long.filter(|_| how == "POST") else {
         return answer(c, "400 Bad Request", "");
@@ -170,6 +221,11 @@ fn answer(mut c: &TcpStream, status: &str, body: &str) -> io::Result<()> {
     )
 }
 
+/// A file's name for a header: %D8%A7 for a letter.
+fn encode(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
 /// %D8%A7 to its letter.
 fn decode(s: &str) -> String {
     let (b, mut out, mut i) = (s.as_bytes(), Vec::new(), 0);
@@ -208,6 +264,33 @@ fn new_file(dir: &Path, name: &str) -> io::Result<(PathBuf, File)> {
         }
     }
     unreachable!()
+}
+
+/// Windows' Open dialog, for any number of files.
+pub fn pick() -> windows::core::Result<Vec<String>> {
+    use windows::{
+        core::w,
+        Win32::{
+            System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER},
+            UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH},
+        },
+    };
+    unsafe {
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        d.SetTitle(w!("Send to your phone"))?;
+        d.SetOkButtonLabel(w!("Send"))?;
+        d.SetOptions(d.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_ALLOWMULTISELECT)?;
+        d.Show(None)?;
+        let l = d.GetResults()?;
+        (0..l.GetCount()?)
+            .map(|i| {
+                let p = l.GetItemAt(i)?.GetDisplayName(SIGDN_FILESYSPATH)?;
+                let s = p.to_string();
+                CoTaskMemFree(Some(p.0 as _));
+                Ok(s?)
+            })
+            .collect()
+    }
 }
 
 pub fn kind(file: &Path) -> Kind {
@@ -276,6 +359,20 @@ mod tests {
             let News::File(f, long) = rx.recv().unwrap() else { panic!() };
             assert_eq!((f.clone(), long, std::fs::read(&f).unwrap() == photo), (dir.join(name), 300_000, true));
         }
+        // to the phone: what was chosen, whole, and nothing else
+        assert!(!s.live() && ask(format!("GET /{key}/list HTTP/1.1\r\n\r\n"), b"", me).ends_with("\r\n\r\n[]") && s.live());
+        let ours = dir.join("من عندي 1.txt");
+        std::fs::write(&ours, "hello").unwrap();
+        s.give(vec![ours, dir.join("gone.txt")]);
+        assert!(ask(format!("GET /{key}/list HTTP/1.1\r\n\r\n"), b"", me).ends_with("[[\"من عندي 1.txt\",\"5 bytes\"],[\"gone.txt\",\"\"]]"));
+        let got = ask(format!("GET /{key}/get/0 HTTP/1.1\r\n\r\n"), b"", me);
+        assert!(got.ends_with("\r\n\r\nhello") && got.contains("attachment; filename*=UTF-8''%D9%85%D9%86%20"), "{got}");
+        assert!(matches!(rx.recv().unwrap(), News::Took));
+        for bad in ["get/1", "get/2", "get/-1", "get/..%2Fa%20b.jpg", "get/"] {
+            assert!(ask(format!("GET /{key}/{bad} HTTP/1.1\r\n\r\n"), b"", me).starts_with("HTTP/1.1 404"), "{bad}");
+        }
+        assert!(ask(format!("GET /{key}/get/0 HTTP/1.1\r\n\r\n"), b"", [127, 0, 0, 2]).starts_with("HTTP/1.1 403"));
+        assert!(rx.try_recv().is_err());
         // cut off half way, and text without end
         ask(post("file?n=cut.jpg", photo.len() + 1), &photo, me);
         assert!(!dir.join("cut.jpg").exists());

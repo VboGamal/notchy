@@ -3,6 +3,7 @@
 //!   --settings <window> <dir> the Settings window of the island whose window that is
 //!   --mini <id> <s> <title> <dir> the mini player with that video
 //!   --record <file> [<l,t,r,b> <sound> <mic>]  the screen's part to an mp4, until its input ends
+//!   --pick                    asks which files, and writes their paths
 //!   --hidden [<film dir>]     runs without showing itself; each moving frame is saved there
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #[path = "../../nova-app/src/adhan.rs"]
@@ -51,7 +52,7 @@ fn data_dir() -> std::path::PathBuf {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     use windows::Win32::System::Com::*;
-    let page = args.get(1).is_some_and(|a| a == "--settings" || a == "--mini");
+    let page = args.get(1).is_some_and(|a| a == "--settings" || a == "--mini" || a == "--pick");
     unsafe {
         let _ = CoInitializeEx(None, if page { COINIT_APARTMENTTHREADED } else { COINIT_MULTITHREADED });
     }
@@ -60,6 +61,12 @@ fn main() {
         Some("--record") => {
             record::run(&args[2..]).expect("the recorder");
             // the file is finished: not a second more for the drivers to leave
+            end();
+        }
+        Some("--pick") => {
+            for f in phone::pick().unwrap_or_default() {
+                println!("{f}");
+            }
             end();
         }
         Some("--settings") => settings::run(args[2].parse().expect("a window"), args[3].clone().into()).expect("settings"),

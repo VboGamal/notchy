@@ -1,4 +1,5 @@
-//! "From phone" in the Clipboard tab: the code for the phone's camera, and what comes from it.
+//! "From phone" and "To phone" in the Clipboard tab: the code for the phone's camera, what comes from
+//! it, and the files chosen for it (or dropped on the island).
 use super::*;
 use crate::{lists::Kind, qr};
 
@@ -17,6 +18,53 @@ pub(super) struct Phone {
 impl App {
     /// The button: the code, a new one if a phone has used it.
     pub(super) fn from_phone(&mut self, now: Instant) {
+        if self.serve(now) {
+            self.show_code(now, "Waiting");
+        }
+    }
+
+    /// "To phone": which files, asked in a process of its own (Windows' dialog leaves tens of MB behind).
+    pub(super) fn pick_files(&mut self) {
+        static ASKING: AtomicBool = AtomicBool::new(false);
+        self.pinned = false;
+        if self.trial.hidden {
+            return self.sent.push("pick files".into());
+        }
+        if ASKING.swap(true, Relaxed) {
+            return;
+        }
+        let (tx, window) = (self.tx.clone(), self.hwnd.0 as isize);
+        std::thread::spawn(move || {
+            let out = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg("--pick").stderr(std::process::Stdio::null()).output());
+            ASKING.store(false, Relaxed);
+            let files: Vec<PathBuf> = out.map_or(vec![], |o| String::from_utf8_lossy(&o.stdout).lines().map(PathBuf::from).collect());
+            if !files.is_empty() {
+                let _ = tx.send(Event::Files(files));
+                let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), WAKE, WPARAM(0), LPARAM(0)) };
+            }
+        });
+    }
+
+    /// The files for the phone: on its page if that is open, or with a new code.
+    pub(super) fn to_phone(&mut self, now: Instant, mut files: Vec<PathBuf>) {
+        // shortcut: no folders, they would have to be zipped first
+        files.retain(|f| f.is_file());
+        if files.is_empty() {
+            return self.toast(now, Toast { note: Note::Words, label: "Only files can go to the phone".into(), ..Default::default() }, 3000);
+        }
+        if let Some(p) = self.phone.as_mut().filter(|p| p.joined && p.server.live()) {
+            p.until = now + STAY;
+            p.server.give(files);
+            return self.toast(now, Toast { note: Note::Video, label: "Ready on your phone".into(), ..Default::default() }, 2500);
+        }
+        if self.serve(now) {
+            self.phone.as_ref().unwrap().server.give(files);
+            self.show_code(now, "Waiting");
+        }
+    }
+
+    /// Whether there is a server that no phone has joined yet; what went wrong is said.
+    fn serve(&mut self, now: Instant) -> bool {
         if self.phone.as_ref().is_none_or(|p| p.joined) {
             let (tx, window) = (self.tx.clone(), self.hwnd.0 as isize);
             let tell = move |n| {
@@ -26,12 +74,14 @@ impl App {
             // hidden: this computer alone, and no question from the firewall
             let ip = if self.trial.hidden { Some([127, 0, 0, 1].into()) } else { phone::address() };
             let Some(ip) = ip else {
-                return self.toast(now, Toast { note: Note::NetOff, label: "Connect this PC to your Wi-Fi first".into(), value: " ".into(), ..Default::default() }, 4000);
+                self.toast(now, Toast { note: Note::NetOff, label: "Connect this PC to your Wi-Fi first".into(), value: " ".into(), ..Default::default() }, 4000);
+                return false;
             };
             let dir = if self.trial.hidden { self.dir.clone() } else { nova_services::downloads::downloads_folder().into() };
             let made = phone::Server::start(ip, dir.join("Notchy"), tell).ok().and_then(|server| Some((qr::code(&server.url)?, server)));
             let Some((code, server)) = made else {
-                return self.toast(now, Toast { note: Note::Words, label: "Couldn't start receiving".into(), ..Default::default() }, 4000);
+                self.toast(now, Toast { note: Note::Words, label: "Couldn't reach the phone".into(), ..Default::default() }, 4000);
+                return false;
             };
             if self.trial.hidden {
                 // for a browser that plays the phone
@@ -43,13 +93,18 @@ impl App {
             p.until = now + WAIT;
         }
         self.pinned = false;
-        self.show_code(now, "Waiting");
+        true
     }
 
     fn show_code(&mut self, now: Instant, state: &str) {
         let Some(p) = &self.phone else { return };
+        let label = match p.server.giving() {
+            0 => "Send from your phone".into(),
+            1 => "Get it on your phone".into(),
+            n => format!("Get {n} files on your phone"),
+        };
         let ms = if p.joined { 2500 } else { (p.until - now).as_millis() as u64 };
-        self.toast(now, Toast { note: Note::Phone, stays: true, label: "Send from your phone".into(), value: state.into(), code: Some(p.code), ..Default::default() }, ms);
+        self.toast(now, Toast { note: Note::Phone, stays: true, label, value: state.into(), code: Some(p.code), ..Default::default() }, ms);
     }
 
     /// Time passes: the code comes back after another alert took its place, and all ends in time.
@@ -72,6 +127,7 @@ impl App {
         }
         match n {
             phone::News::Joined => self.show_code(now, "Connected"),
+            phone::News::Took => self.toast(now, Toast { note: Note::Video, label: "Sent to your phone".into(), ..Default::default() }, 2500),
             phone::News::Text(t) => {
                 if t.trim().is_empty() {
                     return;

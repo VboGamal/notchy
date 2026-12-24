@@ -3,7 +3,7 @@
 //! Nothing runs between events: still, the thread sleeps until the next look at the cursor.
 use std::{
     path::{Path, PathBuf},
-    sync::{atomic::{AtomicU64, Ordering::Relaxed}, mpsc::{channel, Receiver, Sender}},
+    sync::{atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, mpsc::{channel, Receiver, Sender}},
     time::{Duration, Instant},
 };
 
@@ -56,6 +56,8 @@ enum Event {
     Matches(matches::News),
     Record(record::News),
     Phone(phone::News),
+    /// chosen for the phone
+    Files(Vec<PathBuf>),
     Update(new_version::News),
     Boosted(crate::boost::Done),
     /// a copied picture, and that it is taller than wide
@@ -588,6 +590,23 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     }
 }
 
+/// The files that were let go over the island.
+fn dropped(w: WPARAM) -> Vec<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
+    let h = HDROP(w.0 as *mut _);
+    unsafe {
+        let l = (0..DragQueryFileW(h, u32::MAX, None)).map(|i| {
+            let mut name = vec![0u16; DragQueryFileW(h, i, None) as usize + 1];
+            let n = DragQueryFileW(h, i, Some(&mut name)) as usize;
+            std::ffi::OsString::from_wide(&name[..n]).into()
+        });
+        let l = l.collect();
+        DragFinish(h);
+        l
+    }
+}
+
 /// "9:41 PM" (renderer.js tickClock)
 fn clock() -> String {
     let t = unsafe { GetLocalTime() };
@@ -711,6 +730,7 @@ pub fn run(trial: Trial) -> Result<()> {
             let _ = RegisterHotKey(Some(hwnd), 2, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'N' as u32);
             let _ = RegisterHotKey(Some(hwnd), 3, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'K' as u32);
             let _ = RegisterHotKey(Some(hwnd), 4, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'R' as u32);
+            windows::Win32::UI::Shell::DragAcceptFiles(hwnd, true);
         }
 
         // other apps' notifications, the internet, the place and its weather, by the current Notchy's own code
@@ -1745,6 +1765,7 @@ impl App {
             }
             Event::Record(n) => self.recorded(Instant::now(), n),
             Event::Phone(n) => self.phoned(Instant::now(), n),
+            Event::Files(l) => self.to_phone(Instant::now(), l),
             Event::Update(n) => self.update_news(Instant::now(), n),
             Event::Boosted(d) => self.boosted(Instant::now(), d),
             Event::Service(what, v) => self.service(Instant::now(), &what, &v),
@@ -2368,6 +2389,11 @@ impl App {
                 25 => self.recorded(now, record::News::Saved),
                 // "From phone" is pressed (0), and made-up things come: a photo (1), a text (2), a link (3)
                 26 if m.lParam.0 == 0 => self.from_phone(now),
+                // the settings and the film's own files go to the phone
+                26 if m.lParam.0 == 4 => {
+                    let l = std::fs::read_dir(&self.dir).map_or(vec![], |d| d.flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|e| e == "json")).take(2).collect());
+                    self.to_phone(now, l);
+                }
                 26 => self.phoned(now, match m.lParam.0 {
                     1 => phone::News::File("IMG_2041.jpg".into(), 2_400_000),
                     2 => phone::News::Text("See you at the station at six".into()),
@@ -2378,6 +2404,10 @@ impl App {
             MOVED => {
                 self.place = Place::load(&self.dir);
                 self.rescale()?;
+            }
+            WM_DROPFILES => {
+                let files = dropped(m.wParam);
+                self.to_phone(now, files);
             }
             MENU => self.menu(),
             WOKE => self.catch_up(),
@@ -2662,6 +2692,7 @@ impl App {
                 self.show_lists();
             }
             Target::Phone => self.from_phone(now),
+            Target::ToPhone => self.pick_files(),
             Target::Row(i) if self.lists.file(i).is_some() => self.copy_files(now, &[self.lists.file(i).unwrap()]),
             // from the full view too, the copy goes to the top of the list, which shows again as in the page
             Target::Row(_) | Target::FullCopy => {
