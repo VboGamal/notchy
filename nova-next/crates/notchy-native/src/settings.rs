@@ -18,11 +18,11 @@ use windows::{
 };
 
 pub const CLASS: PCWSTR = w!("NotchyNativeSettings");
-/// To the island: 0 read the settings again, 1 show a reminder now, 2 show it, 3 hide it, 4 back to its own place.
+/// To the island: 0 read the settings again, 1 show a reminder now, 2 show it, 3 hide it, 4 back to its own place, 5 on the side, 6 off it.
 pub const TELL: u32 = WM_APP + 4;
 const ANSWER: u32 = WM_APP + 1;
 /// The switches the island follows; the page's others are left out until it does.
-const CAN: &str = "['browserLine','hideFullscreen','mediaPill','trackPeek','netToasts','slowNetToast','smartClipboard','prayerAlerts','asrHanafi','reminders','remindAyah','remindDhikr','remindDua','quietHours','hudVolume','hudBrightness','battery','kbdToast','capsToast','screenshotToast','privacyDots','clipboardHistory','appNotify']";
+const CAN: &str = "['browserLine','hideFullscreen','mediaPill','trackPeek','netToasts','slowNetToast','smartClipboard','prayerAlerts','asrHanafi','reminders','remindAyah','remindDhikr','remindDua','quietHours','hudVolume','hudBrightness','battery','kbdToast','capsToast','screenshotToast','privacyDots','clipboardHistory','appNotify','slideStats','slidePrayer']";
 
 thread_local! {
     static PAGE: RefCell<Option<Rc<Page>>> = const { RefCell::new(None) };
@@ -31,6 +31,7 @@ thread_local! {
 struct Settings {
     hwnd: HWND,
     island: HWND,
+    dir: PathBuf,
     features: Features,
     place: Arc<System>,
     later: Sender<(u64, Value)>,
@@ -60,12 +61,13 @@ impl Settings {
                 self.features.reset();
                 self.changed();
             }
-            "general-get" => return Some(json!({ "shown": true, "vertical": false, "startWithWindows": crate::startup::on(), "version": env!("CARGO_PKG_VERSION"), "store": false, "battery": -1, "saver": false })),
+            "general-get" => return Some(json!({ "shown": true, "vertical": Store::new(self.dir.clone()).load("place.json").is_some_and(|p| p["side"].is_string()), "startWithWindows": crate::startup::on(), "version": env!("CARGO_PKG_VERSION"), "store": false, "battery": -1, "saver": false })),
             "general-set" => {
                 let on = args.get(1).is_some_and(|v| v == true);
                 match arg.as_str() {
                     Some("startWithWindows") => crate::startup::set(on),
                     Some("shown") => self.tell(if on { 2 } else { 3 }),
+                    Some("vertical") => self.tell(if on { 5 } else { 6 }),
                     Some("resetPosition") => self.tell(4),
                     _ => {}
                 }
@@ -185,8 +187,8 @@ pub fn run(island: isize, dir: PathBuf) -> Result<(), String> {
     let features = Features::load(store);
     let lang = if features.get()["prefsLang"] == "ar" { "?lang=ar" } else { "" };
     let (later, answers) = channel();
-    let ctx = Ctx { emit: Arc::new(|_, _| {}), dir, features: Arc::new(Mutex::new(features.get())) };
-    let mut me = Settings { hwnd, island: HWND(island as *mut _), features, place: System::new(ctx), later };
+    let ctx = Ctx { emit: Arc::new(|_, _| {}), dir: dir.clone(), features: Arc::new(Mutex::new(features.get())) };
+    let mut me = Settings { hwnd, island: HWND(island as *mut _), dir, features, place: System::new(ctx), later };
 
     let env = nova_web::environment(&web_folder(), WEB_ARGS)?;
     let mut r = RECT::default();

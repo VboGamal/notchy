@@ -6,7 +6,7 @@ use crate::{blur, card::{self, Card, Kind}, paint::*, prayer::{Row, State, View}
 const K: f32 = 1.25;
 
 fn still(size: (f32, f32, f32)) -> Frame {
-    Frame { cx: 320.0, w: size.0, h: size.1, r: size.2, is_line: false, shadow: 0.0, tint: 0.0, look: Look::Closed, carded: 0.0, edge: 0.0, glow: 0.0, info: Layer::OUT, compact: Layer::OUT, toast: Layer::OUT, card: Layer::OUT, open: Layer::OUT, peek: Layer::OUT, tabs: tab_looks(0), thumb: (3.0, 86.0), view: 1.0, left: Some(1.0), art: 1.0, art_glow: 1.0, wave: Some(0.0), gear: 0.0, solid: false, mark: false, dots: Dots::None, dot: 1.0 }
+    Frame { pose: Pose::Top, cx: 320.0, w: size.0, h: size.1, r: size.2, is_line: false, shadow: 0.0, tint: 0.0, look: Look::Closed, carded: 0.0, edge: 0.0, glow: 0.0, info: Layer::OUT, compact: Layer::OUT, toast: Layer::OUT, card: Layer::OUT, open: Layer::OUT, peek: Layer::OUT, tabs: tab_looks(0), thumb: (3.0, 86.0), view: 1.0, left: Some(1.0), art: 1.0, art_glow: 1.0, wave: Some(0.0), gear: 0.0, solid: false, mark: false, dots: Dots::None, dot: 1.0 }
 }
 fn opened(glow: f32) -> Frame {
     Frame { shadow: 1.0, tint: 1.0, look: Look::Open, edge: 1.0, glow, open: Layer::IN, ..still(OPEN) }
@@ -215,6 +215,23 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
             println!("{t:<16} {:>8.3} page {want:>8.3}", kit.measure(t, f));
         }
     }
+    // lower on the screen, and on its sides
+    let low = |f: Frame| Frame { pose: Pose::Low, ..f };
+    let side = |pose, f: Frame| Frame { pose, ..f };
+    let day = Facts { side: Side { day: "23 Wed".into(), sky: Some(system::sky(1, false)), load: Some((0.12, 0.57)), next: Some(("الفجر".into(), "7:36".into())) }, ..none.clone() };
+    let bare = Facts { artist: "The Weeknd".into(), playing: true, has: true, ..none.clone() };
+    let said = |note, value: &str, level| Facts { toast: Toast { note, value: value.into(), level, ..Default::default() }, vol: 0.4, ..bare.clone() };
+    states.extend([
+        ("float-idle", low(Frame { info: Layer::IN, ..still(IDLE) }), none.clone(), true),
+        ("float-open", low(opened(1.0)), bare.clone(), true),
+        ("side-idle", side(Pose::Left, Frame { info: Layer::IN, ..still(SIDE_IDLE) }), day.clone(), true),
+        ("side-idle-right", side(Pose::Right, Frame { info: Layer::IN, ..still(SIDE_IDLE) }), day, true),
+        ("side-compact", side(Pose::Right, Frame { compact: Layer::IN, ..still(SIDE_COMPACT) }), bare.clone(), true),
+        ("side-open", side(Pose::Right, opened(1.0)), bare.clone(), true),
+        ("side-vol", side(Pose::Right, Frame { toast: Layer::IN, ..still(SIDE_TOAST) }), said(Note::Volume, "40%", 0.4), true),
+        ("side-prayer", side(Pose::Right, Frame { toast: Layer::IN, look: Look::Alert, glow: 1.0, ..still(SIDE_TOAST) }), said(Note::Prayer, "6:24 PM", 0.0), true),
+        ("side-timer", side(Pose::Left, Frame { compact: Layer::IN, ..still(SIDE_COMPACT) }), Facts { timer: timer::View { notch: true, ..at(120.0, 5400.0, true, None) }, ..none.clone() }, true),
+    ]);
     let placeholder = Art::placeholder(&kit, &format!("{long}Chrome"), K)?;
     println!("{:<16} {:>9} {:>6} {:>9}", "state", "mean diff", "max", "px > 16");
     for (name, frame, facts, real_art) in states {
@@ -225,6 +242,7 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
         if facts.toast.note == Note::Shot || facts.toast.note == Note::App {
             scene.set_pic(Some(kit.decode_square(&std::fs::read(format!("{refs}/art.png"))?, if facts.toast.note == Note::App { 38 } else { 28 })?));
         }
+        s.at.set(crate::app::spot_in_window(&s, &frame, 320.0, if frame.pose.side() { 180.0 } else { 8.0 }));
         let t = std::time::Instant::now();
         scene.draw(&kit, &s, &frame, &facts, &Touch::default())?;
         let ms = t.elapsed().as_secs_f32() * 1000.0;

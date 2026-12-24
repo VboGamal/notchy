@@ -145,6 +145,8 @@ impl Fade {
 
 /// Every value on its way somewhere.
 struct Moves {
+    /// on the screen's side
+    side: bool,
     w: Anim,
     h: Anim,
     r: Anim,
@@ -180,16 +182,20 @@ struct Moves {
 impl Moves {
     fn new() -> Moves {
         let z = Anim::new(0.0);
-        Moves { w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, ring: z, level: z, loads: [z; 4], dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
+        Moves { side: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, ring: z, level: z, loads: [z; 4], dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
     }
     /// Where everything goes for this mode (style.css's transitions). `own`: the alert's or the card's size.
     fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, own: (f32, f32, f32), alert: bool, (mark, dots): (bool, bool)) {
         let open = mode >= Mode::Peek;
         let size = match mode {
+            // (the page keeps another size here, wider and lower: this one is what its tabs were made for)
             Mode::Open => OPEN,
+            Mode::Toast if self.side => SIDE_TOAST,
             Mode::Card | Mode::Toast => own,
             Mode::Peek => PEEK,
             _ if line => LINE,
+            Mode::Compact if self.side => SIDE_COMPACT,
+            Mode::Idle if self.side => SIDE_IDLE,
             Mode::Compact => (COMPACT.0 + wider(false, mark, dots), COMPACT.1, COMPACT.2),
             Mode::Idle => (IDLE.0 + wider(true, mark, dots), IDLE.1, IDLE.2),
         };
@@ -253,18 +259,45 @@ struct Place {
     k: f32,
     /// how far from the display's middle it was dragged
     mid: f32,
+    /// how far down: its top, or its middle on a side; 0 is on the top edge
+    down: f32,
+    pose: Pose,
+    /// the display's part without the taskbar, from its top (CSS px, as the rest)
+    work: (f32, f32),
+}
+/// Half of the widest closed island, and of the tallest one on a side (core.rs PILL_HALF_W, V_PILL_HALF_H).
+const HALF: (f32, f32) = (120.0, 124.0);
+
+/// Where the island's own (0, 0) falls in its window, in device pixels, for its anchor there
+/// (renderer.js positionIsland): the island is always drawn in the middle of the window's top.
+pub fn spot_in_window(s: &Surface, fr: &Frame, x: f32, y: f32) -> (i32, i32) {
+    let r = Frame { cx: WIN_W / 2.0, ..fr.clone() }.rect();
+    let px = |v: f32| (v * s.k).round() as i32;
+    let b = s.snap_rect(r);
+    match fr.pose {
+        Pose::Left => (-px(b.x), px((y - r.h / 2.0).clamp(4.0, (WIN_H - r.h - 4.0).max(4.0)).round())),
+        Pose::Right => (s.w - px(b.x + b.w), px((y - r.h / 2.0).clamp(4.0, (WIN_H - r.h - 4.0).max(4.0)).round())),
+        p => {
+            let left = (x - r.w / 2.0).clamp(4.0, WIN_W - r.w - 4.0);
+            (px(left - r.x), if p == Pose::Top { 0 } else { px(y.clamp(0.0, WIN_H - r.h - 6.0).round()) })
+        }
+    }
 }
 impl Place {
     /// Where it was dragged to, or the middle of the main display's top edge.
     fn load(dir: &Path) -> Place {
         let v = Store::new(dir.into()).load("place.json").unwrap_or(Value::Null);
         let n = |k: &str| v[k].as_f64().unwrap_or(0.0);
-        Place::at(POINT { x: n("x") as i32, y: n("y") as i32 }, n("mid") as f32)
+        let pose = match v["side"].as_str() {
+            Some("left") => Pose::Left,
+            Some("right") => Pose::Right,
+            _ => Pose::Low,
+        };
+        Place::at(POINT { x: n("x") as i32, y: n("y") as i32 }, n("mid") as f32, n("down") as f32, pose)
     }
 
-    /// On the display at `p`, that far from its middle.
-    /// shortcut: always on the top edge and with its whole window on the display; the current Notchy also floats lower and stands on the sides
-    fn at(p: POINT, mid: f32) -> Place {
+    /// On the display at `p`, that far from its middle and its top. Near the top it is on the edge.
+    fn at(p: POINT, mid: f32, down: f32, pose: Pose) -> Place {
         unsafe {
             let m = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
             let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -272,14 +305,38 @@ impl Place {
             let (mut dx, mut dy) = (96, 96);
             let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
             let (width, k) = ((mi.rcMonitor.right - mi.rcMonitor.left).max(1), dx as f32 / 96.0);
-            let room = ((width as f32 / k - WIN_W) / 2.0).max(0.0);
-            Place { left: mi.rcMonitor.left, top: mi.rcMonitor.top, width, k, mid: if mid.abs() < 40.0 { 0.0 } else { mid.clamp(-room, room) } }
+            let work = ((mi.rcWork.top - mi.rcMonitor.top) as f32 / k, (mi.rcWork.bottom - mi.rcMonitor.top) as f32 / k);
+            let pose = if pose.side() { pose } else if down < 28.0 { Pose::Top } else { Pose::Low };
+            let room = (width as f32 / k / 2.0 - HALF.0).max(0.0);
+            let down = match pose {
+                Pose::Top => 0.0,
+                Pose::Low => down.clamp(0.0, (work.1 - 40.0).max(0.0)),
+                _ => down.clamp(work.0 + HALF.1, (work.1 - HALF.1).max(work.0 + HALF.1)),
+            };
+            Place { left: mi.rcMonitor.left, top: mi.rcMonitor.top, width, k, mid: if pose == Pose::Top && mid.abs() < 40.0 { 0.0 } else { mid.clamp(-room, room) }, down, pose, work }
         }
+    }
+    /// The window's left and top on the display.
+    fn corner(&self) -> (f32, f32) {
+        let wide = self.width as f32 / self.k;
+        let last = (self.work.1 - WIN_H).max(0.0);
+        match self.pose {
+            Pose::Left => (0.0, (self.down - WIN_H / 2.0).clamp(self.work.0.min(last), last).round()),
+            Pose::Right => (wide - WIN_W, (self.down - WIN_H / 2.0).clamp(self.work.0.min(last), last).round()),
+            p => (((wide - WIN_W) / 2.0 + self.mid).clamp(0.0, (wide - WIN_W).max(0.0)).round(), if p == Pose::Top { 0.0 } else { (self.down - 8.0).clamp(0.0, last).round() }),
+        }
+    }
+    /// The island's anchor in the window (core.rs layout).
+    fn anchor(&self) -> (f32, f32) {
+        let c = self.corner();
+        (self.width as f32 / self.k / 2.0 + self.mid - c.0, self.down - c.1)
     }
     /// the window's left, in device pixels
     fn x(&self) -> i32 {
-        let left = ((self.width as f32 / self.k - WIN_W) / 2.0 + self.mid).round();
-        self.left + (left * self.k).round() as i32
+        if self.pose == Pose::Right { self.left + self.width - self.size().0 } else { self.left + (self.corner().0 * self.k).round() as i32 }
+    }
+    fn y(&self) -> i32 {
+        self.top + (self.corner().1 * self.k).round() as i32
     }
     fn size(&self) -> (i32, i32) {
         ((WIN_W * self.k).round() as i32, (WIN_H * self.k).round() as i32)
@@ -317,8 +374,8 @@ struct App {
     /// the slider held on the Sound tab
     slide: Option<Target>,
     /// tells the numbers' thread: the System tab is seen, something is full screen
-    seen: Sender<(bool, bool)>,
-    seen_now: (bool, bool),
+    seen: Sender<(bool, bool, bool)>,
+    seen_now: (bool, bool, bool),
     bright_due: Option<i64>,
     bright_sent: Instant,
     bright_until: Instant,
@@ -412,7 +469,7 @@ struct App {
     /// pressed on an empty part: where, and that it is dragged now
     press: Option<(POINT, bool)>,
     /// how far from its middle the island is held
-    grab: f32,
+    grab: (f32, f32),
     /// stays shut until the cursor leaves
     leave: bool,
 
@@ -468,9 +525,12 @@ fn clock() -> String {
 
 /// The temperature last fetched (nova-services system.rs saves it), at most 3 hours old.
 fn temperature(dir: &Path) -> Option<String> {
+    Some(format!("{}°", weather(dir)?["temp"].as_f64()?.round()))
+}
+fn weather(dir: &Path) -> Option<Value> {
     let v: Value = serde_json::from_slice(&std::fs::read(dir.join("weather-cache.json")).ok()?).ok()?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as f64;
-    (now - v["at"].as_f64()? < 3.0 * 3600e3).then_some(format!("{}°", v["weather"]["temp"].as_f64()?.round()))
+    (now - v["at"].as_f64()? < 3.0 * 3600e3).then(|| v["weather"].clone())
 }
 
 fn now_ms() -> f64 {
@@ -587,15 +647,17 @@ pub fn run(trial: Trial) -> Result<()> {
         let facts = Facts { time: clock(), temp: temperature(&dir), alerts: features.bool("prayerAlerts"), ..Default::default() };
         let mut app = App {
             hwnd, trial, times: Vec::new(), sent: Vec::new(), place, kit, s, scene: Scene::new(), m: Moves::new(), tx, system, glass, sound, sound_at: now, vol_due: None, app_due: None, vol_sent: now, slide: None,
-            seen, seen_now: (false, true), bright_due: None, bright_sent: now, bright_until: now, hot_at: None,
+            seen, seen_now: (false, true, false), bright_due: None, bright_sent: now, bright_until: now, hot_at: None,
             lists: Lists::load(Store::new(dir.clone()), Store::new(theirs())), copies: None, blinked: now, half: 0, month: None, noting: false, keys_from: 0,
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None,
-            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, grab: 0.0, leave: false,
+            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
         };
+        app.m.side = app.place.pose.side();
+        app.show_side();
         app.show_lists();
         app.listen();
         app.pop_ups(true);
@@ -654,6 +716,7 @@ impl App {
                 if time != self.facts.time || temp != self.facts.temp {
                     (self.facts.time, self.facts.temp, self.dirty) = (time, temp, true);
                 }
+                self.show_side();
             }
             if now >= second {
                 second = now + Duration::from_secs(1);
@@ -840,6 +903,25 @@ impl App {
             if v != self.facts.prayer {
                 (self.facts.prayer, self.dirty) = (v, true);
             }
+        }
+    }
+
+    /// The closed island's words on the screen's side.
+    fn show_side(&mut self) {
+        if !self.place.pose.side() {
+            return;
+        }
+        let t = unsafe { GetLocalTime() };
+        let v = weather(&self.dir);
+        let side = Side {
+            // shortcut: English day names whatever Windows' language; the page asks Windows
+            day: format!("{} {}", t.wDay, ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][t.wDayOfWeek as usize % 7]),
+            sky: v.map(|v| system::sky(v["code"].as_i64().unwrap_or(3), v["isDay"] == true)),
+            load: self.facts.sys.stats.as_ref().filter(|_| self.features.bool("slideStats")).map(|s| (s.cpu, s.ram)),
+            next: self.prayer.as_ref().filter(|_| self.features.bool("slidePrayer")).map(|p| p.view(now_ms(), false)).map(|v| (v.name.to_string(), prayer::short(&v.left))),
+        };
+        if side != self.facts.side {
+            (self.facts.side, self.dirty) = (side, true);
         }
     }
 
@@ -1117,6 +1199,8 @@ impl App {
         if !self.trial.hidden {
             let mut p = POINT { x: (x * k) as i32, y: (y * k) as i32 };
             let _ = unsafe { ClientToScreen(self.hwnd, &mut p) };
+            let at = self.s.at.get();
+            (p.x, p.y) = (p.x + at.0, p.y + at.1);
             self.month = month::Month::open(self.hwnd, (p.x, p.y), k, self.facts.timer.form.date);
         }
     }
@@ -1140,7 +1224,7 @@ impl App {
 
     // ---- the System tab ----
     fn run_numbers(&mut self, now: Instant) {
-        let seen = (self.facts.tab == 4 && self.mode == Mode::Open && !self.full, self.full);
+        let seen = (self.facts.tab == 4 && self.mode == Mode::Open && !self.full, self.full, self.place.pose.side() && !self.full && self.features.bool("slideStats"));
         if seen != self.seen_now {
             self.seen_now = seen;
             let _ = self.seen.send(seen);
@@ -1168,6 +1252,7 @@ impl App {
                 self.load(now, 0, s.cpu);
                 self.load(now, 2, s.ram);
                 self.facts.sys.stats = Some(s);
+                self.show_side();
             }
             system::Told::Gpu(load, temp) => {
                 self.load(now, 1, load);
@@ -1490,7 +1575,13 @@ impl App {
         unsafe {
             let _ = GetCursorPos(&mut p);
         }
-        ((p.x - self.place.x()) as f32 / self.place.k, (p.y - self.place.top) as f32 / self.place.k)
+        let (at, p2) = (self.s.at.get(), self.spot());
+        ((p.x - p2.x() - at.0) as f32 / p2.k, (p.y - p2.y() - at.1) as f32 / p2.k)
+    }
+
+    /// Its place now: as the thin line over a browser's tabs it is on the screen's top edge.
+    fn spot(&self) -> Place {
+        if self.line && !self.place.pose.side() { Place { down: 0.0, pose: Pose::Top, ..self.place } } else { self.place }
     }
 
     fn island(&self, now: Instant) -> Rect {
@@ -1586,17 +1677,18 @@ impl App {
 
     /// The thin line over a browser's tabs.
     fn update_line(&mut self, now: Instant) {
-        if self.active || self.mode >= Mode::Toast {
+        if self.active || self.mode >= Mode::Toast || self.place.pose.side() {
             return;
         }
         let k = self.place.k;
         let (w, h, _) = if self.mode == Mode::Compact { COMPACT } else { IDLE };
-        let (x, y) = (self.place.x() as f32 + (WIN_W - w) / 2.0 * k, self.place.top as f32);
+        let (x, y) = (self.place.x() as f32 + (self.place.anchor().0 - w / 2.0) * k, self.place.top as f32 + self.place.down * k);
         let want = self.features.bool("browserLine") && self.browser.is_some_and(|b| x < b.right as f32 && x + w * k > b.left as f32 && y < b.top as f32 + TAB_BAND * k && y + h * k > b.top as f32);
         if want == self.line {
             self.line_off = None;
         } else if want || now - *self.line_off.get_or_insert(now) >= LINE_KEEP {
             (self.line, self.line_off, self.dirty) = (want, None, true);
+            self.come();
         }
     }
 
@@ -1610,7 +1702,8 @@ impl App {
             }
         }
         let k = self.place.k;
-        let at = || ((m.lParam.0 & 0xffff) as i16 as f32 / k, (m.lParam.0 >> 16 & 0xffff) as i16 as f32 / k);
+        let off = self.s.at.get();
+        let at = || (((m.lParam.0 & 0xffff) as i16 as i32 - off.0) as f32 / k, ((m.lParam.0 >> 16 & 0xffff) as i16 as i32 - off.1) as f32 / k);
         match m.message {
             WM_LBUTTONDOWN if self.active && self.hit(at().0, at().1).is_none() => {
                 let mut p = POINT::default();
@@ -1775,6 +1868,7 @@ impl App {
             settings::TELL if m.wParam.0 == 0 => self.settle(now),
             settings::TELL if m.wParam.0 == 2 || m.wParam.0 == 3 => self.away = m.wParam.0 == 3,
             settings::TELL if m.wParam.0 == 4 => self.go_home(),
+            settings::TELL if m.wParam.0 >= 5 => self.stand(m.wParam.0 == 5),
             settings::TELL => {
                 self.ask_glass(now);
                 self.show_card(now)?;
@@ -1849,7 +1943,7 @@ impl App {
         Ok(())
     }
 
-    // ---- dragging it along the screen's top edge ----
+    // ---- dragging it ----
     /// The cursor moved with the island pressed; true once it is a drag.
     fn drag(&mut self) -> Result<bool> {
         let Some((from, dragging)) = self.press else { return Ok(false) };
@@ -1860,24 +1954,24 @@ impl App {
                 return Ok(false);
             }
             // held near where it was pressed, on the closed island it becomes
-            self.grab = ((from.x - self.place.x()) as f32 / self.place.k - WIN_W / 2.0).clamp(16.0 - IDLE.0 / 2.0, IDLE.0 / 2.0 - 16.0);
+            let (p, a) = (self.place, self.place.anchor());
+            let (x, y) = ((from.x - p.x()) as f32 / p.k - a.0, (from.y - p.y()) as f32 / p.k - a.1);
+            self.grab = (x.clamp(16.0 - IDLE.0 / 2.0, IDLE.0 / 2.0 - 16.0), if p.pose.side() { y.clamp(20.0 - HALF.1, HALF.1 - 20.0) } else { y.clamp(4.0, 28.0) });
             self.press = Some((from, true));
             (self.hover, self.pinned, self.out_at) = (false, false, None);
         }
-        let on = Place::at(p, 0.0);
-        let to = Place::at(p, (p.x - on.left) as f32 / on.k - on.width as f32 / on.k / 2.0 - self.grab);
-        let was = std::mem::replace(&mut self.place, to);
-        if was.k != to.k {
-            self.rescale()?;
-        }
-        self.come();
+        let on = Place::at(p, 0.0, 0.0, Pose::Top);
+        let (x, y) = ((p.x - on.left) as f32 / on.k - on.width as f32 / on.k / 2.0, (p.y - on.top) as f32 / on.k);
+        // on a side it slides along it; past the screen's middle it goes to the other
+        let pose = if !self.place.pose.side() { Pose::Low } else if x < 0.0 { Pose::Left } else { Pose::Right };
+        self.go_to(Place::at(p, x - self.grab.0, y - self.grab.1, pose));
         Ok(true)
     }
 
     /// The window to the island's place.
     fn come(&self) {
         unsafe {
-            let _ = SetWindowPos(self.hwnd, None, self.place.x(), self.place.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            let _ = SetWindowPos(self.hwnd, None, self.spot().x(), self.spot().y(), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
     }
 
@@ -1897,17 +1991,47 @@ impl App {
     }
 
     fn go_home(&mut self) {
-        let was = std::mem::replace(&mut self.place, Place::at(POINT::default(), 0.0));
+        self.go_to(Place::at(POINT::default(), 0.0, 0.0, Pose::Top));
         self.keep_place();
-        self.come();
-        if was.k != self.place.k {
+    }
+
+    /// On the nearest side of its display, or off it again (core.rs set_vertical).
+    fn stand(&mut self, on: bool) {
+        let p = self.place;
+        if on == p.pose.side() {
+            return;
+        }
+        let half = p.width as f32 / p.k / 2.0;
+        let (mid, down, pose) = match p.pose {
+            Pose::Left => (260.0 - half, p.down - HALF.1, Pose::Low),
+            Pose::Right => (half - 260.0, p.down - HALF.1, Pose::Low),
+            _ => (p.mid, p.down + HALF.1, if p.mid < 0.0 { Pose::Left } else { Pose::Right }),
+        };
+        self.go_to(Place::at(POINT { x: p.left + p.width / 2, y: p.top }, mid, down, pose));
+        self.keep_place();
+    }
+
+    fn go_to(&mut self, to: Place) {
+        let was = std::mem::replace(&mut self.place, to);
+        if was.k != to.k {
             let _ = self.rescale();
         }
+        if was.pose != to.pose {
+            // another shape: at once, as the window jumps with it
+            let side = to.pose.side();
+            if was.pose.side() != side {
+                self.m = Moves { side, ..Moves::new() };
+                (self.mode, self.active, self.hover, self.pinned) = (Mode::Idle, false, false, false);
+                self.show_side();
+            }
+            self.dirty = true;
+        }
+        self.come();
     }
 
     fn keep_place(&self) {
         let p = &self.place;
-        let _ = Store::new(self.dir.clone()).save("place.json", &json!({ "x": p.left + p.width / 2, "y": p.top, "mid": p.mid }));
+        let _ = Store::new(self.dir.clone()).save("place.json", &json!({ "x": p.left + p.width / 2, "y": p.top, "mid": p.mid, "down": p.down, "side": match p.pose { Pose::Left => Some("left"), Pose::Right => Some("right"), _ => None } }));
     }
 
     // ---- the mini player ----
@@ -2105,7 +2229,8 @@ impl App {
     }
 
     fn menu(&mut self) {
-        match tray::menu(self.hwnd, !self.away) {
+        match tray::menu(self.hwnd, !self.away, self.place.pose.side()) {
+            Some(Pick::Vertical) => self.stand(!self.place.pose.side()),
             Some(Pick::Show) => self.away = !self.away,
             Some(Pick::Reset) => self.go_home(),
             Some(Pick::Startup) => startup::set(!startup::on()),
@@ -2170,11 +2295,11 @@ impl App {
     }
 
     fn ask_glass(&mut self, now: Instant) {
-        let p = &self.place;
+        let p = &self.spot();
         let wide = p.width as f64 / p.k as f64;
         let k = (wide / 3.0).round() / wide;
         let (w, h) = p.size();
-        let r = RECT { left: p.x(), top: p.top, right: p.x() + w, bottom: p.top + h };
+        let r = RECT { left: p.x(), top: p.y(), right: p.x() + w, bottom: p.y() + h };
         self.glass_asked = self.glass.send(Shot { r, origin: (p.left, p.top), k: k / p.k as f64, size: ((WIN_W as f64 * k).round() as i32, (WIN_H as f64 * k).round() as i32) }).is_ok();
         self.glass_at = Some(now);
     }
@@ -2199,6 +2324,12 @@ impl App {
             (self.shaken, self.dirty) = (None, true);
         }
         let moving = self.m.moving(now) || self.fade > 0 || self.shaken.is_some();
+        // where in the window it is drawn
+        let (x, y) = self.spot().anchor();
+        let at = spot_in_window(&self.s, &self.frame(now, None), x, y);
+        if self.s.at.replace(at) != at {
+            self.dirty = true;
+        }
         // the bar and its times move on their own
         self.facts.pos = match self.seek {
             Some(v) => v * self.song.dur,
@@ -2220,7 +2351,7 @@ impl App {
         let wave = match self.mode {
             Mode::Card => !self.facts.paused,
             Mode::Peek => self.song.playing,
-            Mode::Toast => self.facts.toast.moves,
+            Mode::Toast => self.facts.toast.moves && !self.m.side,
             Mode::Compact => !self.is_line() && !self.facts.timer.notch,
             Mode::Open => self.song.playing && self.facts.tab == 0,
             _ => false,
@@ -2268,7 +2399,7 @@ impl App {
         if let Some(b) = only {
             (self.drawn_bar, self.drawn_at) = (bar, now);
             let k = self.place.k;
-            self.put(Some(RECT { left: (b.x * k) as i32 - 1, top: (b.y * k) as i32, right: ((b.x + b.w) * k) as i32 + 2, bottom: ((b.y + b.h) * k) as i32 + 2 }));
+            self.put(Some(RECT { left: (at.0 + (b.x * k) as i32 - 1).max(0), top: at.1 + (b.y * k) as i32, right: (at.0 + ((b.x + b.w) * k) as i32 + 2).min(self.s.w), bottom: at.1 + ((b.y + b.h) * k) as i32 + 2 }));
             if self.trial.film.is_some() {
                 self.times.push(((now - self.start).as_secs_f32(), 0.0, now.elapsed().as_secs_f32() * 1000.0));
             }
@@ -2284,7 +2415,7 @@ impl App {
             if wave || meters {
                 let r = if meters { self.scene.bars(&self.s, &fr, &Facts { sys: Default::default(), ..self.facts.clone() }) } else if self.mode == Mode::Card { self.scene.time_bar(&self.s, &fr, None) } else if self.mode == Mode::Toast { self.scene.run_words(&self.kit, &self.s, &fr, &self.facts.toast, false) } else { self.scene.wave(&self.kit, &self.s, &fr, &self.facts, None) };
                 let k = self.place.k;
-                let rc = RECT { left: (r.x * k) as i32 - 1, top: (r.y * k) as i32 - 1, right: ((r.x + r.w) * k) as i32 + 2, bottom: ((r.y + r.h) * k) as i32 + 2 };
+                let rc = RECT { left: at.0 + (r.x * k) as i32 - 1, top: at.1 + (r.y * k) as i32 - 1, right: at.0 + ((r.x + r.w) * k) as i32 + 2, bottom: at.1 + ((r.y + r.h) * k) as i32 + 2 };
                 self.under = Some((rc, self.rows(rc).flat_map(|r| self.s.pixels()[r].to_vec()).collect()));
                 self.tick(now, &fr);
             }
@@ -2292,7 +2423,7 @@ impl App {
         (self.dirty, self.drawn_bar, self.drawn_at) = (false, bar, now);
         // the island and its shadow, now and in the picture before: the rest is empty in both
         let (r, k, m) = (fr.rect(), self.place.k, 32.0);
-        let now_at = RECT { left: (((r.x - m) * k) as i32).max(0), top: 0, right: (((r.x + r.w + m) * k) as i32).min(self.s.w), bottom: (((r.h + m) * k) as i32).min(self.s.h) };
+        let now_at = RECT { left: (at.0 + ((r.x - m) * k) as i32).max(0), top: 0, right: (at.0 + ((r.x + r.w + m) * k) as i32).min(self.s.w), bottom: (at.1 + ((r.h + m) * k) as i32).min(self.s.h) };
         let was = std::mem::replace(&mut self.reach, now_at);
         let t_draw = now.elapsed();
         self.put(self.shown.then(|| RECT { left: was.left.min(now_at.left), top: 0, right: was.right.max(now_at.right), bottom: was.bottom.max(now_at.bottom) }));
@@ -2341,6 +2472,7 @@ impl App {
     fn frame(&self, now: Instant, wave: Option<f32>) -> Frame {
         let m = &self.m;
         Frame {
+            pose: self.spot().pose,
             cx: WIN_W / 2.0,
             w: m.w.get(now),
             h: m.h.get(now),
@@ -2380,7 +2512,7 @@ impl App {
                 _ => Dots::Closed,
             },
             dot: m.dot.get(now),
-            mark: self.facts.mic_off && self.mode < Mode::Toast && !self.is_line(),
+            mark: self.facts.mic_off && self.mode < Mode::Toast && !self.is_line() && !self.m.side,
         }
     }
 
@@ -2407,7 +2539,7 @@ impl App {
     /// The picture to the screen, or the part of it that changed.
     fn put(&self, part: Option<RECT>) {
         let size = SIZE { cx: self.s.w, cy: self.s.h };
-        let (at, zero) = (POINT { x: self.place.x(), y: self.place.top }, POINT::default());
+        let (at, zero) = (POINT { x: self.spot().x(), y: self.spot().y() }, POINT::default());
         let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
         let part = part.as_ref().map_or(std::ptr::null(), |r| r as *const RECT);
         let info = UPDATELAYEREDWINDOWINFO { cbSize: std::mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32, pptDst: &at, psize: &size, hdcSrc: self.s.dc, pptSrc: &zero, pblend: &blend, dwFlags: ULW_ALPHA, prcDirty: part, ..Default::default() };

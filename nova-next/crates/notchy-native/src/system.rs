@@ -72,12 +72,27 @@ impl Counted {
     }
 }
 
-/// `seen`: the tab is open, the island is hidden over a full-screen app. Ends when the other end is gone.
-pub fn work(seen: Receiver<(bool, bool)>, dots: &std::sync::atomic::AtomicBool, tell: impl Fn(Told)) {
+/// The weather's icon (views/system.js wxKind).
+pub fn sky(code: i64, day: bool) -> &'static [&'static str] {
+    const TOP: &str = "M4 14.9A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.24";
+    match code {
+        0 if day => &["M16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0Z", "M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"],
+        0 => &["M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"],
+        1 | 2 if day => &["M12 2v2M4.9 4.9l1.4 1.4M20 12h2M19.1 4.9l-1.4 1.4M15.95 12.65a4 4 0 0 0-5.93-4.13", "M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z"],
+        1..=3 => &["M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"],
+        45 | 48 => &[TOP, "M16 17H7M17 21H9"],
+        71..=77 | 85 | 86 => &[TOP, "M8 15h.01M8 19h.01M12 17h.01M12 21h.01M16 15h.01M16 19h.01"],
+        95.. => &["M6 16.33A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 .5 8.97", "m13 12-3 5h4l-3 5"],
+        _ => &[TOP, "M16 14v6M8 14v6M12 16v6"],
+    }
+}
+
+/// `seen`: the tab is open, the island is hidden over a full-screen app, the numbers are on the closed island. Ends when the other end is gone.
+pub fn work(seen: Receiver<(bool, bool, bool)>, dots: &std::sync::atomic::AtomicBool, tell: impl Fn(Told)) {
     const EVERY: Duration = Duration::from_secs(2);
     let smi = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\nvidia-smi.exe");
     let has_gpu = smi.exists();
-    let (mut open, mut full) = (false, true);
+    let (mut open, mut full, mut side) = (false, true, false);
     let mut used = Default::default();
     let mut was: Option<Counted> = None;
     let (mut pinged, mut gpu_at): (Option<Instant>, Option<Instant>) = (None, None);
@@ -90,7 +105,7 @@ pub fn work(seen: Receiver<(bool, bool)>, dots: &std::sync::atomic::AtomicBool, 
                 tell(Told::Used(now));
             }
         }
-        if open {
+        if open || side {
             let now = Counted::now();
             if let Some(was) = &was {
                 let ping = netspeed::PING_MS.load(std::sync::atomic::Ordering::Relaxed);
@@ -112,8 +127,8 @@ pub fn work(seen: Receiver<(bool, bool)>, dots: &std::sync::atomic::AtomicBool, 
         }
         match seen.recv_timeout(EVERY) {
             Ok(s) => {
-                let opened = s.0 && !open;
-                (open, full) = s;
+                let opened = (s.0 || s.2) && !(open || side);
+                (open, full, side) = s;
                 if opened {
                     // the first numbers after a quarter of a second
                     was = Some(Counted::now());

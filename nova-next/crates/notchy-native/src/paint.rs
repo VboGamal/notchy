@@ -424,6 +424,8 @@ pub struct Surface {
     pub h: i32,
     pub k: f32,
     pub rt: ID2D1DCRenderTarget,
+    /// where (0, 0) of what is drawn falls, in device pixels
+    pub at: std::cell::Cell<(i32, i32)>,
 }
 
 impl Drop for Surface {
@@ -450,14 +452,14 @@ impl Surface {
             rt.BindDC(dc, &RECT { left: 0, top: 0, right: w, bottom: h })?;
             rt.SetDpi(96.0 * k, 96.0 * k);
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            Ok(Surface { dc, bmp, old, bits: bits as *mut u8, w, h, k, rt })
+            Ok(Surface { dc, bmp, old, bits: bits as *mut u8, w, h, k, rt, at: Default::default() })
         }
     }
 
     pub fn begin(&self) {
         unsafe {
             self.rt.BeginDraw();
-            self.rt.SetTransform(&Matrix3x2::identity());
+            self.transform(&Matrix3x2::identity());
             self.rt.Clear(Some(&D2D1_COLOR_F::default()));
         }
     }
@@ -465,7 +467,7 @@ impl Surface {
     pub fn begin_in(&self, r: Rect) {
         unsafe {
             self.rt.BeginDraw();
-            self.rt.SetTransform(&Matrix3x2::identity());
+            self.transform(&Matrix3x2::identity());
             self.rt.PushAxisAlignedClip(&self.snap_rect(r).d2d(), D2D1_ANTIALIAS_MODE_ALIASED);
             self.rt.Clear(None);
         }
@@ -489,7 +491,8 @@ impl Surface {
 
     /// A small rounded box painted without Direct2D, 4 x 4 samples a pixel (between end() and begin()).
     pub fn pill(&self, r: Rect, (rx, ry): (f32, f32), c: Rgba) {
-        let k = self.k;
+        let (k, at) = (self.k, self.at.get());
+        let r = Rect { x: r.x + at.0 as f32 / k, y: r.y + at.1 as f32 / k, ..r };
         let (x0, y0) = ((r.x * k) as i32, (r.y * k) as i32);
         let (x1, y1) = ((((r.x + r.w) * k).ceil() as i32).min(self.w), (((r.y + r.h) * k).ceil() as i32).min(self.h));
         let (mx, my) = r.center();
@@ -514,7 +517,8 @@ impl Surface {
     /// A CSS px value on a whole device pixel.
     /// A picture laid over the pixels themselves, its left at `x` (device pixels), only inside the box.
     pub fn lay(&self, p: &Pixels, x: i32, (left, top, right): (i32, i32, i32)) {
-        let (w, all) = (self.w, self.pixels_mut());
+        let (w, all, at) = (self.w, self.pixels_mut(), self.at.get());
+        let (x, left, top, right) = (x + at.0, left + at.0, top + at.1, right + at.0);
         for y in 0..(p.h as i32).min(self.h - top) {
             for at in left.max(x).max(0)..right.min(x + p.w as i32).min(w) {
                 let from = &p.px[((y * p.w as i32 + at - x) * 4) as usize..][..4];
@@ -537,7 +541,8 @@ impl Surface {
     }
 
     pub fn transform(&self, m: &Matrix3x2) {
-        unsafe { self.rt.SetTransform(m) }
+        let (x, y) = self.at.get();
+        unsafe { self.rt.SetTransform(&Matrix3x2 { M31: m.M31 + x as f32 / self.k, M32: m.M32 + y as f32 / self.k, ..*m }) }
     }
 
     fn brush(&self, c: Rgba) -> Result<ID2D1SolidColorBrush> {

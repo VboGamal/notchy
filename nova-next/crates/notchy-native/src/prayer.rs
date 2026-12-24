@@ -148,6 +148,13 @@ impl Prayer {
 }
 
 /// h:mm:ss, or m:ss under an hour
+/// "7:35:53" as "7:36", under an hour "36m" (views/prayer.js shortLeft).
+pub fn short(left: &str) -> String {
+    let s = left.split(':').fold(0, |n, p| n * 60 + p.parse::<u32>().unwrap_or(0));
+    let m = s.div_ceil(60);
+    if m >= 60 { format!("{}:{:02}", m / 60, m % 60) } else { format!("{m}m") }
+}
+
 fn left(ms: f64) -> String {
     let s = (ms / 1000.0).floor().max(0.0) as u64;
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
@@ -237,6 +244,7 @@ mod tests {
         let (day, night) = (p.view(now, true), p.view(now + 8.0 * 3600e3, true));
         assert_eq!((day.rows.len(), day.rows[0].name.as_str(), day.rows[5].iftar), (7, "الإمساك", true));
         assert!(day.ramadan.unwrap().contains("الإفطار") && night.ramadan.unwrap().contains("الإمساك"));
+        assert_eq!(["7:35:53", "59:01", "35:00"].map(short), ["7:36", "1:00", "35m"]);
         assert_eq!(left(3_725_000.0) + " " + &left(65_999.0), "1:02:05 1:05");
     }
 }

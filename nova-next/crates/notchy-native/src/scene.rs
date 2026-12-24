@@ -13,6 +13,10 @@ pub const IDLE: (f32, f32, f32) = (150.0, 30.0, 12.0);
 pub const COMPACT: (f32, f32, f32) = (170.0, 30.0, 12.0);
 /// How much wider the closed notch is with the muted microphone's mark, and with the dots of the
 /// microphone and camera in use.
+/// Closed on the screen's side: idle, with a song or the timer, with an alert.
+pub const SIDE_IDLE: (f32, f32, f32) = (44.0, 244.0, 22.0);
+pub const SIDE_COMPACT: (f32, f32, f32) = (44.0, 136.0, 22.0);
+pub const SIDE_TOAST: (f32, f32, f32) = (44.0, 168.0, 22.0);
 pub fn wider(idle: bool, mark: bool, dots: bool) -> f32 {
     22.0 * if idle { mark as u8 + dots as u8 } else { (mark || dots) as u8 } as f32
 }
@@ -168,6 +172,7 @@ pub struct Facts {
     pub app: String,
     pub time: String,
     pub temp: Option<String>,
+    pub side: Side,
     pub has: bool,
     pub title: String,
     pub artist: String,
@@ -435,9 +440,47 @@ impl Layer {
     pub const OUT: Layer = Layer { opacity: 0.0, blur: 6.0, scale: 0.92 };
 }
 
+/// What the island touches: its corners there are square.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub enum Pose {
+    #[default]
+    Top,
+    /// lower on the screen: nothing
+    Low,
+    Left,
+    Right,
+}
+impl Pose {
+    pub fn side(self) -> bool {
+        matches!(self, Pose::Left | Pose::Right)
+    }
+    /// The island's box, going on past the edge it touches.
+    fn body(self, r: Rect) -> Rect {
+        match self {
+            Pose::Top => Rect { y: -60.0, h: r.y + r.h + 60.0, ..r },
+            Pose::Low => r,
+            Pose::Left => Rect { x: r.x - 60.0, w: r.w + 60.0, ..r },
+            Pose::Right => Rect { w: r.w + 60.0, ..r },
+        }
+    }
+}
+
+/// What the island says closed on the screen's side, beside the time.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Side {
+    /// "24 Thu"
+    pub day: String,
+    pub sky: Option<&'static [&'static str]>,
+    /// the processor and the memory, 0..1
+    pub load: Option<(f32, f32)>,
+    /// the next prayer, and how long until it
+    pub next: Option<(String, String)>,
+}
+
 /// One picture of the island, every moving value already worked out.
 #[derive(Clone, Debug)]
 pub struct Frame {
+    pub pose: Pose,
     pub cx: f32,
     pub w: f32,
     pub h: f32,
@@ -769,6 +812,32 @@ fn sound_hit(r: Rect, v: &sound::View, x: f32, y: f32) -> Option<Target> {
     }
     (0..2).find(|i| pick_button(&cards, *i).has(x, y)).map(Target::Pick)
 }
+/// An alert's icon, its colour and its words'.
+fn note_look(f: &Facts) -> (&'static [&'static str], Rgba, Rgba) {
+    match f.toast.note {
+        Note::Soon => (MOON, GOLD, WHITE),
+        Note::Prayer => (MOON, GOLD, GOLD),
+        Note::Done => (BELL, ORANGE, ORANGE),
+        Note::MicOff => (MIC, ALARM, WHITE),
+        Note::MicOn => (MIC, GREEN, WHITE),
+        Note::Bright => (SUN, YELLOW, WHITE),
+        Note::MicUsed => (MIC, ORANGE, WHITE),
+        Note::CamUsed => (CAMERA, GREEN, WHITE),
+        Note::Hot | Note::Color | Note::Shot | Note::App => (&[] as &[&str], WHITE, WHITE),
+        Note::Charging => (BOLT, GREEN, WHITE),
+        Note::Battery => (BOLT, WHITE, WHITE),
+        Note::Low => (BOLT, ALARM, WHITE),
+        Note::Keys => (KEYS, WHITE, WHITE),
+        Note::Caps => (LOCK, YELLOW, WHITE),
+        Note::CapsOff => (LOCK, WHITE, WHITE),
+        Note::NetOn => (NET, GREEN, WHITE),
+        Note::NetOff => (NET_OFF, ALARM, Rgba(255.0, 138.0, 128.0, 1.0)),
+        Note::Link => (LINK, SKY, WHITE),
+        Note::Math => (CALC, AMBER, WHITE),
+        Note::Words => (WORDS, SOFT, WHITE),
+        Note::Volume => (if f.muted || f.vol <= 0.0 { SPEAKER_MUTE } else if f.vol < 0.4 { SPEAKER_LOW } else { SPEAKER }, WHITE, WHITE),
+    }
+}
 /// The closed notch's room for its words, beside the mark and the dots.
 fn between(r: Rect, f: &Facts) -> Rect {
     let (left, right) = (if f.mic_off { 24.0 } else { 0.0 }, if f.sys.used.iter().any(|u| !u.is_empty()) { 22.0 } else { 0.0 });
@@ -988,6 +1057,11 @@ fn wave(t: Option<f32>) -> [f32; 5] {
     })
 }
 
+/// Where the wave is on the screen's side: four bars there, under the cover.
+fn side_eq(r: Rect) -> (f32, f32) {
+    (r.x + (r.w - 16.0) / 2.0, r.y + r.h / 2.0 + 7.5)
+}
+
 /// The wave's bars at full height, and how much of it each has at `t`.
 fn bars(s: &Surface, x: f32, y: f32, (w, gap, h): (f32, f32, f32), t: Option<f32>) -> [(Rect, f32); 5] {
     let tall = wave(t);
@@ -1062,6 +1136,9 @@ impl Scene {
     pub fn timer_box(&self, fr: &Frame, f: &Facts) -> Rect {
         let r = fr.rect();
         let r = if fr.open == Layer::IN { r } else { between(r, f) };
+        if fr.pose.side() && fr.open != Layer::IN {
+            return fr.rect();
+        }
         if fr.open == Layer::IN { Rect::new(r.x + 16.0, 85.0, 129.0, 129.0) } else { Rect::new(r.x + r.w - 70.0, 4.0, 60.0, 22.0) }
     }
 
@@ -1070,8 +1147,7 @@ impl Scene {
         // the island stands on a whole device pixel, and everything in it is placed from there
         let r = Rect { x: s.snap(fr.rect().x), ..fr.rect() };
         let sr = s.snap_rect(fr.rect());
-        // docked: the top corners are square, so the shape starts above the screen's edge
-        let shape = Rect::new(sr.x, -60.0, sr.w, sr.h + 60.0);
+        let shape = fr.pose.body(sr);
         match only {
             Some(b) => s.begin_in(b),
             None => s.begin(),
@@ -1143,6 +1219,7 @@ impl Scene {
         for (i, c) in on.into_iter().enumerate() {
             let along = i as f32 * (d + gap);
             let (x, y) = match fr.dots {
+                _ if fr.pose.side() && fr.open == Layer::OUT => (r.x + (r.w - run) / 2.0 + along, r.y + 10.0),
                 Dots::Closed => (r.x + r.w - 12.0 - run + along, r.y + (r.h - d) / 2.0),
                 Dots::Toast => (r.x + r.w - 6.0 - d, r.y + (r.h - run) / 2.0 + along),
                 _ => (r.x + r.w - 26.0 - run + along, r.y + 12.0),
@@ -1160,6 +1237,8 @@ impl Scene {
 
     fn shadows(&self, kit: &Kit, s: &Surface, r: Rect, shape: Rect, fr: &Frame) -> Result<()> {
         let t = fr.shadow;
+        // the shadow of a box on the side goes on with it past the edge
+        let (r, top) = (if fr.pose == Pose::Top { r } else { shape }, fr.pose == Pose::Top);
         let m = |a: f32, b: f32| a + (b - a) * t;
         // the open island's numbers, or the card's
         let to = |open: f32, card: f32| open + (card - open) * fr.carded;
@@ -1167,9 +1246,9 @@ impl Scene {
         if t > 0.0 {
             let spread = 0.5 * t;
             s.ring(kit, shape.inset(-spread), fr.r + spread, shape, fr.r, black(to(0.35, 0.4) * t.min(1.0)))?;
-            s.shadow(kit, r, fr.r, true, Shadow { y: to(8.0, 24.0) * t, blur: to(14.0, 60.0) * t, spread: to(-6.0, -12.0) * t, color: black(to(0.45, 0.6) * t.min(1.0)) })?;
+            s.shadow(kit, r, fr.r, top, Shadow { y: to(8.0, 24.0) * t, blur: to(14.0, 60.0) * t, spread: to(-6.0, -12.0) * t, color: black(to(0.45, 0.6) * t.min(1.0)) })?;
         }
-        s.shadow(kit, r, fr.r, true, Shadow { y: m(6.0, to(1.0, 2.0)), blur: m(18.0, to(3.0, 4.0)), spread: m(-6.0, 0.0), color: black(m(0.45, to(0.18, 0.2))) })
+        s.shadow(kit, r, fr.r, top, Shadow { y: m(6.0, to(1.0, 2.0)), blur: m(18.0, to(3.0, 4.0)), spread: m(-6.0, 0.0), color: black(m(0.45, to(0.18, 0.2))) })
     }
 
     fn surface(&mut self, kit: &Kit, s: &Surface, r: Rect, shape: Rect, fr: &Frame) -> Result<()> {
@@ -1182,7 +1261,9 @@ impl Scene {
                 if self.glass_bmp.is_none() {
                     self.glass_bmp = Some(s.bitmap(g)?);
                 }
-                s.image_in(self.glass_bmp.as_ref().unwrap(), Rect::new(0.0, 0.0, WIN_W, WIN_H), shape, fr.r)?;
+                // it lies still in the window, wherever the island is drawn in it
+                let at = s.at.get();
+                s.image_in(self.glass_bmp.as_ref().unwrap(), Rect::new(-at.0 as f32 / s.k, -at.1 as f32 / s.k, WIN_W, WIN_H), shape, fr.r)?;
             }
         s.fill(shape, fr.r, tint)?;
         if fr.glow > 0.0 {
@@ -1205,10 +1286,25 @@ impl Scene {
             let e = fr.edge;
             let inner = Rect::new(r.x + e, r.y + e, r.w - 2.0 * e, r.h - 2.0 * e);
             // the top corners are square: the inner edge's top is drawn above the box and cut
-            let open_in = Rect::new(inner.x, shape.y, inner.w, inner.y + inner.h - shape.y);
+            let open_in = match fr.pose {
+                Pose::Top => Rect::new(inner.x, shape.y, inner.w, inner.y + inner.h - shape.y),
+                p => p.body(inner),
+            };
             s.ring(kit, shape, fr.r, open_in, (fr.r - e).max(0.0), white(0.22 * e))?;
-            s.fill(Rect::new(inner.x, r.y, inner.w, e), 0.0, white(0.22 * e))?;
-            s.fill(Rect::new(r.x, r.y, r.w, e), 0.0, white(0.55 * e))?;
+            if fr.pose == Pose::Top {
+                s.fill(Rect::new(inner.x, r.y, inner.w, e), 0.0, white(0.22 * e))?;
+                s.fill(Rect::new(r.x, r.y, r.w, e), 0.0, white(0.55 * e))?;
+            } else {
+                match fr.pose {
+                    Pose::Left => s.fill(Rect { x: r.x, w: e, ..inner }, 0.0, white(0.22 * e))?,
+                    Pose::Right => s.fill(Rect { x: r.x + r.w - e, w: e, ..inner }, 0.0, white(0.22 * e))?,
+                    _ => {}
+                }
+                // the light on its top edge follows the round corners
+                s.push_box(Rect { h: r.h / 2.0, ..shape });
+                s.ring(kit, shape, fr.r, Rect { y: shape.y + e, ..shape }, fr.r, white(0.55 * e))?;
+                s.pop_box();
+            }
         }
         Ok(())
     }
@@ -1223,15 +1319,19 @@ impl Scene {
 
     #[allow(clippy::too_many_arguments)]
     fn layer(&mut self, kit: &Kit, s: &Surface, which: usize, r: Rect, fr: &Frame, f: &Facts, t: &Touch) -> Result<()> {
-        let r = if which < 2 { between(r, f) } else { r };
+        let side = fr.pose.side();
+        let r = if which < 2 && !side { between(r, f) } else { r };
         match which {
+            0 if side => self.side_idle(kit, s, r, f),
+            1 if side => self.side_compact(kit, s, r, fr, f),
+            2 if side => self.side_toast(kit, s, r, f),
             0 => {
                 let font = Font { size: 13.0, ..TIME };
                 let w = kit.measure(&f.time, font);
                 s.text(kit, &f.time, font, r.x + (r.w - w) / 2.0, r.y + (r.h - kit.line(font)) / 2.0, 0.0, 1000.0, false, WHITE)
             }
             1 => self.compact(kit, s, r, fr, f),
-            2 if f.toast.note == Note::App => self.notification(kit, s, r, fr.r, &f.toast, !f.toast.moves || fr.wave.is_some()),
+            2 if f.toast.note == Note::App => self.notification(kit, s, r, fr.r, &f.toast, !f.toast.moves || fr.wave.is_some(), fr.pose),
             2 => self.toast(kit, s, r, f),
             5 => self.peek(kit, s, r, fr, f),
             3 => self.reminder(kit, s, r, fr, f, t),
@@ -1244,9 +1344,10 @@ impl Scene {
     /// and for five bars 60 times a second that was most of a core.
     pub fn wave(&self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: Option<f32>) -> Rect {
         let r = Rect { x: s.snap(fr.rect().x), ..fr.rect() };
-        let ((x, y), size) = if fr.open == Layer::IN { (Places::new(kit, r, f, &fr.tabs).eq, BIG) } else if fr.peek == Layer::IN { ((r.x + r.w - 49.0, 29.0), BIG) } else { let r = between(r, f); ((r.x + r.w - 14.0 - 20.5, r.y + r.h / 2.0 - 6.5), SMALL) };
+        let n = if fr.pose.side() && fr.open != Layer::IN && fr.peek != Layer::IN { 4 } else { 5 };
+        let ((x, y), size) = if n == 4 { (side_eq(r), SMALL) } else if fr.open == Layer::IN { (Places::new(kit, r, f, &fr.tabs).eq, BIG) } else if fr.peek == Layer::IN { ((r.x + r.w - 49.0, 29.0), BIG) } else { let r = between(r, f); ((r.x + r.w - 14.0 - 20.5, r.y + r.h / 2.0 - 6.5), SMALL) };
         if t.is_some() {
-            for (b, k) in bars(s, x, y, size, t) {
+            for (b, k) in bars(s, x, y, size, t).into_iter().take(n) {
                 s.pill(Rect { y: b.y + b.h / 2.0 * (1.0 - k), h: b.h * k, ..b }, (b.w / 2.0, 2.0 * k), MINT);
             }
         }
@@ -1263,8 +1364,8 @@ impl Scene {
         Rect::new(r.x + 16.0, 112.0, 468.0, 96.0)
     }
 
-    fn eq(&self, s: &Surface, x: f32, y: f32, size: (f32, f32, f32), t: Option<f32>) -> Result<()> {
-        for (b, k) in bars(s, x, y, size, t) {
+    fn eq(&self, s: &Surface, x: f32, y: f32, size: (f32, f32, f32), t: Option<f32>, n: usize) -> Result<()> {
+        for (b, k) in bars(s, x, y, size, t).into_iter().take(n) {
             s.transform(&about(0.0, b.y + size.2 / 2.0, 1.0, k));
             s.fill(b, 2.0, MINT)?;
         }
@@ -1288,8 +1389,89 @@ impl Scene {
         }
         match (fr.wave, f.playing) {
             (None, true) => Ok(()),
-            (t, p) => self.eq(s, r.x + r.w - 14.0 - 20.5, r.y + r.h / 2.0 - 6.5, SMALL, t.filter(|_| p)),
+            (t, p) => self.eq(s, r.x + r.w - 14.0 - 20.5, r.y + r.h / 2.0 - 6.5, SMALL, t.filter(|_| p), 5),
         }
+    }
+
+    /// Words in the middle of the island on the screen's side.
+    fn middle(&self, kit: &Kit, s: &Surface, r: Rect, t: &str, font: Font, y: f32, c: Rgba) -> Result<()> {
+        self.to_right(kit, s, t, font, r.x + (r.w + kit.measure(t, font)) / 2.0, y, 0.0, c)
+    }
+
+    /// Closed on the screen's side: the time, the day, the weather, the computer and the next prayer.
+    fn side_idle(&self, kit: &Kit, s: &Surface, r: Rect, f: &Facts) -> Result<()> {
+        let (big, small) = (Font { size: 12.0, ..TIME }, font(10.0, 400));
+        let pair = 29.8;
+        let v = &f.side;
+        let sky = v.sky.zip(f.temp.as_ref());
+        let rows = 45.8 + sky.map_or(0.0, |_| 39.0) + v.load.map_or(0.0, |_| 2.0 * (pair + 6.0)) + v.next.as_ref().map_or(0.0, |_| pair + 6.0);
+        let mut y = r.y + (r.h - rows) / 2.0;
+        self.middle(kit, s, r, f.time.split(' ').next().unwrap_or(""), big, y, WHITE)?;
+        self.middle(kit, s, r, &v.day, small, y + 22.0, SOFT)?;
+        s.fill(s.snap_rect(Rect::new(r.x + 13.0, y + 42.8, 18.0, 1.0)), 0.0, white(0.16))?;
+        y += 51.8;
+        if let Some((icon, temp)) = sky {
+            s.icon(kit, icon, Rect::new(r.x + 14.0, y, 16.0, 16.0), S, YELLOW)?;
+            self.middle(kit, s, r, temp, big, y + 17.0, WHITE)?;
+            y += 39.0;
+        }
+        let pct = |v: f32| format!("{}%", (v * 100.0).round());
+        let load = v.load.map(|(c, m)| [("CPU", pct(c), SOFT), ("RAM", pct(m), SOFT)]);
+        let next = v.next.as_ref().map(|(n, l)| (n.as_str(), l.clone(), GOLD));
+        for (name, value, c) in load.into_iter().flatten().chain(next) {
+            self.middle(kit, s, r, name, small, y, c)?;
+            self.middle(kit, s, r, &value, big, y + 13.8, WHITE)?;
+            y += pair + 6.0;
+        }
+        Ok(())
+    }
+
+    fn side_compact(&mut self, kit: &Kit, s: &Surface, r: Rect, fr: &Frame, f: &Facts) -> Result<()> {
+        let mid = r.y + r.h / 2.0;
+        if f.timer.notch {
+            let c = phase_color(f.timer.phase);
+            s.icon(kit, CLOCK, Rect::new(r.x + 15.0, mid - 26.0, 18.0, 18.0), S, c)?;
+            return self.middle(kit, s, r, &fmt(f.timer.left.ceil()), Font { size: 11.5, ..TIME }, mid + 10.0, c);
+        }
+        let a = s.snap_rect(Rect::new(r.x + 12.0, mid - 20.5, 20.0, 20.0));
+        if !self.art.small.px.is_empty() {
+            let [_, small, ..] = self.arts(s, fr.compact != Layer::IN)?;
+            s.ring(kit, a.inset(-0.5), 6.5, a, 6.0, white(0.15))?;
+            s.image_rounded(&small, a, 6.0)?;
+        }
+        let (x, y) = side_eq(r);
+        match (fr.wave, f.playing) {
+            (None, true) => Ok(()),
+            (t, p) => self.eq(s, x, y, SMALL, t.filter(|_| p), 4),
+        }
+    }
+
+    /// An alert on the screen's side: its icon, how much of it there is, and its value.
+    fn side_toast(&self, kit: &Kit, s: &Surface, r: Rect, f: &Facts) -> Result<()> {
+        let (t, face) = (&f.toast, Font { size: 11.0, ..TIME });
+        let bar = matches!(t.note, Note::Volume | Note::Bright | Note::Charging | Note::Battery | Note::Low);
+        let value = if t.note == Note::Done { "Done" } else { &t.value };
+        let mut y = r.y + (r.h - 39.4 - if bar { 92.0 } else { 0.0 }) / 2.0;
+        let b = Rect::new(r.x + 13.5, y, 17.0, 17.0);
+        let (icon, tint, _) = note_look(f);
+        match t.note {
+            Note::Color => s.fill(s.snap_rect(b), 5.0, t.color.unwrap_or(WHITE))?,
+            Note::App | Note::Shot if self.pic.is_some() && !t.plain => s.image_rounded(&s.bitmap(self.pic.as_ref().unwrap())?, s.snap_rect(b.inset(-4.0)), 6.0)?,
+            Note::App | Note::Shot | Note::Hot => s.icon(kit, BELL, b, S, t.color.unwrap_or(WHITE))?,
+            _ => s.icon(kit, icon, b, S, tint)?,
+        }
+        y += 25.0;
+        if bar {
+            let b = s.snap_rect(Rect::new(r.x + 19.0, y, 6.0, 84.0));
+            s.fill(b, 3.0, white(0.18))?;
+            let h = b.h * t.level.clamp(0.0, 1.0);
+            s.fill(s.snap_rect(Rect { y: b.y + b.h - h, h, ..b }), 3.0, match t.note { Note::Charging => GREEN, Note::Low => ALARM, _ => WHITE })?;
+            y += 92.0;
+        }
+        s.push_box(r);
+        let done = self.middle(kit, s, r, value, face, y, WHITE);
+        s.pop_box();
+        done
     }
 
     fn open(&mut self, kit: &Kit, s: &Surface, r: Rect, fr: &Frame, f: &Facts, t: &Touch) -> Result<()> {
@@ -1383,7 +1565,7 @@ impl Scene {
         s.text(kit, &f.title, TITLE, bx, top, 20.0, p.text_w, false, WHITE)?;
         s.text(kit, f.oops.unwrap_or(&f.artist), font(12.5, 400), bx, top + 22.0, 16.875, p.text_w, false, if f.oops.is_some() { Rgba(255.0, 69.0, 58.0, 1.0) } else { SOFT })?;
         if fr.wave.is_some() || !f.playing {
-            self.eq(s, p.eq.0, p.eq.1, BIG, fr.wave.filter(|_| f.playing))?;
+            self.eq(s, p.eq.0, p.eq.1, BIG, fr.wave.filter(|_| f.playing), 5)?;
         }
         if let Some(b) = p.pip {
             let h = t.hover[Target::PopOut.index()];
@@ -1939,29 +2121,8 @@ impl Scene {
     fn toast(&self, kit: &Kit, s: &Surface, r: Rect, f: &Facts) -> Result<()> {
         let (t, face) = (&f.toast, Font { size: 13.0, ..TIME });
         let y = r.y + (r.h - kit.line(face)) / 2.0;
-        let (icon, tint, ink) = match t.note {
-            Note::Soon => (MOON, GOLD, WHITE),
-            Note::Prayer => (MOON, GOLD, GOLD),
-            Note::Done => (BELL, ORANGE, ORANGE),
-            Note::MicOff => (MIC, ALARM, WHITE),
-            Note::MicOn => (MIC, GREEN, WHITE),
-            Note::Bright => (SUN, YELLOW, WHITE),
-            Note::MicUsed => (MIC, ORANGE, WHITE),
-            Note::CamUsed => (CAMERA, GREEN, WHITE),
-            Note::Hot | Note::Color | Note::Shot | Note::App => (&[] as &[&str], WHITE, WHITE),
-            Note::Charging => (BOLT, GREEN, WHITE),
-            Note::Battery => (BOLT, WHITE, WHITE),
-            Note::Low => (BOLT, ALARM, WHITE),
-            Note::Keys => (KEYS, WHITE, WHITE),
-            Note::Caps => (LOCK, YELLOW, WHITE),
-            Note::CapsOff => (LOCK, WHITE, WHITE),
-            Note::NetOn => (NET, GREEN, WHITE),
-            Note::NetOff => (NET_OFF, ALARM, Rgba(255.0, 138.0, 128.0, 1.0)),
-            Note::Link => (LINK, SKY, WHITE),
-            Note::Math => (CALC, AMBER, WHITE),
-            Note::Words => (WORDS, SOFT, WHITE),
-            Note::Volume => (if f.muted || f.vol <= 0.0 { SPEAKER_MUTE } else if f.vol < 0.4 { SPEAKER_LOW } else { SPEAKER }, WHITE, WHITE),
-        };
+        let (icon, tint, ink) = note_look(f);
+
         s.icon(kit, icon, Rect::new(r.x + 14.0, r.y + r.h / 2.0 - 8.5, 17.0, 17.0), S, tint)?;
         if matches!(t.note, Note::Volume | Note::Bright) {
             // the page squeezes the volume's: its class has a meaning of its own there
@@ -2031,14 +2192,15 @@ impl Scene {
     }
 
     /// Another app's notification, lit in its colour.
-    fn notification(&self, kit: &Kit, s: &Surface, r: Rect, round: f32, t: &Toast, words: bool) -> Result<()> {
+    fn notification(&self, kit: &Kit, s: &Surface, r: Rect, round: f32, t: &Toast, words: bool, pose: Pose) -> Result<()> {
         let c = t.color.unwrap_or(MINT);
         let (b, mid) = (s.snap_rect(r), r.y + r.h / 2.0);
-        // docked: the top corners are square
-        let shape = Rect::new(b.x, -60.0, b.w, b.h + 60.0);
+        let shape = pose.body(b);
         s.radial(shape, round, (r.x, mid), (r.w * 1.3, r.h * 2.2), &[(0.0, c.alpha(0.4)), (0.62, c.alpha(0.0))], 1.0)?;
         s.ring(kit, shape, round, shape.inset(1.0), (round - 1.0).max(0.0), c.alpha(0.35))?;
-        s.fill(Rect::new(b.x + 1.0, b.y, b.w - 2.0, 1.0), 0.0, c.alpha(0.35))?;
+        if pose == Pose::Top {
+            s.fill(Rect::new(b.x + 1.0, b.y, b.w - 2.0, 1.0), 0.0, c.alpha(0.35))?;
+        }
         if t.plain {
             s.icon(kit, BELL, Rect::new(r.x + 14.0, mid - 8.5, 17.0, 17.0), S, c)?;
         } else if let Some(p) = &self.pic {
@@ -2084,7 +2246,7 @@ impl Scene {
         s.text(kit, &f.title, Font { spacing: -0.15, ..font(15.0, 600) }, x, 26.988, 18.75, w, false, WHITE)?;
         s.text(kit, &f.artist, font(12.5, 400), x, 47.737, 16.875, w, false, SOFT)?;
         if fr.wave.is_some() || !f.playing {
-            self.eq(s, r.x + r.w - 49.0, 29.0, BIG, fr.wave.filter(|_| f.playing))?;
+            self.eq(s, r.x + r.w - 49.0, 29.0, BIG, fr.wave.filter(|_| f.playing), 5)?;
         }
         Ok(())
     }

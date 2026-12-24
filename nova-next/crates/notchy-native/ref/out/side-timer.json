@@ -1,0 +1,10 @@
+[{"el":"div#island.dl-indet.vertical.side-left.compact","x":0,"y":112,"w":44,"h":136},
+{"el":"div.clip","x":0,"y":112,"w":44,"h":136,"bg":"rgba(20, 20, 26, 0.6)","sh":"rgba(0, 0, 0, 0.45) 0px 6px 18px -6px","br":"0px 22px 22px 0px"},
+{"el":"canvas#bd","x":0,"y":0,"w":640,"h":360,"tf":"matrix(1, 0, 0, 1, 0, -112)"},
+{"el":"div.tint","x":0,"y":112,"w":44,"h":136,"bg":"rgb(0, 0, 0)"},
+{"el":"div.sheen","x":0,"y":112,"w":44,"h":136,"bgi":"linear-gradient(rgba(255, 255, 255, 0.06), rgba(0, 0, 0, 0) 45%)","br":"0px 22px 22px 0px"},
+{"el":"div.pv-dots","x":32,"y":180,"w":0,"h":0,"tf":"matrix(1, 0, 0, 1, 0, 0)"},
+{"el":"div.layer.vlayer.l-vcompact.timer","x":0,"y":112,"w":44,"h":136},
+{"el":"svg","x":15,"y":154,"w":18,"h":18,"color":"rgb(255, 159, 10)","stroke":"1.9px","svg":"<circle cx=\"12\" cy=\"13\" r=\"8\"></circle><path d=\"M12 9v4l2 2M"},
+{"el":"span#vc-time.c-time","x":3.375,"y":190,"w":37.237,"h":16,"text":"1:30:00","tx":[3.375,190,37.237,16],"font":"\"SF Pro Display\", \"Segoe UI Variable Dis | 11.5px | 600 | normal | tabular-nums","color":"rgb(255, 159, 10)"},
+{"el":"div.sc","x":0,"y":112,"w":44,"h":136}]

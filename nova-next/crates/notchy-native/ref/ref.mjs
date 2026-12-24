@@ -101,6 +101,9 @@ const DUMP = `(() => {
   return JSON.stringify(res, null, 0).replace(/},{/g, '},\\n{');
 })()`;
 
+const times = (fajr, sunrise, dhuhr, asr, maghrib, isha) => ({ imsak: '05:07', fajr, sunrise, dhuhr, asr, maghrib, isha });
+const day = (date, t, hijri) => ({ date, times: t, tz: 'Africa/Cairo', hijri, hijriMonth: 7, method: 'Egyptian General Authority of Survey' });
+const prayerData = { city: 'Giza', today: day('2026-12-23', times('05:16', '06:48', '11:54', '14:43', '17:01', '18:24'), '14 رجب 1448'), tomorrow: day('2026-12-24', times('05:17', '06:49', '11:55', '14:44', '17:01', '18:24'), '15 رجب 1448') };
 async function fresh(lyrics, at) {
   await call('Page.addScriptToEvaluateOnNewDocument', { source: `window.__lyrics = ${JSON.stringify(lyrics || '')}; window.__at = ${JSON.stringify(at || null)};` });
   await call('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/index.html` });
@@ -186,10 +189,7 @@ if (only === 'motion') {
 
 // the Prayer tab, its two alerts, and the cards (a made-up place)
 async function prayer() {
-  const times = (fajr, sunrise, dhuhr, asr, maghrib, isha) => ({ imsak: '05:07', fajr, sunrise, dhuhr, asr, maghrib, isha });
-  const day = (date, t, hijri) => ({ date, times: t, tz: 'Africa/Cairo', hijri, hijriMonth: 7, method: 'Egyptian General Authority of Survey' });
-  const data = { city: 'Giza', today: day('2026-12-23', times('05:16', '06:48', '11:54', '14:43', '17:01', '18:24'), '14 رجب 1448'), tomorrow: day('2026-12-24', times('05:17', '06:49', '11:55', '14:44', '17:01', '18:24'), '15 رجب 1448') };
-  const tab = async (at) => { await fresh('', at); await js(`fire('onPrayer', ${JSON.stringify(data)}); selectTab('prayer'); fire('onHover', true)`); };
+  const tab = async (at) => { await fresh('', at); await js(`fire('onPrayer', ${JSON.stringify(prayerData)}); selectTab('prayer'); fire('onHover', true)`); };
   await tab(); await shot('prayer-night');
   await tab([12, 30, 0]); await shot('prayer-day');
   await js(`document.getElementById('pr-alerts').click()`); await shot('prayer-off');
@@ -198,7 +198,7 @@ async function prayer() {
   Object.assign(data.today, { hijriMonth: 7, hijri: '14 رجب 1448' });
   await fresh(); await js(`selectTab('prayer'); fire('onHover', true)`); await shot('prayer-loading');
   for (const [name, at] of [['toast-prayer', [18, 24, 5]], ['toast-soon', [14, 33, 30]]]) {
-    await fresh('', at); await js(`fire('onPrayer', ${JSON.stringify(data)})`); await shot(name);
+    await fresh('', at); await js(`fire('onPrayer', ${JSON.stringify(prayerData)})`); await shot(name);
   }
   await fresh();
   for (const kind of ['ayah', 'dhikr', 'dua']) {
@@ -330,6 +330,27 @@ async function toasts() {
   await sleep(200); await js("state.toastUntil = 0; state.toastAction = null; selectTab('clip'); fire('onHover', true)"); await sleep(1200); await shot('clip-missed');
   await js("document.querySelector('.nt-missed').click()"); await sleep(400); await shot('clip-missed-open');
 }
+// the island lower on the screen (8 px down in its window), and on the screen's sides
+async function places() {
+  const at = (side, y = 180) => js(`fire('onAnchor', ${JSON.stringify(side ? { x: side === 'left' ? 0 : 640, y, docked: false, vertical: true, side } : { x: 320, y: 8, docked: false, vertical: false, side: 'right' })})`);
+  const setArt = `window.__art = ${ART}; void 0`;
+  await fresh(); await at(); await shot('float-idle');
+  await js(setArt); await js(song({})); await js(`fire('onHover', true)`); await shot('float-open');
+  await fresh(); await at('left');
+  await js(`fire('onStats', { cpu: .12, ram: .57, rx: 0, tx: 0 }); fire('onPrayer', ${JSON.stringify(prayerData)})`);
+  await shot('side-idle');
+  await at('right'); await shot('side-idle-right');
+  await js(setArt); await js(song({})); await shot('side-compact');
+  await js(`fire('onHover', true)`); await shot('side-open'); await js(`fire('onHover', false)`);
+  await js(`showToast('vol', '', '40%', .4, 30000)`); await shot('side-vol');
+  await js(`showToast('prayer', 'حان الآن موعد صلاة العشاء', '6:24 PM', 0, 30000)`); await shot('side-prayer');
+  await fresh(); await at('left'); await js(`setTimer(120); Object.assign(state.timer, { remaining: 5400, endAt: Date.now() + 5400000, running: true }); drawTimer(); render();`); await shot('side-timer');
+}
+if (only === 'places') {
+  await places();
+  ws.close(); edge.kill(); server.close();
+  process.exit(0);
+}
 if (only === 'toasts') {
   await toasts();
   ws.close(); edge.kill(); server.close();
@@ -393,6 +414,7 @@ await sound();
 await system();
 await notes();
 await toasts();
+await places();
 
 ws.close(); edge.kill(); server.close();
 process.exit(0);
