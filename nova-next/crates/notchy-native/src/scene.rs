@@ -2210,7 +2210,8 @@ impl Scene {
             if small {
                 s.ring(kit, box_, 11.0, box_.inset(0.5), 10.5, white(0.08))?;
             }
-            s.transform(&was);
+            // it holds the window's offset already: transform() would add it again
+            unsafe { s.rt.SetTransform(&was) }
         }
 
         // the days counted down to

@@ -7,7 +7,9 @@
 A notch for the top of your Windows screen, in liquid glass.<br>
 Closed, it is a small black notch with the time. Rest the mouse on it and it opens.
 
-[**Download**](https://github.com/VboGamal/notchy/releases/latest) · Windows 10 and 11 (64-bit) · free and open source
+<a href="https://github.com/VboGamal/notchy/releases/latest/download/Notchy.exe"><img src="docs/download.svg" width="300" alt="Download Notchy.exe"></a>
+
+One file, no installer · Windows 10 and 11 (64-bit) · free and open source
 
 <img src="docs/media.png" width="760" alt="The open notch with a song, its cover and its lyrics">
 
@@ -62,8 +64,8 @@ notch shows the time and a stop button, and is not in the video itself.
 
 ## Install
 
-Download `Notchy.exe` from the [latest release](https://github.com/VboGamal/notchy/releases/latest) and run
-it. It is a single file with no installer. The file is not signed, so Windows may ask before it runs it the
+Download [`Notchy.exe`](https://github.com/VboGamal/notchy/releases/latest/download/Notchy.exe) and run it. It is
+a single file with no installer (every version is in the [releases](https://github.com/VboGamal/notchy/releases)). The file is not signed, so Windows may ask before it runs it the
 first time: **More info**, then **Run anyway**. To start it with Windows, turn that on in its Settings.
 
 The first time you press **From phone**, Windows Firewall asks whether Notchy may receive on your network.

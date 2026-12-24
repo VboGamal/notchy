@@ -379,6 +379,33 @@ mod tests {
     use super::*;
     use crate::matches::Matches;
 
+    /// An island dragged away from the top edge is the same picture, further down.
+    #[test]
+    fn dragged_down_it_looks_the_same() {
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
+        const K: f32 = 1.25;
+        const DOWN: usize = 50;
+        let kit = Kit::new(K).unwrap();
+        let s = Surface::new(&kit, (WIN_W * K) as i32, (WIN_H * K) as i32, K).unwrap();
+        let glass = blur::glass(&[90u8; 213 * 120 * 4], 213, 120);
+        for tab in 0..crate::scene::TABS {
+            let (looks, f) = (tab_looks(tab), Facts { tab, ..Default::default() });
+            let r = Rect::new(70.0, 0.0, OPEN.0, OPEN.1);
+            let frame = Frame { tabs: looks, thumb: Places::new(&kit, r, &f, &looks).thumb(tab), ..opened((tab == 0) as u8 as f32) };
+            let draw = |down: usize| {
+                s.at.set((0, down as i32));
+                let mut scene = Scene::new();
+                scene.set_glass(Some(glass.clone()));
+                scene.draw(&kit, &s, &frame, &f, &Touch::default()).unwrap();
+                s.pixels().to_vec()
+            };
+            // the panel itself: its shadow is cut at the window's edges
+            let (up, low, row) = (draw(0), draw(DOWN), s.w as usize * 4);
+            let far = (0..(OPEN.1 * K) as usize * row).filter(|i| up[*i].abs_diff(low[i + DOWN * row]) > 16).count();
+            assert_eq!(far, 0, "tab {tab}");
+        }
+    }
+
     /// The pictures of the repository's first page, all with made-up content:
     /// NOTCHY_PICTURES=<folder with wallpaper.bgra (213 x 120), cover.png and crest-<id>.png> cargo test pictures -- --ignored
     #[test]
