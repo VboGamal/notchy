@@ -2253,6 +2253,12 @@ impl App {
                 f.scroll = (f.scroll - (m.wParam.0 >> 16) as i16 as f32 / 1.2).clamp(0.0, whole_over(&self.kit, &f.text));
                 self.dirty = true;
             }
+            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == MATCHES && self.cursor().1 >= 54.0 && self.facts.matches.as_ref().is_some_and(|v| v.game.is_some()) => {
+                if let Some(g) = self.facts.matches.as_ref().and_then(|v| v.game.as_ref()).filter(|g| !g.lineups) {
+                    self.matches.scroll_game(g, (m.wParam.0 >> 16) as i16 <= 0);
+                }
+                self.show_matches();
+            }
             WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == MATCHES && self.cursor().1 >= 54.0 && self.facts.matches.as_ref().is_some_and(|v| v.table.is_some()) => {
                 let t = self.facts.matches.as_ref().and_then(|v| v.table.clone()).unwrap_or_default();
                 self.matches.scroll(&t, (m.wParam.0 >> 16) as i16 <= 0);
@@ -2733,6 +2739,14 @@ impl App {
                     self.lists.pin(f.at);
                     self.show_lists();
                 }
+            }
+            Target::Game(i) => {
+                if let Some(v) = self.facts.matches.as_ref().filter(|_| i < 3) {
+                    self.matches.open(v, if i == 0 { 0 } else { v.at + i });
+                } else {
+                    self.matches.turn(i == 3);
+                }
+                self.show_matches();
             }
             Target::Table(i) => {
                 self.matches.press(i);

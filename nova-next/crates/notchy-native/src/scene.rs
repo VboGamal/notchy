@@ -81,6 +81,7 @@ const LINK: &[&str] = &["M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7", "M1
 const CALC: &[&str] = &["M6 2h12a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z", "M8 6h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01M8 19h8"];
 const WORDS: &[&str] = &["M4 6h16M4 12h16M4 18h10"];
 const BALL: &[&str] = &["M21.5 12a9.5 9.5 0 1 1-19 0a9.5 9.5 0 1 1 19 0Z", "M12 7.5l4.3 3.1-1.6 5H9.3l-1.6-5ZM12 7.5V2.6M16.3 10.6l4.8-1.5M14.7 15.6l2.9 4M9.3 15.6l-2.9 4M7.7 10.6 2.9 9.1"];
+const SWAP: &[&str] = &["M8 20V5M3.5 9.5 8 5l4.5 4.5M16 4v15M11.5 14.5 16 19l4.5-4.5"];
 const MOON: &[&str] = &["M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"];
 const CLOCK: &[&str] = &["M20 13a8 8 0 1 1-16 0a8 8 0 1 1 16 0Z", "M12 9v4l2 2M10 2h4"];
 const SPEAKER: &[&str] = &["M11 5 6 9H2v6h4l5 4z", "M15.5 8.5a5 5 0 0 1 0 7", "M19 5a10 10 0 0 1 0 14"];
@@ -384,7 +385,7 @@ impl Default for Touch {
         Self { hover: [0.0; TARGETS], press: [0.0; TARGETS] }
     }
 }
-pub const TARGETS: usize = 87;
+pub const TARGETS: usize = 92;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
     Tab(usize), // 0 Media .. 6 Clipboard, 7 Matches
@@ -425,6 +426,8 @@ pub enum Target {
     /// "From phone", "To phone"
     Phone,
     ToPhone,
+    /// 0 the big match, 1 and 2 the rows in sight; in an opened one 3 back, 4 its lineups
+    Game(usize),
     Back,
     FullPin,
     FullCopy,
@@ -484,6 +487,7 @@ impl Target {
             Target::Table(i) => 76 + i.min(7),
             Target::Phone => 84,
             Target::ToPhone => 86,
+            Target::Game(i) => 87 + i.min(4),
             Target::Boost => 85,
         }
     }
@@ -643,6 +647,26 @@ fn table_parts(kit: &Kit, x: f32, v: &matches::View) -> Vec<(Target, Rect)> {
     l.extend((0..n).map(|i| (Target::Table(3 + i), Rect::new(x + 6.0, 54.0 + TABLE_HEAD + i as f32 * TABLE_LINE, OPEN.0 - 44.0, TABLE_LINE))));
     l
 }
+/// What opens a match, or the opened one's two buttons.
+fn game_parts(kit: &Kit, x: f32, v: &matches::View) -> Vec<(Target, Rect, &'static str)> {
+    let wide = |t: &str| kit.measure(t, SWITCH) + 18.0;
+    let right = x + OPEN.0 - 40.0;
+    let opens = |i: usize| v.opens.get(i) == Some(&true);
+    if let Some(g) = &v.game {
+        let said = if g.lineups { "Events" } else { "Lineups" };
+        return vec![(Target::Game(3), Rect::new(x + 8.0, 62.0, wide("Matches"), 22.0), "Matches"), (Target::Game(4), Rect::new(right - wide(said), 62.0, wide(said), 22.0), said)];
+    }
+    if v.table.is_some() {
+        return vec![];
+    }
+    let mut l = vec![];
+    if opens(0) {
+        let said = if v.big.stage == matches::Stage::Soon { "Teams" } else { "Events" };
+        l.push((Target::Game(0), Rect::new(right - wide(said) + 6.0, 62.0, wide(said) - 6.0, 22.0), said));
+    }
+    l.extend((0..MATCH_ROWS).filter(|i| opens(1 + v.at + i)).map(|i| (Target::Game(1 + i), Rect::new(x + 4.0, 172.0 + i as f32 * MATCH_ROW, OPEN.0 - 40.0, MATCH_ROW - 4.0), "")));
+    l
+}
 const SWITCH: Font = font(11.5, 600);
 const LEAGUE: Font = font(12.5, 600);
 
@@ -768,6 +792,12 @@ impl Places {
         }
         if f.tab == MATCHES {
             let v = f.matches.as_ref()?;
+            if let Some((t, ..)) = game_parts(kit, self.art.x, v).into_iter().find(|(_, b, _)| b.has(x, y)) {
+                return Some(t);
+            }
+            if v.game.is_some() {
+                return None;
+            }
             let hit = table_parts(kit, self.art.x, v).into_iter().find(|(_, b)| b.has(x, y)).map(|(t, _)| t);
             // one league has nothing to choose from
             return hit.filter(|t| *t != Target::Table(2) || v.table.as_ref().is_some_and(|t| t.many));
@@ -1688,6 +1718,10 @@ impl Scene {
             s.fill(s.snap_rect(b), 9.0, black(0.24).mix(white(0.17), h))?;
             self.middle(kit, s, b, "Table", SWITCH, b.y + (b.h - kit.line(SWITCH)) / 2.0, SOFT.mix(WHITE, h))?;
         }
+        let parts = game_parts(kit, x, v);
+        for (at, b, said) in parts.iter().filter(|p| !p.2.is_empty()) {
+            self.switch(kit, s, *b, said, t.hover[at.index()])?;
+        }
         let m = &v.big;
         let name = font(12.5, 600);
         for (i, side) in m.sides.iter().enumerate() {
@@ -1713,6 +1747,9 @@ impl Scene {
         let rows = &v.rows[v.at..(v.at + MATCH_ROWS).min(v.rows.len())];
         let b = s.snap_rect(Rect::new(x, 168.0, w, 76.0));
         panel(kit, s, b, 16.0)?;
+        for (at, b, _) in parts.iter().filter(|p| p.2.is_empty()) {
+            s.fill(s.snap_rect(*b), 12.0, white(0.08 * t.hover[at.index()]))?;
+        }
         let f = font(13.0, 500);
         for (i, (m, when)) in rows.iter().enumerate() {
             let y = b.y + 2.0 + i as f32 * MATCH_ROW;
@@ -1734,6 +1771,82 @@ impl Scene {
         }
         let over = v.rows.len().saturating_sub(MATCH_ROWS) as f32 * MATCH_ROW;
         scrollbar(s, Rect::new(b.x, b.y + 12.0, b.w - 4.0, b.h - 24.0), over, v.at as f32 * MATCH_ROW)
+    }
+
+    fn switch(&self, kit: &Kit, s: &Surface, b: Rect, said: &str, hover: f32) -> Result<()> {
+        s.fill(s.snap_rect(b), 9.0, black(0.24).mix(white(0.17), hover))?;
+        self.middle(kit, s, b, said, SWITCH, b.y + (b.h - kit.line(SWITCH)) / 2.0, SOFT.mix(WHITE, hover))
+    }
+
+    /// One match: what happened by the minute, home on the left, or the two elevens.
+    fn game(&self, kit: &Kit, s: &Surface, r: Rect, v: &matches::View, g: &matches::Game, t: &Touch) -> Result<()> {
+        let (x, w) = (r.x + 16.0, r.w - 32.0);
+        let b = s.snap_rect(Rect::new(x, 54.0, w, 190.0));
+        panel(kit, s, b, 16.0)?;
+        for (at, b, said) in game_parts(kit, x, v) {
+            self.switch(kit, s, b, said, t.hover[at.index()])?;
+        }
+        let (m, mid, top) = (&g.of, b.x + b.w / 2.0, b.y + TABLE_HEAD);
+        let total = Font { size: 16.0, weight: 700, ..TIME };
+        let small = font(11.0, 500);
+        let said = if m.stage == matches::Stage::Soon { "vs".into() } else { score(m) };
+        let half = kit.measure(&said, total) / 2.0;
+        let clock = match m.stage { matches::Stage::Live => m.clock.as_str(), matches::Stage::Over => "FT", _ => "" };
+        self.middle(kit, s, b, &said, total, b.y + 19.0 - kit.line(total) / 2.0, WHITE)?;
+        self.crest(s, &m.sides[0].id, mid - half - 10.0 - CREST, b.y + 9.5, false)?;
+        self.crest(s, &m.sides[1].id, mid + half + 10.0, b.y + 9.5, false)?;
+        s.text(kit, clock, small, mid + half + 38.0, b.y + 19.0 - kit.line(small) / 2.0, 0.0, 100.0, false, if m.stage == matches::Stage::Live { MINT } else { DIM })?;
+        let f = font(12.5, 600);
+        let line = |i: usize, f: Font| top + i as f32 * TABLE_LINE + (TABLE_LINE - kit.line(f)) / 2.0;
+        let Some(d) = &g.detail else { return self.middle(kit, s, b, "Loading", f, line(2, f), DIM) };
+        let card = |x: f32, y: f32, red: bool| s.fill(s.snap_rect(Rect::new(x, y - 5.5, 8.0, 11.0)), 2.0, if red { ALARM } else { YELLOW });
+        if g.lineups {
+            if d.teams.iter().all(|t| t.1.is_empty()) {
+                return self.middle(kit, s, b, "No lineups yet", f, line(2, f), DIM);
+            }
+            s.fill(s.snap_rect(Rect::new(mid, top + 4.0, 1.0, b.h - TABLE_HEAD - 14.0)), 0.0, white(0.08))?;
+            for (i, (shape, l)) in d.teams.iter().enumerate() {
+                let left = b.x + 14.0 + i as f32 * (b.w / 2.0);
+                s.text(kit, shape, small, left, top + 1.0, 0.0, 100.0, false, DIM)?;
+                // six and five, under each other
+                for (n, p) in l.iter().take(11).enumerate() {
+                    let (px, y) = (left + (n / 6) as f32 * 110.0, top + 28.0 + (n % 6) as f32 * 21.5);
+                    let face = font(12.0, 500);
+                    s.text(kit, &p.number, Font { tabular: true, ..small }, px, y - kit.line(small) / 2.0, 0.0, 18.0, false, DIM)?;
+                    let room = if p.yellow || p.red { 70.0 } else { 84.0 };
+                    s.text(kit, &p.name, face, px + 19.0, y - kit.line(face) / 2.0, 0.0, room, false, WHITE)?;
+                    if p.yellow || p.red {
+                        card(px + 23.0 + kit.measure(&p.name, face).min(room), y, p.red)?;
+                    }
+                }
+            }
+            return Ok(());
+        }
+        if d.moments.is_empty() {
+            return self.middle(kit, s, b, "Nothing yet", f, line(2, f), DIM);
+        }
+        let faint = font(11.5, 400);
+        for (i, e) in d.moments.iter().skip(g.at).take(matches::LINES).enumerate() {
+            let (y, home) = (top + (i as f32 + 0.5) * TABLE_LINE, e.side == 0);
+            let minute = Font { tabular: true, ..font(12.0, 600) };
+            self.middle(kit, s, b, &e.at, minute, line(i, minute), MINT)?;
+            // away from the minute: the sign, the name, the other name
+            let icon = Rect::new(if home { mid - 48.0 } else { mid + 34.0 }, y - 7.0, 14.0, 14.0);
+            match e.what {
+                matches::What::Goal => s.icon(kit, BALL, icon, S, WHITE)?,
+                matches::What::Change => s.icon(kit, SWAP, icon, S, GREEN)?,
+                w => card(icon.x + 3.0, y, w == matches::What::Red)?,
+            }
+            let who = kit.measure(&e.who, f).min(150.0);
+            let with = kit.measure(&e.with, faint).min(172.0 - who - 8.0);
+            let (a, z) = if home { (mid - 58.0 - who, mid - 66.0 - who - with) } else { (mid + 58.0, mid + 66.0 + who) };
+            s.text(kit, &e.who, f, a, line(i, f), 0.0, who + 0.5, false, WHITE)?;
+            if with > 20.0 {
+                s.text(kit, &e.with, faint, z, line(i, faint), 0.0, with + 0.5, false, DIM)?;
+            }
+        }
+        let over = d.moments.len().saturating_sub(matches::LINES) as f32 * TABLE_LINE;
+        scrollbar(s, Rect::new(b.x, top + 6.0, b.w - 4.0, b.h - TABLE_HEAD - 16.0), over, g.at as f32 * TABLE_LINE)
     }
 
     /// A league's standings, or the leagues to choose from.
@@ -1960,7 +2073,7 @@ impl Scene {
     #[allow(clippy::too_many_arguments)]
     fn tab(&mut self, kit: &Kit, s: &Surface, r: Rect, p: &Places, fr: &Frame, f: &Facts, t: &Touch) -> Result<()> {
         if f.tab == MATCHES {
-            return f.matches.as_ref().map_or(Ok(()), |v| if let Some(t_) = &v.table { self.standings(kit, s, r, v, t_, t) } else { self.matches(kit, s, r, v, t) });
+            return f.matches.as_ref().map_or(Ok(()), |v| if let Some(g) = &v.game { self.game(kit, s, r, v, g, t) } else if let Some(t_) = &v.table { self.standings(kit, s, r, v, t_, t) } else { self.matches(kit, s, r, v, t) });
         }
         if f.tab == 1 {
             return self.prayer(kit, s, r, p, f);

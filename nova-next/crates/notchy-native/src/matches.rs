@@ -134,6 +134,10 @@ impl Match {
     fn has(&self, team: &str) -> bool {
         self.sides.iter().any(|s| s.id == team)
     }
+    /// Its page has something to say: from an hour before it, when the lineups are known.
+    fn told(&self, now: f64) -> bool {
+        number(&self.id) && (self.stage != Stage::Soon || now > self.start - 1.25 * HOUR)
+    }
     fn total(&self) -> u32 {
         self.sides[0].score + self.sides[1].score
     }
@@ -272,9 +276,98 @@ fn scored(was: &Match, is: &Match) -> Option<Goal> {
     Some(Goal { side, by, at })
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum What {
+    Goal,
+    Yellow,
+    Red,
+    /// a player for another
+    Change,
+}
+/// Something that happened in a match.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Moment {
+    pub what: What,
+    /// "67'"
+    pub at: String,
+    /// 0 home, 1 away
+    pub side: usize,
+    pub who: String,
+    /// who passed the ball, or who went off
+    pub with: String,
+}
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Player {
+    pub number: String,
+    pub name: String,
+    pub yellow: bool,
+    pub red: bool,
+}
+/// One match's moments, in their order, and who began it.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Detail {
+    pub moments: Vec<Moment>,
+    /// home, away: "4-3-3" and its eleven
+    pub teams: [(String, Vec<Player>); 2],
+}
+/// The page of a match says far more (half a megabyte); only this is kept of it.
+fn detail(v: &Value) -> Detail {
+    let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let mut d = Detail::default();
+    let (mut ids, mut short) = ([String::new(), String::new()], HashMap::new());
+    for t in list(&v["rosters"]) {
+        let i = (t["homeAway"] == "away") as usize;
+        ids[i] = s(&t["team"]["id"]);
+        for p in list(&t["roster"]) {
+            let has = |stat: &str| p["stats"].as_array().is_some_and(|l| l.iter().any(|x| x["name"] == stat && x["value"].as_f64() > Some(0.0)));
+            short.insert(s(&p["athlete"]["displayName"]), s(&p["athlete"]["shortName"]));
+            if p["starter"] == true {
+                d.teams[i].1.push(Player { number: s(&p["jersey"]), name: s(&p["athlete"]["shortName"]), yellow: has("yellowCards"), red: has("redCards") });
+            }
+        }
+        d.teams[i].0 = s(&t["formation"]);
+    }
+    for e in list(&v["keyEvents"]) {
+        let kind = e["type"]["type"].as_str().unwrap_or("");
+        let what = match kind {
+            _ if e["shootout"] == true => continue,
+            _ if e["scoringPlay"] == true => What::Goal,
+            "yellow-card" => What::Yellow,
+            "substitution" => What::Change,
+            k if k.contains("red-card") => What::Red,
+            _ => continue,
+        };
+        let Some(side) = ids.iter().position(|i| *i == s(&e["team"]["id"])) else { continue };
+        let by = |i: usize| {
+            let name = s(&e["participants"][i]["athlete"]["displayName"]);
+            short.get(&name).filter(|n| !n.is_empty()).cloned().unwrap_or(name)
+        };
+        let mark = if kind.contains("own") { " (OG)" } else if kind.contains("penalty") { " (P)" } else { "" };
+        d.moments.push(Moment { what, at: s(&e["clock"]["displayValue"]), side, who: by(0) + mark, with: by(1) });
+    }
+    d
+}
+
+/// The match that was opened.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Game {
+    pub of: Match,
+    /// who plays, in place of what happened
+    pub lineups: bool,
+    /// None until it comes
+    pub detail: Option<Arc<Detail>>,
+    /// the first moment in sight
+    pub at: usize,
+}
+
 /// What the island shows of them.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct View {
+    /// the match that was opened, shown in place of all of them
+    pub game: Option<Game>,
+    /// `big` and each of `rows` can be opened
+    pub opens: Vec<bool>,
     /// the team's: on now, today's, or the next; with none known, the day's first
     pub big: Match,
     /// `big` is the team's
@@ -347,6 +440,8 @@ pub struct Order {
     /// or only these leagues' scores
     scores: Vec<String>,
     table: Option<&'static str>,
+    /// the opened one
+    game: Option<Match>,
     ours: Option<Match>,
     /// the team's coming matches as they are known
     known: Vec<Match>,
@@ -360,6 +455,7 @@ pub struct News {
     today: Option<Vec<Match>>,
     scores: Vec<(String, Vec<Match>)>,
     table: Option<(&'static str, Vec<Line>)>,
+    game: Option<(String, Detail)>,
     ours: Option<Match>,
     crests: Vec<(String, Vec<u8>)>,
 }
@@ -380,6 +476,7 @@ impl Order {
             n.ours = on_day(&m.slug, m.start).and_then(|l| l.into_iter().find(|x| x.id == m.id));
         }
         n.table = self.table.and_then(|s| Some((s, standings(s)?)));
+        n.game = self.game.and_then(|m| Some((detail(&get_json(&format!("{FEED}/{}/summary?event={}", m.slug, m.id), 15000).ok()?), m.id))).map(|(d, id)| (id, d));
         let teams = n.table.iter().flat_map(|t| &t.1).filter_map(|l| if let Line::Place(p) = l { Some(&p.id) } else { None });
         let mut ids: Vec<String> = n.coming.iter().chain(&n.today).flatten().flat_map(|m| &m.sides).map(|s| &s.id).chain(teams).cloned().filter(|i| !self.crests.contains(i)).collect();
         ids.sort();
@@ -414,6 +511,10 @@ pub struct Matches {
     choosing: bool,
     at: Option<usize>,
     choose_at: usize,
+    /// the opened match, its page, when to ask for it again, and what is shown of it
+    game: Option<(String, Option<Arc<Detail>>, f64)>,
+    lineups: bool,
+    game_at: Option<usize>,
     /// the clubs' pictures as they came
     pub crests: HashMap<String, Vec<u8>>,
 }
@@ -439,6 +540,29 @@ impl Matches {
             _ => (self.league, self.choosing, self.at) = (self.choose_at + i - 3, false, None),
         }
     }
+    /// A match is opened (its place in the view: 0 the big one, then the rows).
+    pub fn open(&mut self, v: &View, i: usize) {
+        let m = if i == 0 { Some(&v.big) } else { v.rows.get(i - 1).map(|r| &r.0) };
+        if let Some(m) = m.filter(|_| v.opens.get(i) == Some(&true)) {
+            (self.game, self.lineups, self.game_at) = (Some((m.id.clone(), None, 0.0)), m.stage == Stage::Soon, None);
+        }
+    }
+    /// Back from it, or between what happened and who plays.
+    pub fn turn(&mut self, back: bool) {
+        if back {
+            self.game = None;
+        } else {
+            self.lineups = !self.lineups;
+        }
+    }
+    pub fn scroll_game(&mut self, g: &Game, down: bool) {
+        let most = g.detail.as_ref().map_or(0, |d| d.moments.len()).saturating_sub(LINES);
+        self.game_at = Some(if down { (g.at + 1).min(most) } else { g.at.saturating_sub(1) });
+    }
+    fn find(&self, id: &str) -> Option<&Match> {
+        self.today.iter().chain(&self.ours).chain(&self.coming).find(|m| m.id == id)
+    }
+
     /// One line down or up.
     pub fn scroll(&mut self, t: &Table, down: bool) {
         let at = if down { (t.at + 1).min(t.len().saturating_sub(LINES)) } else { t.at.saturating_sub(1) };
@@ -461,7 +585,9 @@ impl Matches {
             scores.sort();
             scores.dedup();
         }
-        if !self.follow.on || self.asking || !(coming || today || !scores.is_empty() || table.is_some() || ours.is_some()) {
+        // the opened match's page: twice a minute while it is on, and only while it is looked at
+        let game = self.game.as_ref().filter(|g| seen && now >= g.2).and_then(|g| self.find(&g.0)).cloned();
+        if !self.follow.on || self.asking || !(coming || today || !scores.is_empty() || table.is_some() || ours.is_some() || game.is_some()) {
             return None;
         }
         // no answer: again in five minutes
@@ -477,8 +603,11 @@ impl Matches {
         if let Some(s) = table {
             self.tables.entry(s).or_default().0 = now + MINUTE;
         }
+        if let (Some(m), Some(g)) = (&game, &mut self.game) {
+            g.2 = now + if m.stage == Stage::Over && g.1.is_some() { HOUR } else { 30e3 };
+        }
         (self.asked_at, self.asking) = (now, true);
-        Some(Order { follow: self.follow.clone(), coming, today, scores, table, ours, known: self.coming.clone(), crests: self.crests.keys().cloned().collect(), now })
+        Some(Order { follow: self.follow.clone(), coming, today, scores, table, game, ours, known: self.coming.clone(), crests: self.crests.keys().cloned().collect(), now })
     }
 
     /// The answers. A goal is said only if the last look was a moment ago.
@@ -502,6 +631,11 @@ impl Matches {
         }
         if let Some((slug, l)) = n.table {
             self.tables.insert(slug, (now + 10.0 * MINUTE, Some(Arc::new(l))));
+        }
+        if let (Some((id, d)), Some(g)) = (n.game, &mut self.game) {
+            if g.0 == id {
+                g.1 = Some(Arc::new(d));
+            }
         }
         for (slug, l) in n.scores {
             self.today.retain(|m| m.slug != slug);
@@ -541,7 +675,13 @@ impl Matches {
             t.at = at.min(t.len().saturating_sub(LINES));
             t
         });
-        Some(View { when: when(&big, now, zone), ours: self.ours.is_some(), leagues, table, big, rows, ..Default::default() })
+        let opens = std::iter::once(&big).chain(rows.iter().map(|r| &r.0)).map(|m| m.told(now)).collect();
+        let game = self.game.as_ref().and_then(|(id, d, _)| {
+            let most = d.as_ref().map_or(0, |d| d.moments.len()).saturating_sub(LINES);
+            // the latest are in sight until it is scrolled
+            Some(Game { of: self.find(id)?.clone(), lineups: self.lineups, detail: d.clone(), at: self.game_at.unwrap_or(most).min(most) })
+        });
+        Some(View { game, opens, when: when(&big, now, zone), ours: self.ours.is_some(), leagues, table, big, rows, ..Default::default() })
     }
 
     /// A made-up match, to look at the drawing.
@@ -551,6 +691,12 @@ impl Matches {
         let names = ["Barcelona", "Real Madrid", "Atlético Madrid", "Real Betis", "Sevilla", "Villarreal", "Athletic Club"];
         let place = |(i, n): (usize, &&str)| Line::Place(Place { id: if i == 0 { "83".into() } else { i.to_string() }, name: n.to_string(), rank: i as u32 + 1, of: { let (i, won) = (i as i32, 14 - i as i32); [18, won, 1, 3 + i, 33 - 7 * i, 3 * won + 1].map(|v| v.to_string()) } });
         let table = Some(("esp.1", names.iter().enumerate().map(place).collect()));
+        let moment = |what, at: &str, side, who: &str, with: &str| Moment { what, at: at.into(), side, who: who.into(), with: with.into() };
+        let moments = vec![moment(What::Change, "8'", 1, "R. Vega", "T. Cruz"), moment(What::Goal, "12'", 0, "A. Leon", "R. Vega"), moment(What::Yellow, "31'", 0, "M. Torres", ""), moment(What::Goal, "45'", 1, "J. Moreno (P)", ""), moment(What::Red, "58'", 1, "D. Navas", ""), moment(What::Goal, "67'", 0, "P. Ramos", "T. Cruz")];
+        let eleven = |yellow: usize, red: usize| ["1 K. Lopez", "2 D. Costa", "5 B. Silva", "4 S. Marin", "3 L. Diaz", "8 F. Reyes", "6 M. Torres", "10 R. Vega", "7 P. Ramos", "9 A. Leon", "11 T. Cruz"].iter().enumerate().map(|(i, p)| { let (number, name) = p.split_once(' ').unwrap(); Player { number: number.into(), name: name.into(), yellow: i == yellow, red: i == red } }).collect();
+        if let Some(g) = &mut self.game {
+            g.1 = Some(Arc::new(Detail { moments, teams: [("4-3-3".into(), eleven(6, 99)), ("4-2-3-1".into(), eleven(99, 3))] }));
+        }
         self.news(News { today: Some(vec![m]), table, ..Default::default() }, now)
     }
 }
@@ -568,6 +714,21 @@ mod tests {
                 "status": { "displayClock": "67'", "type": { "state": state, "name": "" } },
                 "competitors": [team("88", "home", home), team("83", "away", away)],
                 "details": [goal("First", false), goal("Last", false), { "scoringPlay": false }, goal("Penalty", true)] }] }] })
+    }
+
+    #[test]
+    fn reads_a_match() {
+        let player = |name: &str, short: &str, starter: bool, stat: &str| json!({ "starter": starter, "jersey": "7", "athlete": { "displayName": name, "shortName": short }, "stats": [{ "name": "totalGoals", "value": 2.0 }, { "name": stat, "value": 1.0 }] });
+        let happened = |kind: &str, team: &str, goal: bool, who: &[&str]| json!({ "type": { "type": kind }, "clock": { "displayValue": "9'" }, "team": { "id": team }, "scoringPlay": goal, "shootout": false, "participants": who.iter().map(|w| json!({ "athlete": { "displayName": w } })).collect::<Vec<_>>() });
+        let d = detail(&json!({
+            "rosters": [
+                { "homeAway": "away", "team": { "id": "86" }, "formation": "4-3-3", "roster": [player("Long Name", "L. Name", true, "yellowCards"), player("On Bench", "O. Bench", false, "")] },
+                { "homeAway": "home", "team": { "id": "90" } }],
+            "keyEvents": [happened("kickoff", "", false, &[]), happened("penalty---scored", "86", true, &["Long Name"]), happened("substitution", "86", false, &["On Bench", "Long Name"]), happened("yellow-red-card", "90", false, &["Unknown"]), happened("penalty---missed", "90", false, &["Unknown"])] }));
+        assert_eq!(d.teams, [(String::new(), vec![]), ("4-3-3".into(), vec![Player { number: "7".into(), name: "L. Name".into(), yellow: true, red: false }])]);
+        let l: Vec<_> = d.moments.iter().map(|m| (m.what, m.side, m.who.as_str(), m.with.as_str())).collect();
+        assert_eq!(l, [(What::Goal, 1, "L. Name (P)", ""), (What::Change, 1, "O. Bench", "L. Name"), (What::Red, 0, "Unknown", "")]);
+        assert_eq!(detail(&Value::Null), Detail::default());
     }
 
     #[test]

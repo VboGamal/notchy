@@ -441,6 +441,12 @@ mod tests {
         tab("media", 0, song.clone());
         tab("matches", MATCHES, none.clone());
         tab("table", MATCHES, Facts { matches: table, ..none.clone() });
+        let v = g.view(NOW, "Africa/Cairo").unwrap();
+        g.open(&v, 0);
+        g.made_up(NOW, 2);
+        tab("events", MATCHES, Facts { matches: g.view(NOW, "Africa/Cairo"), ..none.clone() });
+        g.turn(false);
+        tab("lineups", MATCHES, Facts { matches: g.view(NOW, "Africa/Cairo"), ..none.clone() });
         tab("prayer", 1, Facts { time: "12:30 PM".into(), prayer: Some(View { foot: "Cairo · Egyptian General Authority of Survey".into(), ..day("العصر", "2:13:00", "اليوم 2:43 PM", 3) }), ..none.clone() });
         let chip = |name: &str, big: &str, own| Chip { name: name.into(), big: big.into(), after: " days", own, ..Default::default() };
         tab("timer", 2, Facts { timer: timer::View { total: 1500.0, left: 1031.0, part: 0.687, running: true, phase: Some(Phase::Focus), chips: vec![chip("Ramadan", "47", None), chip("Holiday", "23", Some(0)), chip("Exam", "68", Some(1))], ..Default::default() }, ..none.clone() });
