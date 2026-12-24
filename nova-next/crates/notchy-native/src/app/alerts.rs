@@ -9,6 +9,8 @@ use super::*;
 pub enum Act {
     Link(String),
     Copy(String),
+    /// a recording
+    Video(PathBuf),
     App(u32),
     Missed,
 }
@@ -365,6 +367,15 @@ impl App {
             Act::Copy(text) => {
                 if self.put_copy(&text) {
                     self.toast(now, Toast { note: Note::Done, label: "Copied".into(), value: text, ..Default::default() }, 1400);
+                }
+            }
+            Act::Video(f) => {
+                if self.trial.hidden {
+                    self.sent.push("open the video".into());
+                    return;
+                }
+                unsafe {
+                    windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), &windows::core::HSTRING::from(f.as_path()), None, None, SW_SHOWNORMAL);
                 }
             }
             Act::App(id) => {

@@ -18,6 +18,7 @@ pub enum Pick {
     Startup,
     Toggle,
     Settings,
+    Record,
     Quit,
 }
 
@@ -54,7 +55,7 @@ pub fn remove(hwnd: HWND) {
 }
 
 /// The menu at the cursor.
-pub fn menu(hwnd: HWND, shown: bool, side: bool) -> Option<Pick> {
+pub fn menu(hwnd: HWND, shown: bool, side: bool, recording: bool) -> Option<Pick> {
     unsafe {
         let menu = CreatePopupMenu().ok()?;
         let line = || {
@@ -74,6 +75,7 @@ pub fn menu(hwnd: HWND, shown: bool, side: bool) -> Option<Pick> {
         item(Pick::Startup, w!("Start with Windows"));
         check(Pick::Startup, crate::startup::on());
         item(Pick::Toggle, w!("Expand / collapse\tCtrl+Alt+I"));
+        item(Pick::Record, if recording { w!("Stop recording\tCtrl+Alt+R") } else { w!("Record the screen\u{2026}\tCtrl+Alt+R") });
         item(Pick::Settings, w!("Settings\u{2026}"));
         line();
         item(Pick::Quit, w!("Quit"));
@@ -84,6 +86,6 @@ pub fn menu(hwnd: HWND, shown: bool, side: bool) -> Option<Pick> {
         let id = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON).0, p.x, p.y, hwnd, None).0;
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(menu);
-        [Pick::Show, Pick::Vertical, Pick::Reset, Pick::Startup, Pick::Toggle, Pick::Settings, Pick::Quit].into_iter().find(|x| *x as i32 == id)
+        [Pick::Show, Pick::Vertical, Pick::Reset, Pick::Startup, Pick::Toggle, Pick::Settings, Pick::Record, Pick::Quit].into_iter().find(|x| *x as i32 == id)
     }
 }

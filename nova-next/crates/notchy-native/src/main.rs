@@ -2,11 +2,13 @@
 //!   --shots <ref/out> <out>   draws each reference state and says how far it is from the page's
 //!   --settings <window> <dir> the Settings window of the island whose window that is
 //!   --mini <id> <s> <title> <dir> the mini player with that video
+//!   --record <file> [<l,t,r,b> <sound> <mic>]  the screen's part to an mp4, until its input ends
 //!   --hidden [<film dir>]     runs without showing itself; each moving frame is saved there
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #[path = "../../nova-app/src/adhan.rs"]
 mod adhan;
 mod app;
+mod area;
 #[path = "../../nova-app/src/banners.rs"]
 mod banners;
 mod blur;
@@ -23,6 +25,7 @@ mod mini;
 mod motion;
 mod paint;
 mod prayer;
+mod record;
 mod scene;
 mod settings;
 mod shots;
@@ -50,16 +53,25 @@ fn main() {
     }
     match args.get(1).map(String::as_str) {
         Some("--shots") => shots::run(&args[2], &args[3]).expect("shots"),
+        Some("--record") => {
+            record::run(&args[2..]).expect("the recorder");
+            // the file is finished: not a second more for the drivers to leave
+            end();
+        }
         Some("--settings") => settings::run(args[2].parse().expect("a window"), args[3].clone().into()).expect("settings"),
         Some("--mini") => mini::run(&args[2], args[3].parse().unwrap_or(0.0), &args[4], args[5].clone().into()).expect("the mini player"),
         a => {
             app::run(app::Trial { hidden: a == Some("--hidden"), film: args.get(2).cloned() }).expect("the island");
             // all is saved and put back by now; at once, because what the desktop's widgets drew with
             // (a thread's own, freed while Windows takes the DLLs down) made a normal exit crash
-            unsafe {
-                use windows::Win32::System::Threading::*;
-                let _ = TerminateProcess(GetCurrentProcess(), 0);
-            }
+            end();
         }
+    }
+}
+
+fn end() {
+    use windows::Win32::System::Threading::*;
+    unsafe {
+        let _ = TerminateProcess(GetCurrentProcess(), 0);
     }
 }

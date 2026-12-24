@@ -206,15 +206,17 @@ pub struct Facts {
     pub alerts: bool,
     pub timer: timer::View,
     pub toast: Toast,
+    /// the screen is recorded: for how many seconds
+    pub rec: Option<u32>,
     /// the card's text was just copied
     pub copied: bool,
     /// it is being read: its time stands
     pub paused: bool,
 }
 impl Facts {
-    /// Barcelona plays now: the closed island is the match's (a running timer comes first).
-    pub fn playing_now(&self) -> bool {
-        !self.timer.notch && self.matches.as_ref().is_some_and(|m| m.live())
+    /// The closed island is a recording's, or Barcelona's match's (a running timer comes before that).
+    pub fn taken(&self) -> bool {
+        self.rec.is_some() || !self.timer.notch && self.matches.as_ref().is_some_and(|m| m.live())
     }
 }
 
@@ -255,6 +257,8 @@ pub enum Note {
     Math,
     Words,
     Shot,
+    /// a recording was saved
+    Video,
     /// another app's notification, or how many waited while the user focused
     App,
 }
@@ -877,8 +881,23 @@ fn note_look(f: &Facts) -> (&'static [&'static str], Rgba, Rgba) {
         Note::Meet | Note::MeetNow => (CALENDAR, SKY, WHITE),
         Note::Math => (CALC, AMBER, WHITE),
         Note::Words => (WORDS, SOFT, WHITE),
+        Note::Video => (TICK, MINT, WHITE),
         Note::Volume => (if f.muted || f.vol <= 0.0 { SPEAKER_MUTE } else if f.vol < 0.4 { SPEAKER_LOW } else { SPEAKER }, WHITE, WHITE),
     }
+}
+/// The stop button of the closed island while the screen is recorded.
+pub fn stop_button(r: Rect, side: bool) -> Rect {
+    if side { Rect::new(r.x + r.w / 2.0 - 10.0, r.y + r.h - 32.0, 20.0, 20.0) } else { Rect::new(r.x + r.w - 27.0, r.y + r.h / 2.0 - 10.0, 20.0, 20.0) }
+}
+/// "Video saved": its two buttons, Open and Copy.
+pub fn video_buttons(kit: &Kit, r: Rect) -> [Rect; 2] {
+    let [open, copy] = ["Open", "Copy"].map(|t| kit.measure(t, PILL) + 24.0);
+    let x = r.x + r.w - 7.0 - copy;
+    [Rect::new(x - 6.0 - open, r.y + r.h / 2.0 - 11.0, open, 22.0), Rect::new(x, r.y + r.h / 2.0 - 11.0, copy, 22.0)]
+}
+fn stop_look(s: &Surface, b: Rect) -> Result<()> {
+    s.fill(b, b.w / 2.0, ALARM)?;
+    s.fill(s.snap_rect(Rect::new(b.x + 6.5, b.y + 6.5, 7.0, 7.0)), 1.5, WHITE)
 }
 /// The closed notch's room for its words, beside the mark and the dots.
 fn between(r: Rect, f: &Facts) -> Rect {
@@ -1447,7 +1466,7 @@ impl Scene {
     /// and for five bars 60 times a second that was most of a core.
     pub fn wave(&self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: Option<f32>) -> Rect {
         let r = Rect { x: s.snap(fr.rect().x), ..fr.rect() };
-        if f.playing_now() && fr.compact == Layer::IN {
+        if f.taken() && fr.compact == Layer::IN {
             return Rect::new(r.x, r.y, 0.0, 0.0);
         }
         let n = if fr.pose.side() && fr.open != Layer::IN && fr.peek != Layer::IN { 4 } else { 5 };
@@ -1481,6 +1500,12 @@ impl Scene {
 
     /// Closed while a song plays: its cover and the wave.
     fn compact(&mut self, kit: &Kit, s: &Surface, r: Rect, fr: &Frame, f: &Facts) -> Result<()> {
+        if let Some(t) = f.rec {
+            let (mid, font) = (r.y + r.h / 2.0, Font { size: 13.5, ..TIME });
+            s.fill(Rect::new(r.x + 12.0, mid - 4.5, 9.0, 9.0), 4.5, ALARM)?;
+            s.text(kit, &fmt(t as f32), font, r.x + 28.0, mid - kit.line(font) / 2.0, 0.0, 1000.0, false, WHITE)?;
+            return stop_look(s, stop_button(r, false));
+        }
         if f.timer.notch {
             let (c, font) = (phase_color(f.timer.phase), Font { size: 13.5, ..TIME });
             let t = fmt(f.timer.left.ceil());
@@ -1599,6 +1624,12 @@ impl Scene {
 
     fn side_compact(&mut self, kit: &Kit, s: &Surface, r: Rect, fr: &Frame, f: &Facts) -> Result<()> {
         let mid = r.y + r.h / 2.0;
+        if let Some(t) = f.rec {
+            let font = Font { size: 11.5, ..TIME };
+            s.fill(Rect::new(r.x + r.w / 2.0 - 4.5, r.y + 22.0, 9.0, 9.0), 4.5, ALARM)?;
+            self.middle(kit, s, r, &fmt(t as f32), font, mid - 12.0 - kit.line(font) / 2.0, WHITE)?;
+            return stop_look(s, stop_button(r, true));
+        }
         if f.timer.notch {
             let c = phase_color(f.timer.phase);
             s.icon(kit, CLOCK, Rect::new(r.x + 15.0, mid - 26.0, 18.0, 18.0), S, c)?;
@@ -2342,6 +2373,14 @@ impl Scene {
                 s.image_rounded(&s.bitmap(p)?, b, 5.0)?;
             }
             return s.text(kit, &t.label, face, r.x + 21.0 + w, y, 0.0, 1000.0, false, WHITE);
+        }
+        if t.note == Note::Video && !t.value.is_empty() {
+            for (i, (b, said)) in video_buttons(kit, r).into_iter().zip(["Open", "Copy"]).enumerate() {
+                let (back, c) = if i == 0 { (white(0.14), WHITE) } else { (MINT, Rgba(6.0, 38.0, 27.0, 1.0)) };
+                s.fill(s.snap_rect(b), 11.0, back)?;
+                s.text(kit, said, PILL, b.x + 12.0, y, 0.0, 1000.0, false, c)?;
+            }
+            return s.text(kit, &t.label, face, r.x + 38.0, y, 0.0, 1000.0, false, WHITE);
         }
         if matches!(t.note, Note::Link | Note::Math | Note::MeetNow) {
             let (back, c) = match t.note {

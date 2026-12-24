@@ -21,7 +21,7 @@ use windows::{
     },
 };
 
-use crate::{call, theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, matches::{self, Matches}, mini, motion::*, paint::*, prayer, prayer::Prayer, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
+use crate::{call, theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, matches::{self, Matches}, mini, motion::*, paint::*, prayer, prayer::Prayer, record::{self, Take}, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
 
 mod alerts;
 mod month;
@@ -49,6 +49,7 @@ enum Event {
     /// the network's and the notifications' threads: what, and the news
     Service(String, Value),
     Matches(matches::News),
+    Record(record::News),
     /// a copied picture, and that it is taller than wide
     Shot(Pixels, bool),
     Numbers(system::Told),
@@ -446,6 +447,8 @@ struct App {
     /// hidden: something is full screen and the user wants that (taken as so until the first word from the system: no flash over a game)
     full: bool,
     recording: bool,
+    /// this app's own recording of the screen
+    take: Option<Take>,
     front: isize,
     shown: bool,
 
@@ -679,6 +682,7 @@ pub fn run(trial: Trial) -> Result<()> {
         if !trial.hidden {
             let _ = RegisterHotKey(Some(hwnd), 2, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'N' as u32);
             let _ = RegisterHotKey(Some(hwnd), 3, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'K' as u32);
+            let _ = RegisterHotKey(Some(hwnd), 4, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'R' as u32);
         }
 
         // other apps' notifications, the internet, the place and its weather, by the current Notchy's own code
@@ -707,7 +711,7 @@ pub fn run(trial: Trial) -> Result<()> {
             seen, seen_now: (false, true, false), bright_due: None, bright_sent: now, bright_until: now, hot_at: None,
             lists: Lists::load(Store::new(dir.clone()), Store::new(theirs())), copies: None, blinked: now, half: 0, month: None, noting: false, keys_from: 0,
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
-            mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, front: 0, shown: false,
+            mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, take: None, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None,
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: Matches::default(), zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
@@ -808,6 +812,9 @@ impl App {
             if self.out_at.is_some_and(|t| now - t >= HOVER_OUT) {
                 (self.out_at, self.hover) = (None, false);
             }
+            let rec = self.take.as_ref().filter(|t| !t.stopped).and_then(|t| t.since).map(|t| (now - t).as_secs() as u32);
+            self.dirty |= rec != self.facts.rec;
+            self.facts.rec = rec;
             self.set_mode(now);
             self.lyric();
             let due = self.step(now)?;
@@ -830,6 +837,9 @@ impl App {
             if let Some(e) = self.timer.end {
                 // the next second it shows
                 until = until.min(e).min(now + Duration::from_secs_f32(self.timer.left(now).fract() + 0.001));
+            }
+            if let (Some(s), Some(t)) = (self.facts.rec, self.take.as_ref().and_then(|t| t.since)) {
+                until = until.min(t + Duration::from_secs(s as u64 + 1));
             }
             if self.vol_due.is_some() || self.app_due.is_some() {
                 until = until.min(self.vol_sent + SEND_EVERY);
@@ -1131,6 +1141,53 @@ impl App {
         (self.facts.toast, self.dirty) = (t, true);
         self.toast_until = Some(now + Duration::from_millis(ms));
         (self.act, self.reading) = (None, None);
+    }
+
+    // ---- recording the screen ----
+    /// Starts with the choice of its part, or stops.
+    fn record(&mut self, now: Instant) {
+        if let Some(t) = &mut self.take {
+            t.stop();
+            (self.facts.rec, self.dirty) = (None, true);
+            return;
+        }
+        let (tx, window) = (self.tx.clone(), self.hwnd.0 as isize);
+        let tell = move |n| {
+            let _ = tx.send(Event::Record(n));
+            let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), WAKE, WPARAM(0), LPARAM(0)) };
+        };
+        match Take::start(tell) {
+            Ok(t) => {
+                // out of the video from its first picture
+                grab::hide(self.hwnd, true);
+                self.take = Some(t);
+            }
+            Err(_) => self.recorded(now, record::News::Failed),
+        }
+    }
+    fn recorded(&mut self, now: Instant, n: record::News) {
+        if let record::News::On = n {
+            if let Some(t) = self.take.as_mut().filter(|t| !t.stopped) {
+                t.since = Some(now);
+            }
+            return;
+        }
+        grab::hide(self.hwnd, false);
+        (self.facts.rec, self.dirty) = (None, true);
+        let file = self.take.take().map(|t| t.file);
+        match (n, file) {
+            (record::News::Saved, Some(f)) => {
+                self.toast(now, Toast { note: Note::Video, stays: true, label: "Video saved".into(), value: "Open".into(), ..Default::default() }, 9000);
+                self.act = Some(Act::Video(f));
+            }
+            (record::News::Failed, _) => self.toast(now, Toast { note: Note::Words, label: "Couldn't record the screen".into(), ..Default::default() }, 4000),
+            _ => {}
+        }
+    }
+    /// The cursor is on the closed island's stop button (or right beside it).
+    fn on_stop(&self, x: f32, y: f32) -> bool {
+        let side = self.place.pose.side();
+        self.mode == Mode::Compact && self.facts.rec.is_some() && stop_button(self.island(Instant::now()), side).inset(-6.0).has(x, y)
     }
 
     // ---- the timer ----
@@ -1618,6 +1675,7 @@ impl App {
                 let g = self.matches.news(n, now_ms());
                 self.show_goal(Instant::now(), g);
             }
+            Event::Record(n) => self.recorded(Instant::now(), n),
             Event::Service(what, v) => self.service(Instant::now(), &what, &v),
             Event::Shot(p, tall) => self.shot(Instant::now(), p, tall),
             Event::Glass(g) => {
@@ -1828,6 +1886,10 @@ impl App {
             (self.inside, self.leave, self.rest) = (None, false, None);
             self.set_touch(false);
             self.set_active(now, false);
+        } else if self.on_stop(x, y) {
+            // it is there to be pressed: the island stays shut
+            self.inside = None;
+            self.set_touch(true);
         } else if !self.leave {
             let since = *self.inside.get_or_insert(now);
             let resting = !clickable && self.rest.is_some_and(|t| now < t);
@@ -1907,7 +1969,7 @@ impl App {
         let k = self.place.k;
         let (w, h, _) = if self.mode == Mode::Compact { COMPACT } else { IDLE };
         let (x, y) = (self.place.x() as f32 + (self.place.anchor().0 - w / 2.0) * k, self.place.top as f32 + self.place.down * k);
-        let want = self.features.bool("browserLine") && self.browser.is_some_and(|b| x < b.right as f32 && x + w * k > b.left as f32 && y < b.top as f32 + TAB_BAND * k && y + h * k > b.top as f32);
+        let want = self.facts.rec.is_none() && self.features.bool("browserLine") && self.browser.is_some_and(|b| x < b.right as f32 && x + w * k > b.left as f32 && y < b.top as f32 + TAB_BAND * k && y + h * k > b.top as f32);
         if want == self.line {
             self.line_off = None;
         } else if want || now - *self.line_off.get_or_insert(now) >= LINE_KEEP {
@@ -1939,6 +2001,10 @@ impl App {
             }
             WM_MOUSEMOVE if self.drag()? => return Ok(()),
             WM_LBUTTONUP if self.drop(now) => return Ok(()),
+            WM_LBUTTONUP if self.on_stop(at().0, at().1) => {
+                self.record(now);
+                return Ok(());
+            }
             // pressed while shut: it opens
             WM_LBUTTONUP if self.touch && !self.active => {
                 self.rest = None;
@@ -1999,6 +2065,13 @@ impl App {
                 (self.toast_until, self.hover) = (None, false);
                 if self.facts.toast.note == Note::Prayer {
                     self.adhan = None;
+                }
+                if let Some(Act::Video(f)) = &self.act {
+                    if !self.place.pose.side() && video_buttons(&self.kit, self.island(now))[1].has(at().0, at().1) {
+                        let said = if self.trial.hidden || record::copy(self.hwnd, f).is_ok() { "Video copied" } else { "Couldn't copy it" };
+                        self.toast(now, Toast { note: Note::Video, label: said.into(), ..Default::default() }, 1600);
+                        return Ok(());
+                    }
                 }
                 if let Some(a) = self.act.take() {
                     self.act(now, a);
@@ -2104,6 +2177,7 @@ impl App {
                 }
             }
             WM_RBUTTONUP => self.menu(),
+            WM_HOTKEY if m.wParam.0 == 4 => self.record(now),
             WM_HOTKEY if m.wParam.0 == 3 => self.ask(Ask::Mic),
             WM_HOTKEY if m.wParam.0 == 2 => {
                 (self.noting, self.pinned) = (true, true);
@@ -2175,6 +2249,11 @@ impl App {
                     self.show_goal(now, g);
                 }
                 24 => self.select(now, MATCHES),
+                // the screen is recorded since lParam seconds, or was (-1)
+                25 if m.lParam.0 >= 0 => {
+                    self.take = Some(Take { file: PathBuf::new(), since: Some(now - Duration::from_secs(m.lParam.0 as u64)), go: None, stopped: false });
+                }
+                25 => self.recorded(now, record::News::Saved),
                 n => self.select(now, n - 3),
             },
             MOVED => {
@@ -2518,7 +2597,7 @@ impl App {
     }
 
     fn menu(&mut self) {
-        match tray::menu(self.hwnd, !self.away, self.place.pose.side()) {
+        match tray::menu(self.hwnd, !self.away, self.place.pose.side(), self.facts.rec.is_some()) {
             Some(Pick::Vertical) => self.stand(!self.place.pose.side()),
             Some(Pick::Show) => self.away = !self.away,
             Some(Pick::Reset) => self.go_home(),
@@ -2527,6 +2606,7 @@ impl App {
                 let _ = unsafe { PostMessageW(Some(self.hwnd), WM_HOTKEY, WPARAM(1), LPARAM(0)) };
             }
             Some(Pick::Settings) => self.open_settings(),
+            Some(Pick::Record) => self.record(Instant::now()),
             Some(Pick::Quit) => {
                 let _ = unsafe { DestroyWindow(self.hwnd) };
             }
@@ -2558,7 +2638,7 @@ impl App {
             Mode::Toast
         } else if self.peek_until.is_some() && (self.goal_shown() || !self.song.front) && (self.solid() || !self.glass_asked) {
             Mode::Peek
-        } else if timing || self.facts.matches.as_ref().is_some_and(|m| m.live()) || (self.song.has && self.song.playing && !self.song.front && self.features.bool("mediaPill")) {
+        } else if self.facts.rec.is_some() || timing || self.facts.matches.as_ref().is_some_and(|m| m.live()) || (self.song.has && self.song.playing && !self.song.front && self.features.bool("mediaPill")) {
             Mode::Compact
         } else {
             Mode::Idle
@@ -2647,7 +2727,7 @@ impl App {
             Mode::Card => !self.facts.paused,
             Mode::Peek => self.song.playing && !self.goal_shown(),
             Mode::Toast => self.facts.toast.moves && !self.m.side,
-            Mode::Compact => !self.is_line() && !self.facts.timer.notch && !self.facts.playing_now(),
+            Mode::Compact => !self.is_line() && !self.facts.timer.notch && !self.facts.taken(),
             Mode::Open => self.song.playing && self.facts.tab == 0,
             _ => false,
         };
@@ -2688,7 +2768,7 @@ impl App {
         let fr = Frame { cx: WIN_W / 2.0 + shaken + self.m.pull.get(now), left: if moving || !wave { self.time_left() } else { None }, ..self.frame(now, if moving { Some(self.clock(now)) } else { None }) };
         let t = Touch { hover: self.m.hover.map(|a| a.get(now)), press: self.m.press.map(|a| a.get(now)) };
         // a second of the timer in a still picture: only its own box, in the picture and on the screen
-        let still = !moving && self.shown && !self.dirty && !wave && !meters && self.timer.active();
+        let still = !moving && self.shown && !self.dirty && !wave && !meters && self.timer.active() && self.facts.rec.is_none();
         let only = still.then(|| self.scene.timer_box(&fr, &self.facts));
         // the wheel's volume, for a moment where the clock is
         let clock = self.vol_shown.map(|_| {

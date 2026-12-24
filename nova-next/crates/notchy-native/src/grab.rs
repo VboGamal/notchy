@@ -6,13 +6,24 @@ use windows::Win32::{
     UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE},
 };
 
+/// The island is out of every capture (its own recording's).
+static OUT: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+pub fn hide(hwnd: HWND, on: bool) {
+    let mut out = OUT.lock().unwrap();
+    *out = on;
+    let _ = unsafe { SetWindowDisplayAffinity(hwnd, if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) };
+}
+
 /// The island is left out of the picture: out of captures for one frame, then back at once.
 pub fn behind(hwnd: HWND, r: RECT, origin: (i32, i32), k: f64, cw: i32, ch: i32) -> Option<Vec<u8>> {
+    let out = OUT.lock().unwrap();
     unsafe {
         let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
         let _ = DwmFlush();
         let g = grab(r, origin, k, cw, ch);
-        let _ = SetWindowDisplayAffinity(hwnd, WDA_NONE);
+        if !*out {
+            let _ = SetWindowDisplayAffinity(hwnd, WDA_NONE);
+        }
         g
     }
 }
