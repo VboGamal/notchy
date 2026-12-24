@@ -1,8 +1,10 @@
 [package]
 name = "notchy-native"
-version = "0.1.0"
+version = "2.0.0"
 edition = "2021"
 publish = false
+# the exe's icon and version
+build = "../nova-app/build.rs"
 
 # Notchy drawn by the app itself (Direct2D on the CPU, no WebView2), to the page's exact look:
 # ref/ref.mjs takes the page's pictures, `notchy-native --shots` compares against them.
@@ -22,6 +24,9 @@ webview2-com = "=0.39.1"
 serde_json = "1"
 windows-core = "0.62"
 windows-numerics = "0.3"
+
+[build-dependencies]
+embed-resource = "3"
 
 [dependencies.windows]
 version = "0.62"

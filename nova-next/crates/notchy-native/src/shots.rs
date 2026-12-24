@@ -373,3 +373,77 @@ fn speed(kit: &Kit, s: &Surface, glass: &[u8], art: &Art) -> Result<()> {
     println!("a new glass (its own thread) {:.1} ms", t.elapsed().as_secs_f32() * 1000.0);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::matches::Matches;
+
+    /// The pictures of the repository's first page, all with made-up content:
+    /// NOTCHY_PICTURES=<folder with wallpaper.bgra (213 x 120), cover.png and crest-<id>.png> cargo test pictures -- --ignored
+    #[test]
+    #[ignore]
+    fn pictures() {
+        let Ok(dir) = std::env::var("NOTCHY_PICTURES") else { return };
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
+        const K: f32 = 2.0;
+        const NOW: f64 = 1.8e12;
+        let kit = Kit::new(K).unwrap();
+        let s = Surface::new(&kit, (WIN_W * K) as i32, (WIN_H * K) as i32, K).unwrap();
+        let glass = blur::glass(&std::fs::read(format!("{dir}/wallpaper.bgra")).unwrap(), 213, 120);
+        let art = Art::from_bytes(&kit, &std::fs::read(format!("{dir}/cover.png")).unwrap(), K).unwrap();
+        // every tab is there, the Matches one too
+        let mut g = Matches::default();
+        g.made_up(NOW, 2);
+        let play = g.view(NOW, "Africa/Cairo");
+        g.press(1);
+        let table = g.view(NOW, "Africa/Cairo");
+        let none = Facts { time: "9:41 PM".into(), temp: Some("17°".into()), vol: 0.6, alerts: true, ..Default::default() };
+        let song = Facts { has: true, title: "Night Drive".into(), artist: "The Lanterns".into(), playing: true, pos: 83.0, dur: 200.0, lyric: Some("City lights are calling me home".into()), ..none.clone() };
+        let mut states = vec![
+            ("closed", Frame { info: Layer::IN, ..still(crate::scene::IDLE) }, none.clone()),
+            ("song", Frame { compact: Layer::IN, ..still(crate::scene::COMPACT) }, song.clone()),
+            ("recording", Frame { compact: Layer::IN, ..still(crate::scene::COMPACT) }, Facts { rec: Some(83), ..none.clone() }),
+        ];
+        let (none, song) = (Facts { matches: play.clone(), ..none }, Facts { matches: play, ..song });
+        let mut tab = |name: &'static str, tab: usize, f: Facts| {
+            let (looks, f) = (tab_looks(tab), Facts { tab, ..f });
+            let r = Rect::new(70.0, 0.0, OPEN.0, OPEN.1);
+            states.push((name, Frame { tabs: looks, thumb: Places::new(&kit, r, &f, &looks).thumb(tab), ..opened((tab == 0) as u8 as f32) }, f));
+        };
+        tab("media", 0, song.clone());
+        tab("matches", MATCHES, none.clone());
+        tab("table", MATCHES, Facts { matches: table, ..none.clone() });
+        tab("prayer", 1, Facts { time: "12:30 PM".into(), prayer: Some(View { foot: "Cairo · Egyptian General Authority of Survey".into(), ..day("العصر", "2:13:00", "اليوم 2:43 PM", 3) }), ..none.clone() });
+        let chip = |name: &str, big: &str, own| Chip { name: name.into(), big: big.into(), after: " days", own, ..Default::default() };
+        tab("timer", 2, Facts { timer: timer::View { total: 1500.0, left: 1031.0, part: 0.687, running: true, phase: Some(Phase::Focus), chips: vec![chip("Ramadan", "47", None), chip("Holiday", "23", Some(0)), chip("Exam", "68", Some(1))], ..Default::default() }, ..none.clone() });
+        let app = |name: &str, vol: f32| sound::App { name: name.into(), vol, ..Default::default() };
+        let device = |name: &str| vec![sound::Device { name: name.into(), on: true, ..Default::default() }];
+        tab("sound", 3, Facts { sound: sound::View { devices: [device("Speakers"), device("Microphone")], apps: vec![app("Browser", 0.8), app("Music", 0.35), app("Game", 0.6)], ..Default::default() }, ..none.clone() });
+        tab("system", 4, Facts { sys: system::View { stats: Some(system::Stats { rx: 2.5e6, tx: 150e3, ping: Some(42), cpu: 0.23, ram: 0.61 }), gpu: Some((0.12, 54.0)), bat: Some((76, true)), bright: Some(60), bars: [0.23, 0.12, 0.61, 0.76], ..Default::default() }, ..none.clone() });
+        tab("notes", 5, Facts { lists: lists::View { notes: ["Buy a cable for the monitor", "اشتري هدية يوم الجمعة", "Water the plants"].map(String::from).to_vec(), ..Default::default() }, ..none.clone() });
+        let clip = |text: &str, phone| lists::Clip { text: text.into(), phone, ..Default::default() };
+        tab("clipboard", 6, Facts { lists: lists::View { clips: vec![clip("IMG_2041.jpg", Some(lists::Kind::Photo)), clip("See you at the station at six", Some(lists::Kind::Text)), clip("https://example.com/recipe", None)], ..Default::default() }, ..none.clone() });
+        let mut alert = |name: &'static str, t: Toast| states.push((name, Frame { toast: Layer::IN, ..still(t.room()) }, Facts { toast: t, ..none.clone() }));
+        alert("phone", Toast { note: Note::Phone, label: "Send from your phone".into(), value: "Waiting".into(), code: crate::qr::code("https://github.com/VboGamal/notchy"), ..Default::default() });
+        alert("came", Toast { note: Note::Phone, label: "Photo from your phone".into(), value: "IMG_2041.jpg, 2.4 MB".into(), kind: lists::Kind::Photo, ..Default::default() });
+        alert("message", Toast { note: Note::App, plain: true, label: "Sara: See you at seven".into(), value: "Open".into(), color: Some(Rgba(37.0, 211.0, 102.0, 1.0)), size: (348.0, 52.0), ..Default::default() });
+        let mut g = Matches::default();
+        g.made_up(NOW, 1);
+        let goal = g.made_up(NOW, 2);
+        let goal = Facts { matches: g.view(NOW, "Africa/Cairo").map(|v| crate::matches::View { goal, ..v }), ..none.clone() };
+        states.push(("goal", Frame { shadow: 1.0, tint: 1.0, look: Look::Open, edge: 1.0, glow: 1.0, peek: Layer::IN, ..still(PEEK) }, goal));
+        for (name, frame, facts) in states {
+            let mut scene = Scene::new();
+            scene.set_glass(Some(glass.clone()));
+            scene.set_art(art.clone());
+            // made-up crests: the real ones are the clubs' own
+            for id in ["83", "86", "1", "2", "3", "4", "5", "6"] {
+                scene.set_crest(&kit, id, &std::fs::read(format!("{dir}/crest-{id}.png")).unwrap(), K);
+            }
+            s.at.set(crate::app::spot_in_window(&s, &frame, 320.0, 0.0));
+            scene.draw(&kit, &s, &frame, &facts, &Touch::default()).unwrap();
+            kit.write_png(&format!("{dir}/{name}.png"), &Pixels { w: s.w as usize, h: s.h as usize, px: s.pixels().to_vec() }).unwrap();
+        }
+    }
+}

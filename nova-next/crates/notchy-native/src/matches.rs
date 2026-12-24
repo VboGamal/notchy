@@ -545,9 +545,9 @@ impl Matches {
     /// A made-up match, to look at the drawing.
     pub fn made_up(&mut self, now: f64, score: u32) -> Option<Goal> {
         let side = |id: &str, name: &str, short: &str, score| Side { id: id.into(), name: name.into(), short: short.into(), score };
-        let m = Match { id: "1".into(), league: "LALIGA".into(), start: now, stage: Stage::Live, clock: "67'".into(), sides: [side("83", "Barcelona", "BAR", score), side("86", "Real Madrid", "RMA", 1)], goal: Some(("83".into(), "A Scorer".into(), format!("{score}'"))), ..Default::default() };
+        let m = Match { id: "1".into(), league: "LALIGA".into(), start: now, stage: Stage::Live, clock: "67'".into(), sides: [side("83", "Barcelona", "BAR", score), side("86", "Real Madrid", "RMA", 1)], goal: Some(("83".into(), "A Scorer".into(), "67'".into())), ..Default::default() };
         let names = ["Barcelona", "Real Madrid", "Atlético Madrid", "Real Betis", "Sevilla", "Villarreal", "Athletic Club"];
-        let place = |(i, n): (usize, &&str)| Line::Place(Place { id: if i == 0 { "83".into() } else { i.to_string() }, name: n.to_string(), rank: i as u32 + 1, of: ["18", "14", "1", "3", "+33", "43"].map(Into::into) });
+        let place = |(i, n): (usize, &&str)| Line::Place(Place { id: if i == 0 { "83".into() } else { i.to_string() }, name: n.to_string(), rank: i as u32 + 1, of: { let (i, won) = (i as i32, 14 - i as i32); [18, won, 1, 3 + i, 33 - 7 * i, 3 * won + 1].map(|v| v.to_string()) } });
         let table = Some(("esp.1", names.iter().enumerate().map(place).collect()));
         self.news(News { today: Some(vec![m]), table, ..Default::default() }, now)
     }

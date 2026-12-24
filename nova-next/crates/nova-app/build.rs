@@ -1,4 +1,4 @@
-// The exe's own resources: Nova's icon (resource 1: Explorer, the taskbar, the windows) and its
+// The exe's own resources: the app's icon (resource 1: Explorer, the taskbar, the windows) and its
 // version info (name, publisher, version), from build/icon.ico and this package's version.
 use std::{env, fs, path::PathBuf};
 
@@ -31,7 +31,7 @@ BEGIN
       VALUE "FileDescription", "Notchy"
       VALUE "FileVersion", "{v}"
       VALUE "InternalName", "Notchy"
-      VALUE "LegalCopyright", "Copyright (C) 2026 AmerTech. GPL v3."
+      VALUE "LegalCopyright", "Copyright (C) 2026 AmerTech, changed by VboGamal. GPL v3."
       VALUE "OriginalFilename", "notchy.exe"
       VALUE "ProductName", "Notchy"
       VALUE "ProductVersion", "{v}"

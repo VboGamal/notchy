@@ -1,52 +1,115 @@
+<div align="center">
+
+<img src="build/icon.png" width="96" alt="">
+
 # Notchy
 
-A notch for the top of your Windows screen, in liquid glass. Closed, it is a small black notch with the
-time; rest the mouse on it or click it and it opens.
+A notch for the top of your Windows screen, in liquid glass.<br>
+Closed, it is a small black notch with the time. Rest the mouse on it and it opens.
 
-Version **1.1.2**. Open, it is 500 x 260 on every tab, the tabs shown as icons (the open one with its name).
+[**Download**](https://github.com/VboGamal/notchy/releases/latest) · Windows 10 and 11 (64-bit) · free and open source
+
+<img src="docs/media.png" width="760" alt="The open notch with a song, its cover and its lyrics">
+
+</div>
+
+Notchy is written in Rust and draws itself. There is no browser running behind the notch, so it stays
+small: about 30 MB of memory and close to no processor time while it is closed.
 
 ## What it does
 
-- **Media:** the song playing, its controls, and its lyrics line by line (from LRCLIB). While a song
-  plays, the notch shows its cover and a moving wave.
-- **Prayer:** the day's prayer times, an alert 10 minutes before and at the adhan, dhikr, du'a and
-  Qur'an verses.
-- **Timer:** timers, focus sessions and countdowns (Ramadan by itself, any other day you add). During a
-  focus session other apps' notifications wait, and the Clipboard tab shows what you missed.
-- **Sound:** the volume, choosing the speaker and the mic, each app's own volume, the mic muted or on.
-- **System:** internet speed and ping, battery, CPU, the graphics card's load and temperature, memory,
-  brightness, and which app is using the camera or the mic.
-- **Notes:** a quick note from anywhere (Ctrl + Alt + N).
-- **Clipboard:** the last things you copied, and the notifications that came while you focused.
-- **Notifications:** other apps' notifications show on the notch instead of Windows' pop-ups, sized to
-  the message, the whole of it when the mouse rests on it, and a click opens the app.
-- **Mic mute:** Ctrl + Alt + K, with a red crossed mic on the notch while it's muted.
-- **Over a browser** the notch becomes a thin line that opens after 2 seconds.
+| | |
+|---|---|
+| <img src="docs/matches.png" alt="A live match"><br>**Live matches.** The score, the minute and an alert at every goal. Follow one team and any of 12 leagues. | <img src="docs/table.png" alt="The standings of a league"><br>**Standings.** The whole table of each league you follow, with your team marked. |
+| <img src="docs/clipboard.png" alt="The Clipboard tab"><br>**Clipboard.** The last things you copied, one click from being copied again. | <img src="docs/prayer.png" alt="The day's prayer times"><br>**Prayer times.** The day's times, an alert before and at the adhan, and dhikr, du'a and Qur'an verses. |
+| <img src="docs/timer.png" alt="A focus session"><br>**Timer.** Timers, focus sessions and countdowns to your own days. | <img src="docs/sound.png" alt="The volume of each app"><br>**Sound.** The volume of every app, the speaker and the microphone in use, and a mute key. |
+| <img src="docs/system.png" alt="The computer's numbers"><br>**System.** Internet speed, battery, processor, graphics card, memory and brightness. | <img src="docs/notes.png" alt="Quick notes"><br>**Notes.** A quick note from anywhere with Ctrl + Alt + N. |
 
-## Build
+### From your phone to your PC
 
-Windows 10 or 11 (64-bit) and [Rust](https://rustup.rs) with the MSVC toolchain:
+<img src="docs/phone.png" width="560" alt="A code for the phone's camera">
 
-```bash
-cd nova-next
-cargo build --release -p nova-app     # target/release/notchy.exe
-```
+Press **From phone** in the Clipboard tab and point your phone's camera at the code. A page opens in the
+phone's own browser, with nothing to install, and sends photos, videos, files and text to your PC over your
+Wi-Fi. Files land in `Downloads\Notchy`.
 
-Settings are kept in `%APPDATA%\notchy`.
+<img src="docs/came.png" width="560" alt="A photo that came from the phone">
+
+### Record the screen
+
+<img src="docs/recording.png" width="560" alt="The closed notch while it records">
+
+Ctrl + Alt + R, choose a part of the screen or all of it, with or without the sound and the microphone. The
+notch shows the time and a stop button, and is not in the video itself.
+
+### And on the closed notch
+
+<img src="docs/song.png" width="560" alt="The closed notch while a song plays">
+
+- Turn the wheel on it for the volume, drag it sideways for the next or the last song.
+- Other apps' notifications show on it, sized to the message.
+- Over a browser it becomes a thin line, and over a full-screen game or film it hides.
+- It can stand on the left or the right of the screen too.
+
+| Keys | |
+|---|---|
+| Ctrl + Alt + I | open and close it |
+| Ctrl + Alt + N | write a note |
+| Ctrl + Alt + K | mute the microphone |
+| Ctrl + Alt + R | record the screen |
+
+## Install
+
+Download `Notchy.exe` from the [latest release](https://github.com/VboGamal/notchy/releases/latest) and run
+it. It is a single file with no installer. The file is not signed, so Windows may ask before it runs it the
+first time: **More info**, then **Run anyway**. To start it with Windows, turn that on in its Settings.
+
+The first time you press **From phone**, Windows Firewall asks whether Notchy may receive on your network.
+Allow it for the kind of network you are on (Windows calls most home Wi-Fi public).
+
+Settings are kept in `%APPDATA%\notchy-native`.
 
 ## Privacy
 
-Notchy sends nothing about you anywhere. It reaches only the services its features need: the weather
-(open-meteo.com), your rough location when none is saved (geojs.io, ipapi.co, ipwho.is), Microsoft's
-internet check, lyrics (lrclib.net), and, when you use them, Quran Radio and YouTube. Start it with
-the environment variable `NOTCHY_NET_LOG=1` to log every address it contacts.
+Notchy has no account, no server of its own, and sends nothing about you anywhere. It reaches only what its
+features need:
+
+- the weather and your rough place when none is saved: open-meteo.com, geojs.io, ipapi.co, ipwho.is
+- matches, standings and crests: ESPN's public feed
+- lyrics: lrclib.net, with the song's title and artist
+- the mini player: YouTube, when you open it
+- whether the internet works: Microsoft's own check
+
+The page for your phone exists only while you use it, at a new random address each time, and answers the first
+phone that opens it and no other. It is plain http inside your own network, so use it on a Wi-Fi you trust.
+
+## Build
+
+[Rust](https://rustup.rs) with the MSVC toolchain, on Windows:
+
+```powershell
+cd nova-next
+cargo build --release -p notchy-native    # target\release\notchy-native.exe
+cargo test --release -p notchy-native
+```
+
+`nova-next\release.ps1` makes the exe of a release, without the paths of the computer it was made on. The
+Settings window and the mini player use WebView2, which is part of Windows 11.
 
 ## Licence
 
-Notchy is based on [Nova Island](https://github.com/nova-tech-kit/nova-island) by AmerTech and is free
-software under the [GNU General Public License v3.0](LICENSE), like the original.
+Notchy is a modified version of [Nova Island](https://github.com/nova-tech-kit/nova-island),
+Copyright © 2026 AmerTech. It was changed by [VboGamal](https://github.com/VboGamal) from December 2026 on: a
+new look and name, a new notch written without a browser, and the features above. It is not made or endorsed
+by AmerTech.
 
-The Qur'an font in `fonts/` (KFGQPC HAFS Uthmanic Script by the King Fahd Glorious Quran Printing
-Complex) is included unmodified under its own licence, see
-[fonts/KFGQPC-LICENSE.txt](fonts/KFGQPC-LICENSE.txt). The Aref Ruqaa font in `nova-next/assets/fonts/`
-is under the SIL Open Font License, see [OFL.txt](nova-next/assets/fonts/OFL.txt).
+Like the original it is free software under the [GNU General Public License v3.0](LICENSE), and comes with no
+warranty.
+
+The Qur'an font in `fonts/` (KFGQPC HAFS Uthmanic Script by the King Fahd Glorious Quran Printing Complex) is
+included unmodified under its own licence, see [fonts/KFGQPC-LICENSE.txt](fonts/KFGQPC-LICENSE.txt). The Aref
+Ruqaa font in `nova-next/assets/fonts/` is under the SIL Open Font License, see
+[OFL.txt](nova-next/assets/fonts/OFL.txt).
+
+The names and crests of clubs and leagues belong to their owners. Notchy is not connected to them or to ESPN.
+Everything in the pictures above is made up.
