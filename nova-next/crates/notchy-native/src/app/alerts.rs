@@ -1,0 +1,358 @@
+﻿//! Alerts about the computer and other apps, by the page's own rules (renderer.js battery,
+//! views/keyboard.js, network.js, netspeed.js, smartclip.js, screenshot.js, focus-missed.js and
+//! nova-app's APP_NOTIFY_JS).
+use nova_services::{netspeed, smartclip};
+
+use super::*;
+
+/// What a click on the alert does.
+pub enum Act {
+    Link(String),
+    Copy(String),
+    App(u32),
+    Missed,
+}
+
+/// A message longer than the island: it moves from its start to its end, and stands while the
+/// cursor is on it.
+pub struct Reading {
+    over: f32,
+    secs: f32,
+    run: f32,
+    at: Instant,
+}
+const READ_AFTER: f32 = 1.2;
+const NOTE_FOR: f32 = 6.0;
+
+/// What was last heard about the computer.
+#[derive(Default)]
+pub struct Heard {
+    keys: Option<i64>,
+    caps: Option<bool>,
+    proc: String,
+    /// the low battery was said
+    low: bool,
+    down: Option<Instant>,
+    /// slow pings in a row, and whether it was said
+    slow: (u32, bool),
+    pinged: Option<Instant>,
+}
+
+/// A keyboard's language and its short name.
+fn language(kl: i64) -> (String, String) {
+    let (name, badge) = match kl & 0x3ff {
+        0x01 => ("العربية", "ع"),
+        0x09 => ("English", "EN"),
+        0x0c => ("Français", "FR"),
+        0x07 => ("Deutsch", "DE"),
+        0x0a => ("Español", "ES"),
+        0x10 => ("Italiano", "IT"),
+        0x1f => ("Türkçe", "TR"),
+        0x29 => ("فارسی", "فا"),
+        0x20 => ("اردو", "ار"),
+        0x19 => ("Русский", "RU"),
+        0x16 => ("Português", "PT"),
+        0x0d => ("עברית", "HE"),
+        _ => return (format!("0x{kl:x}"), "⌨".into()),
+    };
+    (name.into(), badge.into())
+}
+
+fn ago(d: Duration) -> String {
+    match (d.as_secs_f32() / 60.0).round() as u32 {
+        0 => "after a few seconds".into(),
+        m if m < 60 => format!("after {m} min"),
+        m => format!("after {} h {} min", m / 60, m % 60),
+    }
+}
+
+/// A copied picture (BGRA) as small as the alert shows it: `h` pixels high, `most` wide at most.
+fn small((w, h, px): (u32, u32, Vec<u8>), to_h: usize, most: usize) -> Pixels {
+    let (w, h) = (w as usize, h as usize);
+    let full = ((w * to_h) as f32 / h as f32).round().max(1.0) as usize;
+    let to_w = full.min(most);
+    // a wide one is cut on both sides; each new pixel is the middle of the old ones under it
+    let left = (full - to_w) / 2;
+    let mut out = Vec::with_capacity(to_w * to_h * 4);
+    let span = |i: usize, n: usize, of: usize| (i * of / n)..((i + 1) * of / n).max(i * of / n + 1).min(of);
+    for y in 0..to_h {
+        for x in left..left + to_w {
+            let (mut sum, mut n) = ([0u64; 4], 0);
+            for sy in span(y, to_h, h) {
+                for sx in span(x, full, w) {
+                    let p = &px[(sy * w + sx) * 4..][..4];
+                    for c in 0..3 {
+                        sum[c] += p[c] as u64 * p[3] as u64 / 255;
+                    }
+                    sum[3] += p[3] as u64;
+                    n += 1;
+                }
+            }
+            out.extend(sum.map(|s| (s / n.max(1)) as u8));
+        }
+    }
+    Pixels { w: to_w, h: to_h, px: out }
+}
+
+impl App {
+    /// Whatever the system's line says that is news.
+    pub(super) fn keyboard(&mut self, now: Instant, v: &Value) {
+        let proc = v["fgProc"].as_str().unwrap_or("").to_string();
+        if let Some(kl) = v["kl"].as_i64().filter(|k| *k > 0) {
+            // with a layout for each app, another window changes it too: only real switches count
+            if self.heard.keys.replace(kl).is_some_and(|was| was != kl) && proc == self.heard.proc && self.features.bool("kbdToast") {
+                let (label, value) = language(kl);
+                self.toast(now, Toast { note: Note::Keys, label, value, ..Default::default() }, 1400);
+            }
+        }
+        if let Some(on) = v["caps"].as_bool() {
+            if self.heard.caps.replace(on).is_some_and(|was| was != on) && self.features.bool("capsToast") {
+                let (note, value) = if on { (Note::Caps, "On") } else { (Note::CapsOff, "Off") };
+                self.toast(now, Toast { note, label: "Caps Lock".into(), value: value.into(), ..Default::default() }, 1400);
+            }
+        }
+        self.heard.proc = proc;
+    }
+
+    pub(super) fn battery(&mut self, now: Instant, was: Option<(i64, bool)>, bat: Option<(i64, bool)>) {
+        let (Some(was), Some((p, ac))) = (was, bat) else { return };
+        if p > 20 {
+            self.heard.low = false;
+        }
+        if !self.features.bool("battery") {
+            return;
+        }
+        let (note, label, ms) = if ac != was.1 {
+            (if ac { Note::Charging } else if p <= 20 { Note::Low } else { Note::Battery }, if ac { "Charging" } else { "On Battery" }, 3200)
+        } else if !ac && p <= 20 && p != was.0 && !std::mem::replace(&mut self.heard.low, true) {
+            (Note::Low, "Low Battery", 4500)
+        } else {
+            return;
+        };
+        let level = p as f32 / 100.0;
+        self.m.level = Anim::new(level);
+        self.toast(now, Toast { note, label: label.into(), value: format!("{p}%"), level, ..Default::default() }, ms);
+    }
+
+    /// A new copy: to the list, and what it is.
+    pub(super) fn copied(&mut self, now: Instant) {
+        let text = nova_sys::clip::read_text();
+        let news = !text.is_empty() && !self.lists.is_known(&text);
+        if !self.features.bool("clipboardHistory") {
+            self.lists.known(text.clone());
+        } else if self.lists.copied(text.clone()) {
+            self.show_lists();
+        }
+        if news && self.features.bool("smartClipboard") && self.card.is_none() {
+            if let Ok(Some(v)) = smartclip::classify(&text) {
+                self.smart(now, &v);
+            }
+        }
+        if self.features.bool("screenshotToast") {
+            let (tx, hwnd, k) = (self.tx.clone(), self.hwnd.0 as isize, self.place.k);
+            std::thread::spawn(move || {
+                let Some(img) = nova_sys::clip::read_image().filter(|i| i.0 > 0 && i.1 > 0) else { return };
+                let tall = img.1 > img.0;
+                let _ = tx.send(Event::Shot(small(img, (22.0 * k).round() as usize, (40.0 * k).round() as usize), tall));
+                let _ = unsafe { PostMessageW(Some(HWND(hwnd as *mut _)), WAKE, WPARAM(0), LPARAM(0)) };
+            });
+        }
+    }
+
+    pub(super) fn smart(&mut self, now: Instant, v: &Value) {
+        let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
+        let n = |k: &str| thousands(v[k].as_u64().unwrap_or(0) as usize);
+        match v["type"].as_str() {
+            Some("url") => {
+                self.toast(now, Toast { note: Note::Link, stays: true, label: s("host"), value: "Open".into(), ..Default::default() }, 5000);
+                self.act = Some(Act::Link(s("url")));
+            }
+            Some("color") => self.toast(now, Toast { note: Note::Color, label: s("color"), color: css_color(&s("color")), ..Default::default() }, 3000),
+            Some("math") => {
+                self.toast(now, Toast { note: Note::Math, stays: true, label: format!("{} =", s("expr")), value: s("result"), ..Default::default() }, 6000);
+                self.act = Some(Act::Copy(s("result")));
+            }
+            Some("text") => self.toast(now, Toast { note: Note::Words, label: format!("{} words", n("words")), value: format!("{} chars", n("chars")), ..Default::default() }, 2600),
+            _ => {}
+        }
+    }
+
+    pub(super) fn shot(&mut self, now: Instant, p: Pixels, tall: bool) {
+        self.scene.set_pic(Some(p));
+        self.toast(now, Toast { note: Note::Shot, label: if tall { "Image copied" } else { "Screenshot copied" }.into(), ..Default::default() }, 6000);
+    }
+
+    /// What the network's and the notifications' threads tell.
+    pub(super) fn service(&mut self, now: Instant, what: &str, v: &Value) {
+        match what {
+            "network" => self.network(now, v),
+            "app-notify" => self.notified(now, v),
+            _ => {}
+        }
+    }
+
+    fn network(&mut self, now: Instant, v: &Value) {
+        let p = &v["prev"];
+        // the first reading is no news
+        if p["internet"].is_null() || !self.features.bool("netToasts") {
+            return;
+        }
+        let (had, has) = (p["internet"] == true, v["internet"] == true);
+        let (note, label, value, ms) = if had && !has {
+            self.heard.down = Some(now);
+            (Note::NetOff, if v["link"] == "none" { "No connection" } else { "Internet lost" }, String::new(), 4500)
+        } else if !had && has {
+            let gone = self.heard.down.take().map(|t| ago(now - t));
+            (Note::NetOn, "Back online", gone.unwrap_or_else(|| if v["link"] == "wifi" { "Wi-Fi" } else { "Ethernet" }.into()), 3500)
+        } else if has && v["link"] == "wifi" && p["link"] != "wifi" {
+            (Note::NetOn, "Connected to Wi-Fi", String::new(), 3000)
+        } else {
+            return;
+        };
+        self.toast(now, Toast { note, label: label.into(), value, ..Default::default() }, ms);
+    }
+
+    /// Six slow pings in a row are said once.
+    pub(super) fn slow_net(&mut self, now: Instant) {
+        if self.heard.pinged.is_some_and(|t| now - t < Duration::from_secs(10)) {
+            return;
+        }
+        self.heard.pinged = Some(now);
+        let ping = netspeed::PING_MS.load(std::sync::atomic::Ordering::Relaxed);
+        let (high, said) = &mut self.heard.slow;
+        if ping > 200 {
+            *high += 1;
+        } else if (0..150).contains(&ping) {
+            (*high, *said) = (0, false);
+        }
+        if *high >= 6 && !*said && self.features.bool("slowNetToast") {
+            *said = true;
+            self.toast(now, Toast { note: Note::NetOff, label: "Internet is slow".into(), value: format!("{ping} ms"), ..Default::default() }, 4500);
+        }
+    }
+
+    /// Another app's notification; one that comes while the user focuses waits for the end.
+    /// shortcut: Windows' own pop-up shows too (the current Notchy turns those off, a Windows setting), until this is the main version
+    fn notified(&mut self, now: Instant, v: &Value) {
+        let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
+        let head = if s("title").is_empty() { s("app") } else { s("title") };
+        let mut text = if s("body").is_empty() { head } else { format!("{head}: {}", s("body")) };
+        if self.timer.focusing() {
+            self.facts.lists.missed.insert(0, (s("app"), text));
+            self.dirty = true;
+            return;
+        }
+        if let Some(n) = v["more"].as_u64().filter(|n| *n > 0) {
+            text += &format!(" (+{n})");
+        }
+        let icon = v["icon"].as_str().and_then(|i| i.split_once(',')).and_then(|(_, b)| self.kit.decode_square(&song::unbase64(b), (30.0 * self.place.k).round() as u32).ok());
+        let rgb: Vec<f32> = v["rgb"].as_array().map_or(vec![], |a| a.iter().filter_map(|c| c.as_f64()).map(|c| c as f32).collect());
+        let color = if let [r, g, b] = rgb[..] { Some(Rgba(r, g, b, 1.0)) } else { None };
+        let mut t = Toast { note: Note::App, stays: true, label: text, value: "Open".into(), color, plain: icon.is_none(), ..Default::default() };
+        self.scene.set_pic(icon);
+        let words = self.kit.measure(&t.label, NOTE_TEXT);
+        t.size = ((t.around(&self.kit) + words + 8.0).clamp(300.0, 600.0).round(), 52.0);
+        let room = t.size.0 - t.around(&self.kit);
+        self.note_h = ((self.kit.lines(&t.label, NOTE_TEXT, room) as f32 * NOTE_LINE).round() + 26.0).clamp(52.0, 200.0);
+        let over = words - room;
+        let secs = (over / 45.0).max(2.5);
+        let long = over > 4.0;
+        self.toast(now, t, (if long { READ_AFTER + secs + 2.0 } else { NOTE_FOR }.max(NOTE_FOR) * 1000.0) as u64);
+        let long = long && self.scene.set_words(&self.kit, &self.facts.toast.label, self.place.k);
+        self.reading = long.then_some(Reading { over, secs, run: 0.0, at: now });
+        self.act = Some(Act::App(v["id"].as_u64().unwrap_or(0) as u32));
+    }
+
+    /// The notification under the cursor stands open, whole; otherwise a long one moves on.
+    pub(super) fn read_note(&mut self, now: Instant) {
+        // what came during a focus session is said at its end
+        let focus = self.timer.focusing();
+        if std::mem::replace(&mut self.focused, focus) && !focus && !self.facts.lists.missed.is_empty() {
+            let n = self.facts.lists.missed.len();
+            let label = format!("{n} notification{} while you focused", if n > 1 { "s" } else { "" });
+            self.toast(now, Toast { note: Note::App, stays: true, label, value: "Show".into(), plain: true, size: (440.0, 52.0), ..Default::default() }, 8000);
+            (self.note_h, self.act) = (52.0, Some(Act::Missed));
+        }
+        if self.facts.toast.note != Note::App || self.mode != Mode::Toast {
+            return;
+        }
+        let (Some(until), t) = (&mut self.toast_until, &mut self.facts.toast) else { return };
+        if self.hover {
+            *until = (*until).max(now + Duration::from_millis(1500));
+        }
+        if t.full != self.hover {
+            (t.full, t.size.1, self.dirty) = (self.hover, if self.hover { self.note_h } else { 52.0 }, true);
+        }
+        if let Some(r) = &mut self.reading {
+            let dt = (now - std::mem::replace(&mut r.at, now)).as_secs_f32();
+            if !self.hover {
+                r.run += dt;
+            }
+            let along = r.over * ((r.run - READ_AFTER) / r.secs).clamp(0.0, 1.0);
+            // by whole pixels: the words are drawn once and only moved
+            t.along = (along * self.place.k).round() / self.place.k;
+            let moves = !self.hover && r.run >= READ_AFTER && r.run < READ_AFTER + r.secs;
+            if std::mem::replace(&mut t.moves, moves) != moves {
+                self.dirty = true;
+            }
+        }
+    }
+
+    /// When a long notification starts to move.
+    pub(super) fn next_read(&self, now: Instant) -> Option<Instant> {
+        let r = self.reading.as_ref().filter(|r| self.mode == Mode::Toast && !self.hover && r.run < READ_AFTER)?;
+        Some(now + Duration::from_secs_f32(READ_AFTER - r.run))
+    }
+
+    pub(super) fn act(&mut self, now: Instant, a: Act) {
+        match a {
+            Act::Link(url) => self.open_link(&url),
+            Act::Copy(text) => {
+                if self.put_copy(&text) {
+                    self.toast(now, Toast { note: Note::Done, label: "Copied".into(), value: text, ..Default::default() }, 1400);
+                }
+            }
+            Act::App(id) => {
+                if let Some(n) = &self.notes {
+                    n.open(id);
+                }
+            }
+            Act::Missed => {
+                self.pinned = true;
+                self.select(now, 6);
+            }
+        }
+    }
+
+    /// nova-app's bus.rs open_web_link: only a plain web address is opened.
+    fn open_link(&mut self, url: &str) {
+        let l = url.to_ascii_lowercase();
+        let host = l.strip_prefix("https://").or_else(|| l.strip_prefix("http://")).unwrap_or("").split(['/', '?', '#']).next().unwrap_or("");
+        if host.is_empty() || host.contains('@') || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return;
+        }
+        if self.trial.hidden {
+            self.sent.push(format!("open {url}"));
+            return;
+        }
+        unsafe {
+            windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), &windows::core::HSTRING::from(url), None, None, SW_SHOWNORMAL);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_and_pictures() {
+        assert_eq!([5, 150, 5400].map(|s| ago(Duration::from_secs(s))), ["after a few seconds", "after 3 min", "after 1 h 30 min"]);
+        assert_eq!((language(0x0c01).1.as_str(), language(0x0409).0.as_str(), language(0x0411).1.as_str()), ("ع", "English", "⌨"));
+        // left half blue, right half see-through red: made smaller, and a wide one cut to its middle
+        let px: Vec<u8> = (0..8 * 4).flat_map(|i| if i % 8 < 4 { [255, 0, 0, 255] } else { [0, 0, 255, 0] }).collect();
+        let p = small((8, 4, px.clone()), 2, 9);
+        assert_eq!((p.w, p.h, &p.px[..4], &p.px[12..16]), (4, 2, &[255u8, 0, 0, 255][..], &[0u8, 0, 0, 0][..]));
+        assert_eq!(small((8, 4, px), 2, 2).px[..8], [255, 0, 0, 255, 0, 0, 0, 0]);
+    }
+}

@@ -8,6 +8,7 @@ use std::{
 };
 
 use nova_core::{features::Features, settings::Store};
+use nova_services::{appnotify::AppNotify, ctx::Ctx, network::Network};
 use serde_json::{json, Value};
 use windows::{
     core::{w, Result},
@@ -21,6 +22,9 @@ use windows::{
 
 use crate::{blur, card, card::Card, grab, lists::{self, Key, Lists}, motion::*, paint::*, prayer, prayer::Prayer, scene::*, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}};
 
+mod alerts;
+use alerts::*;
+
 const HOVER_INTENT: Duration = Duration::from_millis(280);
 const LINE_INTENT: Duration = Duration::from_millis(2000);
 const LINE_KEEP: Duration = Duration::from_millis(1500);
@@ -30,12 +34,16 @@ const TAB_BAND: f32 = 56.0;
 const WAVE_STEP: Duration = Duration::from_millis(16);
 const WAKE: u32 = WM_APP; // something is waiting in the channel
 const MOVED: u32 = WM_APP + 1; // the displays changed
-const TRY: u32 = WM_APP + 2; // hidden runs only: 1 a card now, 2 a prayer's alert now, 3 to 9 a tab, 10 the timer ends in lParam ms, 11 the microphone, 12 the volume, 13 made-up apps, 14 the microphone (1) and camera (2) in use, 15 the graphics card at lParam °C, 16 five made-up copies
+const TRY: u32 = WM_APP + 2; // hidden runs only: 1 a card now, 2 a prayer's alert now, 3 to 9 a tab, 10 the timer ends in lParam ms, 11 the microphone, 12 the volume, 13 made-up apps, 14 the microphone (1) and camera (2) in use, 15 the graphics card at lParam °C, 16 five made-up copies, 17 a notification (long when lParam is 1), 18 song lParam plays, 19 the internet goes (0) or is back (1), 20 the keyboard is lParam, 21 a copied address (0), sum (1), colour (2)
 
 enum Event {
     System(String),
     Lyrics(String, song::Lines),
     Sound(Told),
+    /// the network's and the notifications' threads: what, and the news
+    Service(String, Value),
+    /// a copied picture, and that it is taller than wide
+    Shot(Pixels, bool),
     Numbers(system::Told),
     /// None: the screen behind is the same as last time
     Glass(Option<Vec<u8>>),
@@ -53,6 +61,8 @@ enum Mode {
     Idle,
     Compact,
     Toast,
+    /// the next song's banner
+    Peek,
     Card,
     Open,
 }
@@ -143,6 +153,7 @@ struct Moves {
     toast: Fade,
     card: Fade,
     open: Fade,
+    peek: Fade,
     carded: Anim,
     /// each tab's gap, name's room, name's opacity and colour
     tabs: [[Anim; 4]; 7],
@@ -165,15 +176,15 @@ struct Moves {
 impl Moves {
     fn new() -> Moves {
         let z = Anim::new(0.0);
-        Moves { w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, ring: z, level: z, loads: [z; 4], dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
+        Moves { w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, ring: z, level: z, loads: [z; 4], dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
     }
-    /// Where everything goes for this mode (style.css's transitions).
-    fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, tall: f32, alert: bool, (mark, dots): (bool, bool)) {
-        let open = matches!(mode, Mode::Open | Mode::Card);
+    /// Where everything goes for this mode (style.css's transitions). `own`: the alert's or the card's size.
+    fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, own: (f32, f32, f32), alert: bool, (mark, dots): (bool, bool)) {
+        let open = mode >= Mode::Peek;
         let size = match mode {
             Mode::Open => OPEN,
-            Mode::Card => (card::WIDTH, tall, CARD_R),
-            Mode::Toast => TOAST,
+            Mode::Card | Mode::Toast => own,
+            Mode::Peek => PEEK,
             _ if line => LINE,
             Mode::Compact => (COMPACT.0 + wider(false, mark, dots), COMPACT.1, COMPACT.2),
             Mode::Idle => (IDLE.0 + wider(true, mark, dots), IDLE.1, IDLE.2),
@@ -191,12 +202,13 @@ impl Moves {
         self.shadow.go(now, on, 0.4, 0.0, OUT);
         self.tint.go(now, on, 0.4, 0.0, OUT);
         self.edge.go(now, on, 0.2, 0.0, EASE);
-        self.glow.go(now, ((mode == Mode::Open && song) || mode == Mode::Card || (mode == Mode::Toast && alert)) as u8 as f32, 0.6, 0.0, OUT);
+        self.glow.go(now, ((matches!(mode, Mode::Open | Mode::Peek) && song) || mode == Mode::Card || (mode == Mode::Toast && alert)) as u8 as f32, 0.6, 0.0, OUT);
         self.info.show(now, mode == Mode::Idle && !line);
         self.compact.show(now, mode == Mode::Compact && !line);
         self.toast.show(now, mode == Mode::Toast);
         self.card.show_card(now, mode == Mode::Card);
         self.open.show(now, mode == Mode::Open);
+        self.peek.show(now, mode == Mode::Peek);
     }
     fn looks(&self, now: Instant) -> [TabLook; 7] {
         self.tabs.map(|t| TabLook { gap: t[0].get(now), room: t[1].get(now).max(0.0), name: t[2].get(now), ink: t[3].get(now) })
@@ -221,6 +233,7 @@ impl Moves {
             .chain(&self.info.0)
             .chain(&self.compact.0)
             .chain(&self.open.0)
+            .chain(&self.peek.0)
             .chain(&self.hover)
             .chain(&self.press)
             .any(|a| a.moving(now))
@@ -344,6 +357,15 @@ struct App {
     /// when the prayer times were last looked at, ms since 1970
     looked: f64,
     toast_until: Option<Instant>,
+    /// what a click on the alert does
+    act: Option<Act>,
+    reading: Option<Reading>,
+    /// how tall the notification is when it is shown whole
+    note_h: f32,
+    heard: Heard,
+    focused: bool,
+    notes: Option<std::sync::Arc<AppNotify>>,
+    peek_until: Option<Instant>,
     timer: Timer,
     alarm: Option<Alarm>,
     shaken: Option<Instant>,
@@ -498,6 +520,25 @@ pub fn run(trial: Trial) -> Result<()> {
             let _ = RegisterHotKey(Some(hwnd), 3, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'K' as u32);
         }
 
+        // other apps' notifications and the internet, watched by the current Notchy's own code
+        let mut notes = None;
+        if !trial.hidden {
+            let dir = own_folder(&trial);
+            let features = Features::load(Store::new(dir.clone())).get().clone();
+            let (watch, listen) = (features["netToasts"] == true, features["appNotify"] == true);
+            let t = tx.clone();
+            let ctx = Ctx { emit: std::sync::Arc::new(move |what, v| send(&t, Event::Service(what.into(), v))), dir, features: std::sync::Arc::new(std::sync::Mutex::new(features)) };
+            if watch {
+                Network::new(ctx.clone()).start();
+            }
+            if listen {
+                nova_sys::notify::request();
+                let n = AppNotify::new(ctx);
+                n.start();
+                notes = Some(n);
+            }
+        }
+
         let place = Place::main_display();
         let kit = Kit::new(place.k)?;
         let s = Surface::new(&kit, place.size().0, place.size().1, place.k)?;
@@ -512,7 +553,7 @@ pub fn run(trial: Trial) -> Result<()> {
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None,
-            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None,
+            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
         };
@@ -570,6 +611,7 @@ impl App {
             self.run_timer(now);
             self.run_sound(now);
             self.run_numbers(now);
+            self.read_note(now);
             if self.facts.lists.typing && now - self.blinked >= BLINK {
                 (self.facts.lists.caret, self.blinked, self.dirty) = (!self.facts.lists.caret, now, true);
             }
@@ -589,7 +631,7 @@ impl App {
                 continue;
             }
             let mut until = poll.min(second);
-            for t in [self.toast_until, self.copied_until].into_iter().flatten() {
+            for t in [self.toast_until, self.copied_until, self.peek_until, self.next_read(now)].into_iter().flatten() {
                 until = until.min(t);
             }
             if let Some(t) = self.out_at {
@@ -636,13 +678,14 @@ impl App {
             self.prayer = Prayer::load(&theirs(), ms, self.features.bool("asrHanafi"), adjust);
         }
         self.show_times();
+        self.slow_net(now);
         if self.facts.alerts {
             match self.prayer.as_ref().and_then(|p| p.call(first, ms)) {
                 Some(prayer::Call::Now(name, at)) => {
                     if !self.trial.hidden {
                         prayer::chime();
                     }
-                    self.toast(now, Toast { note: Note::Prayer, stays: true, level: 0.0, label: format!("حان الآن موعد صلاة {name}"), value: at }, 9000);
+                    self.toast(now, Toast { note: Note::Prayer, stays: true, label: format!("حان الآن موعد صلاة {name}"), value: at, ..Default::default() }, 9000);
                 }
                 Some(prayer::Call::Soon(name, at)) => self.toast(now, Toast { label: format!("{name} بعد 10 دقائق"), value: at, ..Default::default() }, 5000),
                 None => {}
@@ -684,6 +727,7 @@ impl App {
         }
         (self.facts.toast, self.dirty) = (t, true);
         self.toast_until = Some(now + Duration::from_millis(ms));
+        (self.act, self.reading) = (None, None);
     }
 
     // ---- the timer ----
@@ -728,7 +772,7 @@ impl App {
                     Done::Break => ("Break over".into(), "Focus".into(), 30_000),
                     Done::Plain => ("Timer Done".into(), String::new(), 30_000),
                 };
-                self.toast(now, Toast { note: Note::Done, stays: done == Done::Break, label, value, level: 0.0 }, ms);
+                self.toast(now, Toast { note: Note::Done, stays: done == Done::Break, label, value, ..Default::default() }, ms);
                 self.alarm = Some(Alarm { until: now + ALARM, next: now, soft: matches!(done, Done::Focus(_)) });
             }
         }
@@ -1077,6 +1121,9 @@ impl App {
         if self.toast_until.is_some_and(|t| now >= t) {
             self.toast_until = None;
         }
+        if self.peek_until.is_some_and(|t| now >= t) {
+            self.peek_until = None;
+        }
         if self.copied_until.is_some_and(|t| now >= t) {
             (self.copied_until, self.facts.copied, self.dirty) = (None, false, true);
         }
@@ -1099,14 +1146,16 @@ impl App {
             }
             Event::Numbers(n) => self.number(Instant::now(), n),
             Event::Sound(t) => self.told(Instant::now(), t),
+            Event::Service(what, v) => self.service(Instant::now(), &what, &v),
+            Event::Shot(p, tall) => self.shot(Instant::now(), p, tall),
             Event::Glass(g) => {
                 self.glass_asked = false;
                 if let Some(g) = g {
-                    if self.front_glass.is_empty() || self.mode < Mode::Card {
+                    if self.front_glass.is_empty() || self.mode < Mode::Peek {
                         self.front_glass = g;
                         self.fade = 0;
                         self.scene.set_glass(Some(self.front_glass.clone()));
-                        self.dirty |= self.mode >= Mode::Card;
+                        self.dirty |= self.mode >= Mode::Peek;
                     } else {
                         self.next_glass = g;
                         // the page's ten steps at 240 Hz are 42 ms: as long in three
@@ -1132,9 +1181,17 @@ impl App {
         }
         m.front &= !self.trial.hidden;
         let changed = m.key() != self.song.key();
+        let first = !self.song.has;
         (self.song, self.song_at) = (m, now);
         if changed {
             self.lines.clear();
+            if !first && self.song.has && !self.song.title.is_empty() && !self.song.front && self.features.bool("trackPeek") {
+                // it comes with its glass
+                self.peek_until = Some(now + Duration::from_millis(3200));
+                if !self.glass_asked && !self.recording {
+                    self.ask_glass(now);
+                }
+            }
             if self.song.has {
                 self.scene.set_art(Art::placeholder(&self.kit, &format!("{}{}", self.song.title, self.song.app), self.place.k)?);
                 if !self.song.title.is_empty() {
@@ -1179,21 +1236,24 @@ impl App {
         }
         if let Some(p) = v["bat"].as_i64() {
             let bat = (p >= 0).then_some((p, v["ac"] == true));
-            if bat != self.facts.sys.bat {
+            let was = self.facts.sys.bat;
+            if bat != was {
                 self.dirty |= self.mode == Mode::Open && self.facts.tab == 4;
                 self.facts.sys.bat = bat;
             }
             self.load(now, 3, bat.map_or(1.0, |b| b.0 as f32 / 100.0));
+            self.battery(now, was, bat);
         }
         let px = |k: &str| v["browser"][k].as_i64().unwrap_or(0) as i32;
         self.browser = v["browser"].is_object().then(|| RECT { left: px("x"), top: px("y"), right: px("x") + px("w"), bottom: px("y") + px("h") });
         if let Some(n) = v["clip"].as_f64() {
             // private copies (from password managers) are never read, and a trial reads none
             let new = self.copies.replace(n).is_some_and(|was| was != n) && v["clipPriv"] != true && !self.trial.hidden;
-            if new && self.features.bool("clipboardHistory") && self.lists.copied(nova_sys::clip::read_text()) {
-                self.show_lists();
+            if new {
+                self.copied(now);
             }
         }
+        self.keyboard(now, v);
         self.full = v["fs"] == true && self.features.bool("hideFullscreen") && !self.trial.hidden;
         let rec = v["rec"] == true;
         self.dirty |= rec != self.recording;
@@ -1207,7 +1267,7 @@ impl App {
     fn take_song(&mut self) {
         let now = Instant::now();
         let (f, s) = (&mut self.facts, &self.song);
-        let next = Facts { has: s.has, title: if s.title.is_empty() { "Unknown".into() } else { s.title.clone() }, artist: s.artist.clone(), playing: s.playing, dur: s.dur, browser: s.in_browser(), ..f.clone() };
+        let next = Facts { app: song::app_name(&s.app), has: s.has, title: if s.title.is_empty() { "Unknown".into() } else { s.title.clone() }, artist: s.artist.clone(), playing: s.playing, dur: s.dur, browser: s.in_browser(), ..f.clone() };
         if next != *f {
             *f = next;
             self.dirty = true;
@@ -1287,7 +1347,7 @@ impl App {
         let over = if self.active && self.mode >= Mode::Card { self.hit(x, y) } else { None };
         self.set_over(now, over);
         // the glass is taken as the cursor arrives, so it is ready when the island opens
-        if (self.mode >= Mode::Card || self.inside.is_some()) && !self.recording && !self.glass_asked && self.glass_at.is_none_or(|t| now - t >= GLASS_EVERY) {
+        if (self.mode >= Mode::Peek || self.inside.is_some()) && !self.recording && !self.glass_asked && self.glass_at.is_none_or(|t| now - t >= GLASS_EVERY) {
             self.ask_glass(now);
         }
     }
@@ -1401,8 +1461,11 @@ impl App {
                     self.dirty = true;
                 }
             }
-            WM_LBUTTONUP if self.mode == Mode::Toast && self.facts.toast.note == Note::Prayer => {
+            WM_LBUTTONUP if self.mode == Mode::Toast && (self.facts.toast.note == Note::Prayer || self.act.is_some()) => {
                 (self.toast_until, self.hover) = (None, false);
+                if let Some(a) = self.act.take() {
+                    self.act(now, a);
+                }
             }
             WM_LBUTTONUP => {
                 let (x, y) = at();
@@ -1437,6 +1500,11 @@ impl App {
                 let v = &mut self.facts.sound;
                 // 100 px a notch, as the browser
                 v.scroll = (v.scroll - (m.wParam.0 >> 16) as i16 as f32 / 1.2).clamp(0.0, most);
+                self.dirty = true;
+            }
+            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == 6 && self.facts.lists.missed_open => {
+                let v = &mut self.facts.lists;
+                v.missed_at = if (m.wParam.0 >> 16) as i16 > 0 { v.missed_at.saturating_sub(2) } else { (v.missed_at + 2).min(v.missed.len().saturating_sub(6)) };
                 self.dirty = true;
             }
             WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == 6 && self.facts.lists.full.is_some() => {
@@ -1488,7 +1556,7 @@ impl App {
                     self.ask_glass(now);
                     self.show_card(now)?;
                 }
-                2 => self.toast(now, Toast { note: Note::Prayer, stays: true, level: 0.0, label: "حان الآن موعد صلاة العشاء".into(), value: "6:24 PM".into() }, 1500),
+                2 => self.toast(now, Toast { note: Note::Prayer, stays: true, label: "حان الآن موعد صلاة العشاء".into(), value: "6:24 PM".into(), ..Default::default() }, 1500),
                 10 => {
                     self.change(now, |t, _| t.end = t.end.map(|_| now + Duration::from_millis(m.lParam.0 as u64)));
                 }
@@ -1508,6 +1576,18 @@ impl App {
                         self.lists.copied(format!("Copy {i}\nand its second line"));
                     }
                     self.show_lists();
+                }
+                17 => {
+                    let body = if m.lParam.0 == 1 { "This message is much longer than the island is wide, so it moves slowly from its start to its end while it is read" } else { "See you at seven" };
+                    self.service(now, "app-notify", &json!({ "id": 1, "app": "WhatsApp", "title": "Sara", "body": body, "more": 0, "icon": "", "rgb": [37, 211, 102] }));
+                }
+                18 => self.system_line(&json!({ "has": true, "title": format!("Song {}", m.lParam.0), "artist": "Someone", "app": "Spotify.exe", "playing": true, "dur": 200.0 }))?,
+                19 => self.service(now, "network", &json!({ "link": "wifi", "internet": m.lParam.0 != 0, "prev": { "link": "wifi", "internet": m.lParam.0 == 0 } })),
+                20 => self.system_line(&json!({ "has": self.song.has, "title": self.song.title, "artist": self.song.by, "app": self.song.app, "kl": m.lParam.0 }))?,
+                21 => {
+                    if let Ok(Some(v)) = nova_services::smartclip::classify(["https://example.com/page", "12*4+1", "#ff7a59"][m.lParam.0 as usize % 3]) {
+                        self.smart(now, &v);
+                    }
                 }
                 n => self.select(now, n - 3),
             },
@@ -1623,6 +1703,15 @@ impl App {
                 self.lists.clear();
                 self.show_lists();
             }
+            Target::Missed => {
+                let v = &mut self.facts.lists;
+                (v.missed_open, v.missed_at, self.dirty) = (!v.missed_open, 0, true);
+            }
+            Target::MissedClear => {
+                let v = &mut self.facts.lists;
+                v.missed.clear();
+                (v.missed_open, self.dirty) = (false, true);
+            }
             Target::Back => (self.facts.lists.full, self.dirty) = (None, true),
             Target::FullPin => {
                 if let Some(f) = self.facts.lists.full.take() {
@@ -1681,6 +1770,8 @@ impl App {
             Mode::Open
         } else if toast {
             Mode::Toast
+        } else if self.peek_until.is_some() && !self.song.front && (self.recording || !self.glass_asked) {
+            Mode::Peek
         } else if timing || (self.song.has && self.song.playing && !self.song.front) {
             Mode::Compact
         } else {
@@ -1695,6 +1786,7 @@ impl App {
             self.facts.sound.menu = None;
             if next != Mode::Open {
                 self.noting = false;
+                self.facts.lists.missed_open = false;
                 self.type_here(now, false);
             }
             if next == Mode::Open {
@@ -1704,7 +1796,8 @@ impl App {
         if next == Mode::Compact && self.facts.timer.notch != timing {
             (self.facts.timer.notch, self.dirty) = (timing, true);
         }
-        self.m.shape(now, next, self.shrinking, self.is_line(), self.song.has, self.card_h, self.facts.toast.note == Note::Prayer, (self.facts.mic_off, self.facts.sys.used.iter().any(|u| !u.is_empty())));
+        let own = if next == Mode::Card { (card::WIDTH, self.card_h, CARD_R) } else { self.facts.toast.room() };
+        self.m.shape(now, next, self.shrinking, self.is_line(), self.song.has, own, self.facts.toast.note == Note::Prayer || self.facts.toast.lost(), (self.facts.mic_off, self.facts.sys.used.iter().any(|u| !u.is_empty())));
     }
 
     fn ask_glass(&mut self, now: Instant) {
@@ -1757,6 +1850,8 @@ impl App {
         } else { (0, 0) };
         let wave = match self.mode {
             Mode::Card => !self.facts.paused,
+            Mode::Peek => self.song.playing,
+            Mode::Toast => self.facts.toast.moves,
             Mode::Compact => !self.is_line() && !self.facts.timer.notch,
             Mode::Open => self.song.playing && self.facts.tab == 0,
             _ => false,
@@ -1812,13 +1907,13 @@ impl App {
         }
         self.under = None;
         if !moving {
-            self.scene.settle(self.mode < Mode::Card);
+            self.scene.settle(self.mode < Mode::Peek);
             if self.mode != Mode::Card {
                 self.scene.set_card(None);
             }
             self.kit.trim();
             if wave || meters {
-                let r = if meters { self.scene.bars(&self.s, &fr, &Facts { sys: Default::default(), ..self.facts.clone() }) } else if self.mode == Mode::Card { self.scene.time_bar(&self.s, &fr, None) } else { self.scene.wave(&self.kit, &self.s, &fr, &self.facts, None) };
+                let r = if meters { self.scene.bars(&self.s, &fr, &Facts { sys: Default::default(), ..self.facts.clone() }) } else if self.mode == Mode::Card { self.scene.time_bar(&self.s, &fr, None) } else if self.mode == Mode::Toast { self.scene.run_words(&self.kit, &self.s, &fr, &self.facts.toast, false) } else { self.scene.wave(&self.kit, &self.s, &fr, &self.facts, None) };
                 let k = self.place.k;
                 let rc = RECT { left: (r.x * k) as i32 - 1, top: (r.y * k) as i32 - 1, right: ((r.x + r.w) * k) as i32 + 2, bottom: ((r.y + r.h) * k) as i32 + 2 };
                 self.under = Some((rc, self.rows(rc).flat_map(|r| self.s.pixels()[r].to_vec()).collect()));
@@ -1855,6 +1950,8 @@ impl App {
     fn tick(&self, now: Instant, fr: &Frame) {
         if self.mode == Mode::Card {
             self.scene.time_bar(&self.s, fr, self.time_left());
+        } else if self.mode == Mode::Toast {
+            self.scene.run_words(&self.kit, &self.s, fr, &self.facts.toast, true);
         } else if self.mode == Mode::Open && self.facts.tab == 4 {
             self.scene.bars(&self.s, fr, &self.facts);
         } else {
@@ -1883,7 +1980,8 @@ impl App {
             shadow: m.shadow.get(now),
             tint: m.tint.get(now),
             look: match self.mode {
-                Mode::Open => Look::Open,
+                Mode::Open | Mode::Peek => Look::Open,
+                Mode::Toast if self.facts.toast.lost() => Look::Lost,
                 Mode::Card => Look::Card,
                 Mode::Toast if self.facts.toast.note == Note::Prayer => Look::Alert,
                 _ => Look::Closed,
@@ -1896,6 +1994,7 @@ impl App {
             toast: m.toast.get(now),
             card: m.card.get(now),
             open: m.open.get(now),
+            peek: m.peek.get(now),
             tabs: m.looks(now),
             thumb: (m.thumb[0].get(now), m.thumb[1].get(now)),
             view: m.view.get(now),
@@ -1908,7 +2007,7 @@ impl App {
             dots: match self.mode {
                 _ if self.is_line() => Dots::None,
                 Mode::Toast => Dots::Toast,
-                Mode::Open | Mode::Card => Dots::Open,
+                Mode::Open | Mode::Card | Mode::Peek => Dots::Open,
                 _ => Dots::Closed,
             },
             dot: m.dot.get(now),
@@ -2007,12 +2106,12 @@ mod tests {
         let mut far = Vec::new();
         for name in ["open", "close", "back"] {
             let mut m = Moves::new();
-            m.shape(t, Mode::Compact, false, false, true, 0.0, false, (false, false));
+            m.shape(t, Mode::Compact, false, false, true, TOAST, false, (false, false));
             let mut from = t + Duration::from_secs(2);
-            m.shape(from, Mode::Open, false, false, true, 0.0, false, (false, false));
+            m.shape(from, Mode::Open, false, false, true, TOAST, false, (false, false));
             if name != "open" {
                 from += Duration::from_millis(if name == "close" { 2000 } else { 200 });
-                m.shape(from, Mode::Compact, true, false, true, 0.0, false, (false, false));
+                m.shape(from, Mode::Compact, true, false, true, TOAST, false, (false, false));
             }
             for row in rows.iter().filter(|r| r[0] == name) {
                 let n: Vec<f32> = row[1..].iter().map(|v| v.parse().unwrap()).collect();

@@ -1,0 +1,13 @@
+[{"el":"div#island.dl-indet.docked.playing.toast","x":150,"y":0,"w":340,"h":34},
+{"el":"div.clip","x":150,"y":0,"w":340,"h":34,"bg":"rgba(20, 20, 26, 0.6)","sh":"rgba(0, 0, 0, 0.45) 0px 6px 18px -6px","br":"0px 0px 17px 17px"},
+{"el":"canvas#bd","x":0,"y":0,"w":640,"h":360,"tf":"matrix(1, 0, 0, 1, -150, 0)"},
+{"el":"div.tint","x":150,"y":0,"w":340,"h":34,"bg":"rgb(0, 0, 0)"},
+{"el":"div.sheen","x":150,"y":0,"w":340,"h":34,"bgi":"linear-gradient(rgba(255, 255, 255, 0.06), rgba(0, 0, 0, 0) 45%)","br":"0px 0px 17px 17px"},
+{"el":"div.pv-dots","x":484,"y":17,"w":0,"h":0,"tf":"matrix(1, 0, 0, 1, 0, 0)"},
+{"el":"div.layer.l-toast.clip-color","x":150,"y":0,"w":340,"h":34},
+{"el":"div.side.t-left","x":164,"y":6,"w":266,"h":22},
+{"el":"i.t-swatch","x":164,"y":6,"w":22,"h":22,"bg":"rgb(255, 122, 89)","sh":"rgba(255, 255, 255, 0.3) 0px 0px 0px 1px, rgb(255, 122, 89) 0px 0px 14px 0px","br":"7px"},
+{"el":"span#t-label","x":193,"y":9.4,"w":50.038,"h":15.2,"text":"#ff7a59","tx":[193,9.4,50.038,15.2],"font":"Consolas, monospace | 13px | 600 | normal | tabular-nums","color":"rgb(255, 255, 255)"},
+{"el":"div.side","x":442,"y":17,"w":34,"h":0},
+{"el":"span#t-value","x":442,"y":17,"w":34,"h":0},
+{"el":"div.sc","x":150,"y":0,"w":340,"h":34}]

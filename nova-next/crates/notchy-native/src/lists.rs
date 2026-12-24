@@ -39,6 +39,11 @@ pub struct View {
     /// the first row in sight, of each list
     pub scroll: [usize; 2],
     pub full: Option<Full>,
+    /// what other apps said while the user focused, the newest first: the app and its words
+    pub missed: Vec<(String, String)>,
+    /// that list is open, and its first row in sight
+    pub missed_open: bool,
+    pub missed_at: usize,
 }
 
 /// A line of text being written: the caret and the other end of what is selected, in bytes.
@@ -153,6 +158,9 @@ impl Lists {
     /// What is on the clipboard when the app starts, or was put there by it, is no new copy.
     pub fn known(&mut self, text: String) {
         self.last = text;
+    }
+    pub fn is_known(&self, text: &str) -> bool {
+        self.last == text
     }
     /// A new copy. Whether the list changed.
     pub fn copied(&mut self, text: String) -> bool {

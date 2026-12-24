@@ -37,7 +37,7 @@ const APPS: [(&str, &str); 13] = [
     ("youtube", "YouTube"),
 ];
 
-fn app_name(id: &str) -> String {
+pub fn app_name(id: &str) -> String {
     let raw = id.rsplit('!').next().unwrap_or("").rsplit('\\').next().unwrap_or("");
     let raw = if raw.to_ascii_lowercase().ends_with(".exe") { &raw[..raw.len() - 4] } else { raw };
     let key: String = raw.to_lowercase().chars().filter(char::is_ascii_lowercase).collect();

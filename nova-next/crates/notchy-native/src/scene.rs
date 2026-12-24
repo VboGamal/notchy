@@ -18,6 +18,7 @@ pub fn wider(idle: bool, mark: bool, dots: bool) -> f32 {
 }
 pub const TOAST: (f32, f32, f32) = (340.0, 34.0, 17.0);
 pub const CARD_R: f32 = 30.0;
+pub const PEEK: (f32, f32, f32) = (400.0, 78.0, 28.0);
 pub const LINE: (f32, f32, f32) = (120.0, 4.0, 2.0);
 
 const MINT: Rgba = Rgba(126.0, 240.0, 200.0, 1.0);
@@ -39,6 +40,8 @@ const GOOD: Rgba = Rgba(74.0, 222.0, 128.0, 1.0);
 const FAIR: Rgba = Rgba(250.0, 204.0, 21.0, 1.0);
 const BAD: Rgba = Rgba(248.0, 113.0, 113.0, 1.0);
 const GREEN: Rgba = Rgba(48.0, 209.0, 88.0, 1.0);
+const SKY: Rgba = Rgba(138.0, 180.0, 255.0, 1.0);
+const AMBER: Rgba = Rgba(251.0, 191.0, 36.0, 1.0);
 const GOLD: Rgba = Rgba(255.0, 212.0, 121.0, 1.0);
 const fn white(a: f32) -> Rgba {
     Rgba(255.0, 255.0, 255.0, a)
@@ -58,6 +61,15 @@ const COPIES: &[&str] = &["M11 9h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-
 const MIC: &[&str] = &["M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3Z", "M5 10a7 7 0 0 0 14 0M12 17v4"];
 const MIC_OFF: &[&str] = &["M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3Z", "M5 10a7 7 0 0 0 11.5 5.4M19 10a7 7 0 0 1-.6 2.8M12 17v4", "M3 3l18 18"];
 const CHEVRON: &[&str] = &["m6 9 6 6 6-6"];
+const BOLT: &[&str] = &["M13 2 4 14h7l-1 8 9-12h-7z"];
+const KEYS: &[&str] = &["M4 6h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z", "M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"];
+const LOCK: &[&str] = &["M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2Z", "M8 11V7a4 4 0 0 1 8 0v4"];
+const NET: &[&str] = &["M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M2 9a15 15 0 0 1 20 0", NET_DOT];
+const NET_OFF: &[&str] = &["M2 2l20 20M8.5 16a5 5 0 0 1 7 0M5 12.5a10 10 0 0 1 4.2-2.4M19 12.5a10 10 0 0 0-2.6-1.8M2 9a15 15 0 0 1 4.6-2.9M22 9A15 15 0 0 0 11 5", NET_DOT];
+const NET_DOT: &str = "M12.9 19.5a.9.9 0 1 1-1.8 0a.9.9 0 1 1 1.8 0Z";
+const LINK: &[&str] = &["M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7", "M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"];
+const CALC: &[&str] = &["M6 2h12a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z", "M8 6h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01M8 19h8"];
+const WORDS: &[&str] = &["M4 6h16M4 12h16M4 18h10"];
 const MOON: &[&str] = &["M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"];
 const CLOCK: &[&str] = &["M20 13a8 8 0 1 1-16 0a8 8 0 1 1 16 0Z", "M12 9v4l2 2M10 2h4"];
 const SPEAKER: &[&str] = &["M11 5 6 9H2v6h4l5 4z", "M15.5 8.5a5 5 0 0 1 0 7", "M19 5a10 10 0 0 1 0 14"];
@@ -96,6 +108,8 @@ pub struct Art {
     pub big: Pixels,
     pub small: Pixels,
     glow: Pixels,
+    /// the banner's
+    mid: Pixels,
 }
 
 const GLOW_M: usize = 54; // room for blur(18px) around the 132 px cover, CSS px
@@ -103,7 +117,7 @@ const GLOW_M: usize = 54; // room for blur(18px) around the 132 px cover, CSS px
 impl Art {
     pub fn from_bytes(kit: &Kit, bytes: &[u8], k: f32) -> Result<Art> {
         let side = |v: f32| (v * k).round() as u32;
-        Ok(Self::finish(kit.decode_square(bytes, side(132.0))?, kit.decode_square(bytes, side(20.0))?, &kit.decode_square(bytes, 132)?))
+        Ok(Self::finish(kit.decode_square(bytes, side(132.0))?, kit.decode_square(bytes, side(20.0))?, kit.decode_square(bytes, side(54.0))?, &kit.decode_square(bytes, 132)?))
     }
 
     /// renderer.js placeholderArt: a gradient with a note, its hue from the song's name.
@@ -117,11 +131,11 @@ impl Art {
             s.end()?;
             Ok(Pixels { w: side as usize, h: side as usize, px: s.pixels().to_vec() })
         };
-        Ok(Self::finish(draw((132.0 * k).round())?, draw((20.0 * k).round())?, &draw(132.0)?))
+        Ok(Self::finish(draw((132.0 * k).round())?, draw((20.0 * k).round())?, draw((54.0 * k).round())?, &draw(132.0)?))
     }
 
     /// .m-art-glow: the cover, its corners rounded, blur(18px) saturate(1.6)
-    fn finish(big: Pixels, small: Pixels, one: &Pixels) -> Art {
+    fn finish(big: Pixels, small: Pixels, mid: Pixels, one: &Pixels) -> Art {
         let side = one.w + 2 * GLOW_M;
         let mut f = vec![0f32; side * side * 4];
         for y in 0..one.h {
@@ -135,7 +149,7 @@ impl Art {
         }
         blur::blur::<4>(&mut f, side, side, 18.0);
         f.chunks_exact_mut(4).for_each(|p| blur::saturate(p, 1.6));
-        Art { big, small, glow: Pixels { w: side, h: side, px: f.iter().map(|v| v.round() as u8).collect() } }
+        Art { big, small, mid, glow: Pixels { w: side, h: side, px: f.iter().map(|v| v.round() as u8).collect() } }
     }
 }
 
@@ -150,6 +164,8 @@ fn hsl(h: u32, s: f32, l: f32) -> Rgba {
 /// The song and the small facts the open island shows.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Facts {
+    /// the player's name
+    pub app: String,
     pub time: String,
     pub temp: Option<String>,
     pub has: bool,
@@ -199,6 +215,23 @@ pub enum Note {
     CamUsed,
     /// the graphics card is hot
     Hot,
+    Charging,
+    Battery,
+    Low,
+    /// the keyboard's language
+    Keys,
+    Caps,
+    CapsOff,
+    NetOn,
+    NetOff,
+    /// a copied address, colour, sum, long text, picture
+    Link,
+    Color,
+    Math,
+    Words,
+    Shot,
+    /// another app's notification, or how many waited while the user focused
+    App,
 }
 /// Where the dots of the microphone and camera in use are.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
@@ -216,8 +249,48 @@ pub struct Toast {
     pub stays: bool,
     pub label: String,
     pub value: String,
-    /// the volume's or the brightness's bar, on its way
+    /// the volume's or the brightness's bar on its way, or the battery's
     pub level: f32,
+    /// the copied colour, or the app's
+    pub color: Option<Rgba>,
+    /// a notification: its size, without an icon, how far its words have moved, and shown whole
+    pub size: (f32, f32),
+    pub plain: bool,
+    pub along: f32,
+    pub full: bool,
+    /// its words are on their way: run_words() puts them on top
+    pub moves: bool,
+}
+pub const NOTE_TEXT: Font = Font { size: 14.0, weight: 600, spacing: 0.0, tabular: true, mono: false };
+pub const NOTE_LINE: f32 = 18.65;
+const PILL: Font = Font { size: 13.0, weight: 700, spacing: 0.0, tabular: true, mono: false };
+impl Toast {
+    /// Width, height, corner radius.
+    pub fn room(&self) -> (f32, f32, f32) {
+        if self.note == Note::App { (self.size.0, self.size.1, 22.0) } else { TOAST }
+    }
+    /// The internet is gone: a red light with it.
+    pub fn lost(&self) -> bool {
+        self.note == Note::NetOff && self.value.is_empty()
+    }
+    /// All of a notification's width but its words'.
+    pub fn around(&self, kit: &Kit) -> f32 {
+        (if self.plain { 43.0 } else { 56.0 }) + kit.measure(&self.value, PILL) + 56.0
+    }
+}
+/// A copied colour, as CSS writes them (what smartclip.rs lets through).
+pub fn css_color(t: &str) -> Option<Rgba> {
+    if let Some(h) = t.strip_prefix('#') {
+        let d: Vec<f32> = h.chars().filter_map(|c| c.to_digit(16)).map(|v| v as f32).collect();
+        let v: Vec<f32> = if d.len() < 6 { d.iter().map(|v| v * 17.0).collect() } else { d.chunks_exact(2).map(|p| p[0] * 16.0 + p[1]).collect() };
+        return (v.len() >= 3).then(|| Rgba(v[0], v[1], v[2], v.get(3).map_or(1.0, |a| a / 255.0)));
+    }
+    let v: Vec<(f32, bool)> = t.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '%')).filter(|p| !p.is_empty()).filter_map(|p| Some((p.trim_end_matches('%').parse().ok()?, p.ends_with('%')))).collect();
+    let part = |(v, percent): (f32, bool), of: f32| if percent { v / 100.0 * of } else { v };
+    let [a, b, c] = *v.get(..3)? else { return None };
+    let o = v.get(3).map_or(1.0, |o| part(*o, 1.0)).clamp(0.0, 1.0);
+    let to = if t.to_ascii_lowercase().starts_with("hsl") { hsl(a.0 as u32 % 360, (b.0 / 100.0).min(1.0), (c.0 / 100.0).min(1.0)) } else { let f = |v| part(v, 255.0).min(255.0); Rgba(f(a), f(b), f(c), 1.0) };
+    Some(to.alpha(o))
 }
 
 /// A tab button on its way: the gap, the name's room and its opacity, and its colour.
@@ -239,6 +312,8 @@ pub enum Look {
     Open,
     Alert,
     Card,
+    /// the internet is gone
+    Lost,
 }
 
 /// Under the mouse, 0..1 each (they fade as in the page).
@@ -252,7 +327,7 @@ impl Default for Touch {
         Self { hover: [0.0; TARGETS], press: [0.0; TARGETS] }
     }
 }
-pub const TARGETS: usize = 70;
+pub const TARGETS: usize = 71;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
     Tab(usize), // 0 Media .. 6 Clipboard
@@ -292,6 +367,9 @@ pub enum Target {
     Back,
     FullPin,
     FullCopy,
+    /// what came while the user focused, and its cross
+    Missed,
+    MissedClear,
 }
 impl Target {
     pub fn index(self) -> usize {
@@ -328,6 +406,8 @@ impl Target {
             Target::Back => 66,
             Target::FullPin => 67,
             Target::FullCopy => 68,
+            Target::Missed => 69,
+            Target::MissedClear => 70,
         }
     }
 }
@@ -365,6 +445,8 @@ pub struct Frame {
     pub toast: Layer,
     pub card: Layer,
     pub open: Layer,
+    /// the next song's banner
+    pub peek: Layer,
     pub tabs: [TabLook; 7],
     /// the light box behind the open tab: from the row's left, and how wide
     pub thumb: (f32, f32),
@@ -400,7 +482,11 @@ pub struct Scene {
     art: Art,
     card: Option<Card>,
     /// the cover's bitmaps on the main surface and on the one aside
-    art_bmp: [Option<[ID2D1Bitmap; 3]>; 2],
+    art_bmp: [Option<[ID2D1Bitmap; 4]>; 2],
+    /// the alert's picture: what was copied, or the app's icon
+    pic: Option<Pixels>,
+    /// a long notification's words, drawn once
+    strip: Option<Pixels>,
     /// where a layer on its way in or out is drawn first
     aside: Option<Surface>,
 }
@@ -427,14 +513,14 @@ pub struct Places {
     presets: Vec<(Target, Rect)>,
 }
 
-const TIME: Font = Font { size: 14.0, weight: 600, spacing: 0.0, tabular: true };
-const TITLE: Font = Font { size: 16.0, weight: 600, spacing: -0.16, tabular: false };
+const TIME: Font = Font { size: 14.0, weight: 600, spacing: 0.0, tabular: true, mono: false };
+const TITLE: Font = Font { size: 16.0, weight: 600, spacing: -0.16, tabular: false, mono: false };
 const LYRIC: Font = font(13.0, 400);
 const RAMADAN: Font = font(11.5, 600);
 // the wave: a bar's width, the gap, the height
 const BIG: (f32, f32, f32) = (3.0, 3.0, 18.0);
 const SMALL: (f32, f32, f32) = (2.5, 2.0, 13.0);
-const DIGITS: Font = Font { size: 12.0, weight: 500, spacing: 0.0, tabular: true };
+const DIGITS: Font = Font { size: 12.0, weight: 500, spacing: 0.0, tabular: true, mono: false };
 
 /// A text broken into lines no wider than width.
 fn wrap(kit: &Kit, t: &str, f: Font, width: f32) -> Vec<String> {
@@ -551,7 +637,7 @@ impl Places {
 }
 
 pub const PRESETS: [u32; 4] = [1, 5, 10, 25];
-const PRESET: Font = Font { size: 14.0, weight: 600, spacing: 0.0, tabular: true };
+const PRESET: Font = Font { size: 14.0, weight: 600, spacing: 0.0, tabular: true, mono: false };
 const CHIP: f32 = 101.988; // a third of the row, as the page rounds it
 
 /// The Timer tab's buttons: the presets and Focus, then Reset, -, + and Start, then the new day's +.
@@ -677,7 +763,8 @@ impl Rows {
         let n = if clips { v.clips.len() } else { v.notes.len() };
         let pins = if clips { v.clips.iter().filter(|c| c.pinned).count() } else { 0 };
         let gap = if pins < n { pins } else { 0 };
-        let mut r = Rows { b: Rect::new(x, if clips { 82.0 } else { 102.0 }, 468.0, 130.0), n, gap, over: 0.0, down: 0.0 };
+        let missed = clips && !v.missed.is_empty();
+        let mut r = Rows { b: Rect::new(x, if missed { 128.0 } else if clips { 82.0 } else { 102.0 }, 468.0, if missed { 84.0 } else { 130.0 }), n, gap, over: 0.0, down: 0.0 };
         r.over = (r.top(n) - 8.0 - r.b.h).max(0.0);
         r.down = r.top(v.scroll[clips as usize]).min(r.over);
         r
@@ -686,13 +773,17 @@ impl Rows {
         i as f32 * 46.0 + if self.gap > 0 && i >= self.gap { 3.0 } else { 0.0 }
     }
     fn row(&self, i: usize) -> Rect {
-        Rect::new(self.b.x, self.b.y + self.top(i) - self.down, self.b.w - if self.over > 0.0 { BAR } else { 0.0 }, 38.0)
+        Rect::new(self.b.x, self.b.y + self.top(i) - self.down, self.b.w - if self.bar() { BAR } else { 0.0 }, 38.0)
+    }
+    /// The short list under what was missed scrolls without a bar, as in the page.
+    fn bar(&self) -> bool {
+        self.over > 0.0 && self.b.h > 100.0
     }
 }
 /// How far a list goes, when the mouse is over it: its last first row.
 pub fn rows_over(clips: bool, v: &lists::View, x: f32, y: f32) -> usize {
     let r = Rows::new((WIN_W - OPEN.0) / 2.0 + 16.0, clips, v);
-    if r.b.has(x, y) { r.n.saturating_sub(3) } else { 0 }
+    if r.b.has(x, y) { r.n.saturating_sub((r.b.h / 40.0) as usize) } else { 0 }
 }
 /// The whole clip's text, and how much longer it is than its box.
 pub const WHOLE_TEXT: Font = font(12.0, 400);
@@ -706,11 +797,18 @@ pub fn whole_over(kit: &Kit, text: &str) -> f32 {
 fn row_end(row: Rect, clips: bool) -> Rect {
     if clips { Rect::new(row.x + row.w - 28.0, row.y + 8.0, 22.0, 22.0) } else { Rect::new(row.x + row.w - 36.0, row.y + 4.0, 30.0, 30.0) }
 }
+fn missed_cross(x: f32, open: bool) -> Rect {
+    if open { Rect::new(x + 426.0, 64.0, 30.0, 30.0) } else { Rect::new(x + 432.0, 58.0, 30.0, 30.0) }
+}
 fn lists_hit(x0: f32, clips: bool, v: &lists::View, x: f32, y: f32) -> Option<Target> {
     if clips && v.full.is_some() {
         return [(Target::Back, 10.0), (Target::FullPin, 396.0), (Target::FullCopy, 430.0)].into_iter().find(|(_, at)| Rect::new(x0 + at, 62.0, 30.0, 30.0).has(x, y)).map(|(t, _)| t);
     }
-    if clips && Rect::new(x0 + 434.0, 50.0, 30.0, 30.0).has(x, y) {
+    let missed = clips && !v.missed.is_empty();
+    if missed && Rect::new(x0, 54.0, 468.0, if v.missed_open { 190.0 } else { 38.0 }).has(x, y) {
+        return Some(if missed_cross(x0, v.missed_open).has(x, y) { Target::MissedClear } else { Target::Missed });
+    }
+    if clips && Rect::new(x0 + 434.0, if missed { 96.0 } else { 50.0 }, 30.0, 30.0).has(x, y) {
         return Some(Target::Clear);
     }
     if !clips && Rect::new(x0, 54.0, 468.0, 40.0).has(x, y) {
@@ -776,7 +874,7 @@ fn scrollbar(s: &Surface, b: Rect, over: f32, down: f32) -> Result<()> {
     s.fill(s.snap_rect(Rect::new(b.x + b.w - BAR, b.y + (b.h - h) * down / over, BAR, h)), 3.0, white(0.18))
 }
 /// 12345 -> "12,345"
-fn thousands(n: usize) -> String {
+pub fn thousands(n: usize) -> String {
     let d = n.to_string();
     d.char_indices().flat_map(|(i, c)| (i > 0 && (d.len() - i) % 3 == 0).then_some(',').into_iter().chain([c])).collect()
 }
@@ -850,11 +948,38 @@ fn about(x: f32, y: f32, sx: f32, sy: f32) -> Matrix3x2 {
 
 impl Scene {
     pub fn new() -> Scene {
-        Scene { glass: None, glass_bmp: None, art: Art::default(), card: None, art_bmp: [None, None], aside: None }
+        Scene { glass: None, glass_bmp: None, art: Art::default(), card: None, art_bmp: [None, None], pic: None, strip: None, aside: None }
     }
     pub fn set_glass(&mut self, g: Option<Vec<u8>>) {
         self.glass = g.map(|px| Pixels { w: blur::GLASS_W, h: blur::GLASS_H, px });
         self.glass_bmp = None;
+    }
+    /// Draws a long notification's words once, to be moved along; false when they can't be.
+    pub fn set_words(&mut self, kit: &Kit, t: &str, k: f32) -> bool {
+        let (w, h) = ((kit.measure(t, NOTE_TEXT) * k).ceil() as i32 + 1, (kit.line(NOTE_TEXT) * k).ceil() as i32);
+        self.strip = Surface::new(kit, w, h, k).ok().and_then(|s| {
+            s.begin();
+            self.to_right(kit, &s, t, NOTE_TEXT, kit.measure(t, NOTE_TEXT), 0.0, 0.0, WHITE).ok()?;
+            s.end().ok()?;
+            Some(Pixels { w: w as usize, h: h as usize, px: s.pixels().to_vec() })
+        });
+        self.strip.is_some()
+    }
+    /// The moving words of a notification drawn without them, straight into the pixels as the wave
+    /// is. Gives back where they are.
+    pub fn run_words(&self, kit: &Kit, s: &Surface, fr: &Frame, t: &Toast, draw: bool) -> Rect {
+        let r = Rect { x: s.snap(fr.rect().x), ..fr.rect() };
+        let (x, room) = (r.x + if t.plain { 43.0 } else { 56.0 }, r.w - t.around(kit));
+        let y = s.snap(r.y + (r.h - kit.line(NOTE_TEXT)) / 2.0);
+        if let Some(p) = self.strip.as_ref().filter(|_| draw) {
+            let at = if rtl(&t.label) { x + room + t.along - p.w as f32 / s.k } else { x - t.along };
+            let px = |v: f32| (v * s.k).round() as i32;
+            s.lay(p, px(at), (px(x), px(y), px(x + room)));
+        }
+        Rect::new(x, y, room, kit.line(NOTE_TEXT))
+    }
+    pub fn set_pic(&mut self, p: Option<Pixels>) {
+        self.pic = p;
     }
     pub fn set_card(&mut self, c: Option<Card>) {
         self.card = c;
@@ -910,7 +1035,7 @@ impl Scene {
             self.surface(kit, s, sr, shape, fr)?;
         }
         s.push_clip(kit, shape, fr.r)?;
-        for (layer, which) in [(fr.info, 0), (fr.compact, 1), (fr.toast, 2), (fr.card, 3), (fr.open, 4)] {
+        for (layer, which) in [(fr.info, 0), (fr.compact, 1), (fr.toast, 2), (fr.card, 3), (fr.open, 4), (fr.peek, 5)] {
             if layer.opacity <= 0.0 {
                 continue;
             }
@@ -1012,6 +1137,7 @@ impl Scene {
             // the first in the page's list is on top
             match fr.look {
                 Look::Alert => light((0.5, 0.0), (1.2, 1.2), GOLD.alpha(0.35), 0.65)?,
+                Look::Lost => light((0.0, 0.5), (1.2, 1.4), ALARM.alpha(0.3), 0.65)?,
                 // the page means one here too, but its rule doesn't hold and none shows
                 Look::Card => {}
                 _ => {
@@ -1034,10 +1160,10 @@ impl Scene {
         Ok(())
     }
 
-    fn arts(&mut self, s: &Surface, moving: bool) -> Result<[ID2D1Bitmap; 3]> {
+    fn arts(&mut self, s: &Surface, moving: bool) -> Result<[ID2D1Bitmap; 4]> {
         let at = &mut self.art_bmp[moving as usize];
         if at.is_none() {
-            *at = Some([s.bitmap(&self.art.big)?, s.bitmap(&self.art.small)?, s.bitmap(&self.art.glow)?]);
+            *at = Some([s.bitmap(&self.art.big)?, s.bitmap(&self.art.small)?, s.bitmap(&self.art.glow)?, s.bitmap(&self.art.mid)?]);
         }
         Ok(at.clone().unwrap())
     }
@@ -1052,7 +1178,9 @@ impl Scene {
                 s.text(kit, &f.time, font, r.x + (r.w - w) / 2.0, r.y + (r.h - kit.line(font)) / 2.0, 0.0, 1000.0, false, WHITE)
             }
             1 => self.compact(kit, s, r, fr, f),
+            2 if f.toast.note == Note::App => self.notification(kit, s, r, fr.r, &f.toast, !f.toast.moves || fr.wave.is_some()),
             2 => self.toast(kit, s, r, f),
+            5 => self.peek(kit, s, r, fr, f),
             3 => self.reminder(kit, s, r, fr, f, t),
             _ => self.open(kit, s, r, fr, f, t),
         }
@@ -1063,7 +1191,7 @@ impl Scene {
     /// and for five bars 60 times a second that was most of a core.
     pub fn wave(&self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: Option<f32>) -> Rect {
         let r = Rect { x: s.snap(fr.rect().x), ..fr.rect() };
-        let ((x, y), size) = if fr.open == Layer::IN { (Places::new(kit, r, f, &fr.tabs).eq, BIG) } else { let r = between(r, f); ((r.x + r.w - 14.0 - 20.5, r.y + r.h / 2.0 - 6.5), SMALL) };
+        let ((x, y), size) = if fr.open == Layer::IN { (Places::new(kit, r, f, &fr.tabs).eq, BIG) } else if fr.peek == Layer::IN { ((r.x + r.w - 49.0, 29.0), BIG) } else { let r = between(r, f); ((r.x + r.w - 14.0 - 20.5, r.y + r.h / 2.0 - 6.5), SMALL) };
         if t.is_some() {
             for (b, k) in bars(s, x, y, size, t) {
                 s.pill(Rect { y: b.y + b.h / 2.0 * (1.0 - k), h: b.h * k, ..b }, (b.w / 2.0, 2.0 * k), MINT);
@@ -1101,7 +1229,7 @@ impl Scene {
         }
         let a = s.snap_rect(Rect::new(r.x + 10.0, r.y + r.h / 2.0 - 10.0, 20.0, 20.0));
         if !self.art.small.px.is_empty() {
-            let [_, small, _] = self.arts(s, fr.compact != Layer::IN)?;
+            let [_, small, ..] = self.arts(s, fr.compact != Layer::IN)?;
             s.ring(kit, a.inset(-0.5), 6.5, a, 6.0, white(0.15))?;
             s.image_rounded(&small, a, 6.0)?;
         }
@@ -1184,7 +1312,7 @@ impl Scene {
             return self.empty(kit, s, r);
         }
         // the cover and its glow
-        let [big, _, glow] = self.arts(s, fr.open != Layer::IN)?;
+        let [big, _, glow, _] = self.arts(s, fr.open != Layer::IN)?;
         let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
         let (ax, ay) = p.art.center();
         let gs = mix(0.8, 0.92, fr.art);
@@ -1342,7 +1470,7 @@ impl Scene {
             s.stamp(&a, n as usize, n as usize, (box_.x * s.k, box_.y * s.k), ORANGE.alpha(0.55))?;
             s.arc(kit, at, 44.0 * u, 6.0 * u, v.part, c)?;
         }
-        middle(&fmt(v.left.ceil()), Font { size: 26.0, weight: 600, spacing: -0.52, tabular: true }, at.0, row.y - 57.9, ORANGE)?;
+        middle(&fmt(v.left.ceil()), Font { size: 26.0, weight: 600, spacing: -0.52, tabular: true, mono: false }, at.0, row.y - 57.9, ORANGE)?;
         let state = match (v.running, v.phase) {
             (true, Some(Phase::Focus)) => format!("Focus {}", v.round + 1),
             (true, Some(Phase::Break)) => "Break".into(),
@@ -1421,7 +1549,7 @@ impl Scene {
                 s.text(kit, name, f, b.x + 12.0, b.y + 2.0, 0.0, b.w - 38.0, false, SOFT)?;
             }
             let mut x = b.x + 12.0;
-            let (big, small) = (Font { size: 18.0, weight: 300, spacing: -0.3, tabular: false }, font(13.0, 400));
+            let (big, small) = (Font { size: 18.0, weight: 300, spacing: -0.3, tabular: false, mono: false }, font(13.0, 400));
             for (word, f, y, c) in [(chip.before, small, 22.8, SOFT), (chip.big.as_str(), big, 18.0, MINT), (chip.after, small, 22.8, SOFT)] {
                 if !word.is_empty() {
                     s.text(kit, word, f, x, b.y + y, 0.0, 1000.0, false, c)?;
@@ -1613,8 +1741,39 @@ impl Scene {
             return Ok(());
         }
         if clips {
-            s.text(kit, "Copied", font(12.0, 400), x + 4.0, 57.0, 0.0, 1000.0, false, SOFT)?;
-            button(Rect::new(x + 434.0, 50.0, 30.0, 30.0), CROSS, 17.0, SOFT.mix(WHITE, hover(Target::Clear)), hover(Target::Clear))?;
+            let mut down = 0.0;
+            if !v.missed.is_empty() {
+                let (open, small) = (v.missed_open, font(12.0, 500));
+                let b = s.snap_rect(Rect::new(x, 54.0, 468.0, if open { 190.0 } else { 38.0 }));
+                s.fill(b, 12.0, if open { Rgba(35.0, 48.0, 47.0, 1.0) } else { MINT.alpha(0.08) })?;
+                s.ring(kit, b, 12.0, b.inset(1.0), 11.0, MINT.alpha(0.22))?;
+                let h = hover(Target::MissedClear);
+                button(missed_cross(x, open), CROSS, 12.0, SOFT.mix(WHITE, h), h)?;
+                if open {
+                    s.text(kit, "While you focused", small, x + 12.0, 71.0, 0.0, 1000.0, false, SOFT)?;
+                }
+                let name = font(14.0, 600);
+                for (i, (app, words)) in v.missed.iter().skip(if open { v.missed_at } else { 0 }).take(if open { 6 } else { 1 }).enumerate() {
+                    let (mut at, y) = (x + 12.0, if open { 102.8 + i as f32 * 22.0 } else { 63.8 });
+                    let right = x + if open { 456.0 } else { 424.0 };
+                    let n = v.missed.len().to_string();
+                    for (t, c) in [(&n, MINT), (app, WHITE)].into_iter().skip((open || v.missed.len() < 2) as usize).filter(|(t, _)| !t.is_empty()) {
+                        self.to_right(kit, s, t, name, at + kit.measure(t, name), y, 0.0, c)?;
+                        at += kit.measure(t, name) + 8.0;
+                    }
+                    if rtl(words) && kit.measure(words, WRITTEN) <= right - at {
+                        self.to_right(kit, s, words, WRITTEN, at + kit.measure(words, WRITTEN), y, 0.0, SOFT)?;
+                    } else {
+                        s.text(kit, words, WRITTEN, at, y, 0.0, right - at, false, SOFT)?;
+                    }
+                }
+                if open {
+                    return Ok(());
+                }
+                down = 46.0;
+            }
+            s.text(kit, "Copied", font(12.0, 400), x + 4.0, 57.0 + down, 0.0, 1000.0, false, SOFT)?;
+            button(Rect::new(x + 434.0, 50.0 + down, 30.0, 30.0), CROSS, 17.0, SOFT.mix(WHITE, hover(Target::Clear)), hover(Target::Clear))?;
         } else {
             panel(kit, s, s.snap_rect(Rect::new(x, 54.0, 468.0, 40.0)), 12.0)?;
             let (key, small) = ("Ctrl + Alt + N", font(12.0, 400));
@@ -1643,7 +1802,7 @@ impl Scene {
         }
         let rows = Rows::new(x, clips, v);
         if rows.n == 0 {
-            return if clips { s.text(kit, "Copied text shows up here", font(12.0, 400), x + 2.0, 88.0, 0.0, 1000.0, false, DIM) } else { s.text(kit, "Your notes show up here", font(13.0, 400), x, 106.0, 0.0, 1000.0, false, DIM) };
+            return if clips { s.text(kit, "Copied text shows up here", font(12.0, 400), x + 2.0, rows.b.y + 6.0, 0.0, 1000.0, false, DIM) } else { s.text(kit, "Your notes show up here", font(13.0, 400), x, 106.0, 0.0, 1000.0, false, DIM) };
         }
         s.push_box(rows.b);
         for i in (0..rows.n).filter(|i| rows.row(*i).y < rows.b.y + rows.b.h && rows.row(*i).y > rows.b.y - 38.0) {
@@ -1680,7 +1839,9 @@ impl Scene {
                 s.text(kit, text, WRITTEN, row.x + 12.0, row.y + 9.8, 0.0, width, false, c)?;
             }
         }
-        scrollbar(s, rows.b, rows.over, rows.down)?;
+        if rows.bar() {
+            scrollbar(s, rows.b, rows.over, rows.down)?;
+        }
         s.pop_box();
         Ok(())
     }
@@ -1698,7 +1859,18 @@ impl Scene {
             Note::Bright => (SUN, YELLOW, WHITE),
             Note::MicUsed => (MIC, ORANGE, WHITE),
             Note::CamUsed => (CAMERA, GREEN, WHITE),
-            Note::Hot => (&[] as &[&str], WHITE, WHITE),
+            Note::Hot | Note::Color | Note::Shot | Note::App => (&[] as &[&str], WHITE, WHITE),
+            Note::Charging => (BOLT, GREEN, WHITE),
+            Note::Battery => (BOLT, WHITE, WHITE),
+            Note::Low => (BOLT, ALARM, WHITE),
+            Note::Keys => (KEYS, WHITE, WHITE),
+            Note::Caps => (LOCK, YELLOW, WHITE),
+            Note::CapsOff => (LOCK, WHITE, WHITE),
+            Note::NetOn => (NET, GREEN, WHITE),
+            Note::NetOff => (NET_OFF, ALARM, Rgba(255.0, 138.0, 128.0, 1.0)),
+            Note::Link => (LINK, SKY, WHITE),
+            Note::Math => (CALC, AMBER, WHITE),
+            Note::Words => (WORDS, SOFT, WHITE),
             Note::Volume => (if f.muted || f.vol <= 0.0 { SPEAKER_MUTE } else if f.vol < 0.4 { SPEAKER_LOW } else { SPEAKER }, WHITE, WHITE),
         };
         s.icon(kit, icon, Rect::new(r.x + 14.0, r.y + r.h / 2.0 - 8.5, 17.0, 17.0), S, tint)?;
@@ -1716,10 +1888,46 @@ impl Scene {
         if matches!(t.note, Note::MicUsed | Note::CamUsed) {
             return s.text(kit, &t.label, Font { weight: 500, ..face }, r.x + 38.0, y, 0.0, 242.0, false, WHITE);
         }
-        if t.note == Note::Hot {
-            s.text(kit, &t.label, face, r.x + 14.0, y, 0.0, 1000.0, false, WHITE)?;
-            self.to_right(kit, s, &t.value, face, r.x + r.w - 47.0, y, 0.0, WHITE)?;
-            // the page's battery outline, empty
+        let mid = r.y + r.h / 2.0;
+        if t.note == Note::Color {
+            let (b, c) = (s.snap_rect(Rect::new(r.x + 14.0, mid - 11.0, 22.0, 22.0)), t.color.unwrap_or(WHITE));
+            s.shadow(kit, b, 7.0, false, Shadow { y: 0.0, blur: 14.0, spread: 0.0, color: c })?;
+            s.ring(kit, b.inset(-1.0), 8.0, b, 7.0, white(0.3))?;
+            s.fill(b, 7.0, c)?;
+            let code = Font { mono: true, ..face };
+            return s.text(kit, &t.label, code, r.x + 43.0, mid - 7.6, 0.0, r.w - 57.0, false, WHITE);
+        }
+        if t.note == Note::Shot {
+            let w = self.pic.as_ref().map_or(0.0, |p| p.w as f32 / s.k);
+            if let Some(p) = &self.pic {
+                let b = s.snap_rect(Rect::new(r.x + 14.0, mid - 11.0, w, 22.0));
+                s.ring(kit, b.inset(-1.0), 6.0, b, 5.0, white(0.25))?;
+                s.image_rounded(&s.bitmap(p)?, b, 5.0)?;
+            }
+            return s.text(kit, &t.label, face, r.x + 21.0 + w, y, 0.0, 1000.0, false, WHITE);
+        }
+        if matches!(t.note, Note::Link | Note::Math) {
+            let (back, c) = if t.note == Note::Link { (SKY, Rgba(7.0, 18.0, 38.0, 1.0)) } else { (AMBER, Rgba(42.0, 26.0, 0.0, 1.0)) };
+            let w = (kit.measure(&t.value, PILL) + 24.0).max(34.0);
+            let b = Rect::new(r.x + r.w - 14.0 - w, mid - 12.0, w, 24.0);
+            s.fill(s.snap_rect(b), 12.0, back)?;
+            s.text(kit, &t.value, PILL, b.x + 12.0, y, 0.0, 1000.0, false, c)?;
+            return s.text(kit, &t.label, Font { weight: 500, ..face }, r.x + 38.0, y, 0.0, b.x - 12.0 - r.x - 38.0, false, WHITE);
+        }
+        if t.note == Note::Keys {
+            let w = kit.measure(&t.value, PILL);
+            let b = Rect::new(r.x + r.w - 14.0 - (w + 16.0).max(30.0), mid - 11.0, (w + 16.0).max(30.0), 22.0);
+            s.fill(s.snap_rect(b), 7.0, MINT.alpha(0.2))?;
+            self.to_right(kit, s, &t.value, PILL, b.x + (b.w + w) / 2.0, y, 0.0, MINT)?;
+            return self.to_right(kit, s, &t.label, face, r.x + 38.0 + kit.measure(&t.label, face), y, 0.0, WHITE);
+        }
+        if matches!(t.note, Note::Hot | Note::Charging | Note::Battery | Note::Low) {
+            s.text(kit, &t.label, face, r.x + if t.note == Note::Hot { 14.0 } else { 38.0 }, y, 0.0, 1000.0, false, WHITE)?;
+            self.to_right(kit, s, &t.value, face, r.x + r.w - 47.0, y, 0.0, tint)?;
+            if t.note != Note::Hot && t.level > 0.0 {
+                s.fill(s.snap_rect(Rect::new(r.x + r.w - 37.2, mid - 3.7, 20.4 * t.level, 7.4)), 2.0, tint)?;
+            }
+            // the page's battery outline
             let b = s.snap_rect(Rect::new(r.x + r.w - 40.0, r.y + r.h / 2.0 - 6.5, 26.0, 13.0));
             let thin = 1.0 / s.k;
             s.ring(kit, b, 4.5, b.inset(thin), 4.5 - thin, white(0.42))?;
@@ -1730,7 +1938,66 @@ impl Scene {
             let small = Font { size: 12.0, weight: 500, ..face };
             return self.to_right(kit, s, &t.value, small, r.x + r.w - 14.0, r.y + (r.h - kit.line(small)) / 2.0, 0.0, DIM);
         }
-        self.to_right(kit, s, &t.value, face, r.x + r.w - 14.0, y, 0.0, WHITE)
+        self.to_right(kit, s, &t.value, face, r.x + r.w - 14.0, y, 0.0, if matches!(t.note, Note::Caps | Note::NetOn) { tint } else { WHITE })
+    }
+
+    /// Another app's notification, lit in its colour.
+    fn notification(&self, kit: &Kit, s: &Surface, r: Rect, round: f32, t: &Toast, words: bool) -> Result<()> {
+        let c = t.color.unwrap_or(MINT);
+        let (b, mid) = (s.snap_rect(r), r.y + r.h / 2.0);
+        // docked: the top corners are square
+        let shape = Rect::new(b.x, -60.0, b.w, b.h + 60.0);
+        s.radial(shape, round, (r.x, mid), (r.w * 1.3, r.h * 2.2), &[(0.0, c.alpha(0.4)), (0.62, c.alpha(0.0))], 1.0)?;
+        s.ring(kit, shape, round, shape.inset(1.0), (round - 1.0).max(0.0), c.alpha(0.35))?;
+        s.fill(Rect::new(b.x + 1.0, b.y, b.w - 2.0, 1.0), 0.0, c.alpha(0.35))?;
+        if t.plain {
+            s.icon(kit, BELL, Rect::new(r.x + 14.0, mid - 8.5, 17.0, 17.0), S, c)?;
+        } else if let Some(p) = &self.pic {
+            s.image_rounded(&s.bitmap(p)?, s.snap_rect(Rect::new(r.x + 14.0, mid - 15.0, 30.0, 30.0)), 8.0)?;
+        }
+        let w = kit.measure(&t.value, PILL) + 32.0;
+        let pill = Rect::new(r.x + r.w - 12.0 - w, mid - 15.0, w, 30.0);
+        s.fill(s.snap_rect(pill), 15.0, c.alpha(0.9))?;
+        s.text(kit, &t.value, PILL, pill.x + 16.0, mid - kit.line(PILL) / 2.0, 0.0, 1000.0, false, WHITE)?;
+        let x = r.x + if t.plain { 43.0 } else { 56.0 };
+        let room = pill.x - 12.0 - x;
+        if room <= 0.0 || !words {
+            return Ok(());
+        }
+        s.push_box(Rect::new(x, r.y, room, r.h));
+        let words = kit.measure(&t.label, NOTE_TEXT);
+        let done = if t.full && words > room {
+            let n = kit.lines(&t.label, NOTE_TEXT, room) as f32;
+            s.text(kit, &t.label, NOTE_TEXT, x, (mid - n * NOTE_LINE / 2.0).max(r.y + 6.0), NOTE_LINE, room, true, WHITE)
+        } else {
+            let y = mid - kit.line(NOTE_TEXT) / 2.0;
+            // a long Arabic one starts at the right and moves that way
+            let right = if rtl(&t.label) && words > room { x + room + t.along } else { x + words - t.along };
+            self.to_right(kit, s, &t.label, NOTE_TEXT, right, y, 0.0, WHITE)
+        };
+        s.pop_box();
+        done
+    }
+
+    /// The next song's banner.
+    fn peek(&mut self, kit: &Kit, s: &Surface, r: Rect, fr: &Frame, f: &Facts) -> Result<()> {
+        let a = s.snap_rect(Rect::new(r.x + 12.0, 11.0, 54.0, 54.0));
+        s.shadow(kit, a, 16.0, false, Shadow { y: 6.0, blur: 18.0, spread: 0.0, color: black(0.45) })?;
+        s.ring(kit, a.inset(-0.5), 16.5, a, 16.0, white(0.15))?;
+        if !self.art.mid.px.is_empty() {
+            let [.., mid] = self.arts(s, fr.peek != Layer::IN)?;
+            s.image_rounded(&mid, a, 16.0)?;
+        }
+        let (x, w) = (r.x + 79.0, r.w - 141.0);
+        let small = Font { spacing: 0.63, ..font(10.5, 600) };
+        let now = if f.app.is_empty() { "NOW PLAYING".into() } else { format!("NOW PLAYING · {}", f.app.to_uppercase()) };
+        s.text(kit, &now, small, x, 11.387, 13.6, w, false, MINT)?;
+        s.text(kit, &f.title, Font { spacing: -0.15, ..font(15.0, 600) }, x, 26.988, 18.75, w, false, WHITE)?;
+        s.text(kit, &f.artist, font(12.5, 400), x, 47.737, 16.875, w, false, SOFT)?;
+        if fr.wave.is_some() || !f.playing {
+            self.eq(s, r.x + r.w - 49.0, 29.0, BIG, fr.wave.filter(|_| f.playing))?;
+        }
+        Ok(())
     }
 
     /// The card's own buttons, for drawing and for the mouse.
@@ -1794,7 +2061,7 @@ impl Scene {
         s.linear(b, 22.0, b, 145.0, &[(0.0, white(0.14)), (1.0, white(0.04))])?;
         s.ring(kit, b, 22.0, b.inset(0.5), 21.5, white(0.15))?;
         s.icon(kit, NOTE, Rect::new(x + 29.0, mid - 15.0, 30.0, 30.0), S, DIM)?;
-        s.text(kit, "Nothing playing", Font { size: 15.0, weight: 600, spacing: -0.15, tabular: false }, x + 98.0, mid - 27.25, 18.75, 1000.0, false, WHITE)?;
+        s.text(kit, "Nothing playing", Font { size: 15.0, weight: 600, spacing: -0.15, tabular: false, mono: false }, x + 98.0, mid - 27.25, 18.75, 1000.0, false, WHITE)?;
         s.text(kit, "Play something in Spotify, YouTube or any player and it shows up here.", font(12.5, 400), x + 98.0, mid - 6.5, 16.875, r.w - 32.0 - 104.0, true, SOFT)
     }
 }

@@ -6,7 +6,7 @@ use crate::{blur, card::{self, Card, Kind}, paint::*, prayer::{Row, State, View}
 const K: f32 = 1.25;
 
 fn still(size: (f32, f32, f32)) -> Frame {
-    Frame { cx: 320.0, w: size.0, h: size.1, r: size.2, is_line: false, shadow: 0.0, tint: 0.0, look: Look::Closed, carded: 0.0, edge: 0.0, glow: 0.0, info: Layer::OUT, compact: Layer::OUT, toast: Layer::OUT, card: Layer::OUT, open: Layer::OUT, tabs: tab_looks(0), thumb: (3.0, 86.0), view: 1.0, left: Some(1.0), art: 1.0, art_glow: 1.0, wave: Some(0.0), gear: 0.0, solid: false, mark: false, dots: Dots::None, dot: 1.0 }
+    Frame { cx: 320.0, w: size.0, h: size.1, r: size.2, is_line: false, shadow: 0.0, tint: 0.0, look: Look::Closed, carded: 0.0, edge: 0.0, glow: 0.0, info: Layer::OUT, compact: Layer::OUT, toast: Layer::OUT, card: Layer::OUT, open: Layer::OUT, peek: Layer::OUT, tabs: tab_looks(0), thumb: (3.0, 86.0), view: 1.0, left: Some(1.0), art: 1.0, art_glow: 1.0, wave: Some(0.0), gear: 0.0, solid: false, mark: false, dots: Dots::None, dot: 1.0 }
 }
 fn opened(glow: f32) -> Frame {
     Frame { shadow: 1.0, tint: 1.0, look: Look::Open, edge: 1.0, glow, open: Layer::IN, ..still(OPEN) }
@@ -113,6 +113,45 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
         let toast = Toast { note, label: label.into(), value: value.into(), level: if muted { 0.0 } else { vol }, ..Default::default() };
         states.push((name, Frame { toast: Layer::IN, ..still(TOAST) }, Facts { toast, vol, muted, ..none.clone() }, true));
     }
+    // the other alerts, other apps' notifications and the next song's banner
+    let alert = |note, label: &str, value: &str| Toast { note, label: label.into(), value: value.into(), ..Default::default() };
+    let long = "Sara: This message is much longer than the island is wide, so it moves slowly from its start to its end while it is read";
+    let app = |label: &str, w: f32| Toast { note: Note::App, label: label.into(), value: "Open".into(), color: Some(Rgba(37.0, 211.0, 102.0, 1.0)), size: (w, 52.0), ..Default::default() };
+    for (name, toast) in [
+        ("toast-charging", Toast { level: 0.76, ..alert(Note::Charging, "Charging", "76%") }),
+        ("toast-battery", Toast { level: 0.55, ..alert(Note::Battery, "On Battery", "55%") }),
+        ("toast-low", Toast { level: 0.2, ..alert(Note::Low, "Low Battery", "20%") }),
+        ("toast-kbd", alert(Note::Keys, "العربية", "ع")),
+        ("toast-kbd-en", alert(Note::Keys, "English", "EN")),
+        ("toast-caps", alert(Note::Caps, "Caps Lock", "On")),
+        ("toast-caps-off", alert(Note::CapsOff, "Caps Lock", "Off")),
+        ("toast-net-off", alert(Note::NetOff, "Internet lost", "")),
+        ("toast-net-slow", alert(Note::NetOff, "Internet is slow", "245 ms")),
+        ("toast-net-on", alert(Note::NetOn, "Back online", "after 3 min")),
+        ("toast-url", alert(Note::Link, "example.com", "Open")),
+        ("toast-color", Toast { color: css_color("#ff7a59"), ..alert(Note::Color, "#ff7a59", "") }),
+        ("toast-math", alert(Note::Math, "12*4+1 =", "49")),
+        ("toast-text", alert(Note::Words, "1,250 words", "7,400 chars")),
+        ("toast-shot", alert(Note::Shot, "Screenshot copied", "")),
+        ("toast-app", app("Sara: See you at seven", 348.0)),
+        ("toast-app-ar", app("سارة: أشوفك الساعة سبعة (+2)", 356.0)),
+        ("toast-app-long", Toast { along: 266.0, ..app(long, 600.0) }),
+        ("toast-app-full", Toast { full: true, size: (600.0, 63.0), ..app(long, 600.0) }),
+        ("toast-missed", Toast { plain: true, size: (600.0, 63.0), value: "Show".into(), ..app("3 notifications while you focused", 600.0) }),
+    ] {
+        let lost = toast.lost();
+        states.push((name, Frame { toast: Layer::IN, look: if lost { Look::Lost } else { Look::Closed }, glow: lost as u8 as f32, ..still(toast.room()) }, Facts { toast, ..none.clone() }, true));
+    }
+    let song = Facts { app: "Spotify".into(), has: true, playing: true, ..none.clone() };
+    states.push(("peek", Frame { shadow: 1.0, tint: 1.0, look: Look::Open, edge: 1.0, glow: 1.0, peek: Layer::IN, ..still(PEEK) }, song, true));
+    let looks = tab_looks(6);
+    let clip = |text: &str, pinned: bool| lists::Clip { text: text.into(), pinned, long: false };
+    let missed = vec![("Outlook".into(), "Weekly report: The numbers for this week are ready for you to read before the meeting".into()), ("WhatsApp".into(), "Sara: See you at seven".into())];
+    for (name, open) in [("clip-missed", false), ("clip-missed-open", true)] {
+        let lists = lists::View { clips: vec![clip("Pinned address, 12 Main Street", true), clip("Call the bank", false), clip("Room 12", false), clip("Milk and bread", false)], missed: missed.clone(), missed_open: open, ..Default::default() };
+        let f = Facts { tab: 6, lists, ..none.clone() };
+        states.push((name, Frame { tabs: looks, thumb: Places::new(&kit, r, &f, &looks).thumb(6), ..opened(0.0) }, f, true));
+    }
     // the System tab, and the dots of the microphone and camera in use
     let looks = tab_looks(4);
     let zoom = |mic: bool, cam: bool| [mic, cam].map(|on| if on { vec!["Zoom".to_string()] } else { vec![] });
@@ -180,6 +219,9 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
         scene.set_glass(Some(glass.clone()));
         scene.set_card(cards.remove(name));
         scene.set_art(if real_art { art.clone() } else { placeholder.clone() });
+        if facts.toast.note == Note::Shot || facts.toast.note == Note::App {
+            scene.set_pic(Some(kit.decode_square(&std::fs::read(format!("{refs}/art.png"))?, if facts.toast.note == Note::App { 38 } else { 28 })?));
+        }
         let t = std::time::Instant::now();
         scene.draw(&kit, &s, &frame, &facts, &Touch::default())?;
         let ms = t.elapsed().as_secs_f32() * 1000.0;

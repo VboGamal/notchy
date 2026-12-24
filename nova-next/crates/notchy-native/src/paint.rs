@@ -91,10 +91,12 @@ pub struct Font {
     pub weight: i32,
     pub spacing: f32,
     pub tabular: bool,
+    /// Consolas (a colour's code)
+    pub mono: bool,
 }
 
 pub const fn font(size: f32, weight: i32) -> Font {
-    Font { size, weight, spacing: 0.0, tabular: false }
+    Font { size, weight, spacing: 0.0, tabular: false, mono: false }
 }
 
 /// A picture on the CPU: premultiplied BGRA.
@@ -114,7 +116,7 @@ pub struct Kit {
     round: ID2D1StrokeStyle,
     pub masks: RefCell<HashMap<TextKey, Rc<Mask>>>,
     shadows: RefCell<HashMap<[u32; 8], Rc<Mask>>>,
-    formats: RefCell<HashMap<(u32, i32), (IDWriteTextFormat, f32, f32)>>,
+    formats: RefCell<HashMap<(u32, i32, bool), (IDWriteTextFormat, f32, f32)>>,
     icons: RefCell<HashMap<(usize, usize), ID2D1PathGeometry>>,
     tabular: IDWriteTypography,
     quran: std::cell::OnceCell<(IDWriteFontCollection, windows::core::HSTRING)>,
@@ -138,17 +140,18 @@ impl Kit {
 
     /// The format of a size and weight, and the browser's ascent and descent for it (whole device px).
     fn format(&self, f: Font) -> Result<(IDWriteTextFormat, f32, f32)> {
-        let key = (f.size.to_bits(), f.weight);
+        let key = (f.size.to_bits(), f.weight, f.mono);
+        let family = if f.mono { w!("Consolas") } else { FAMILY };
         if let Some(x) = self.formats.borrow().get(&key) {
             return Ok(x.clone());
         }
         let made = unsafe {
-            let fmt = self.dw.CreateTextFormat(FAMILY, None, DWRITE_FONT_WEIGHT(f.weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, f.size, w!("en-us"))?;
+            let fmt = self.dw.CreateTextFormat(family, None, DWRITE_FONT_WEIGHT(f.weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, f.size, w!("en-us"))?;
             let mut fonts = None;
             self.dw.GetSystemFontCollection(&mut fonts, false)?;
             let fonts = fonts.unwrap();
             let (mut i, mut found) = (0, BOOL(0));
-            fonts.FindFamilyName(FAMILY, &mut i, &mut found)?;
+            fonts.FindFamilyName(family, &mut i, &mut found)?;
             let face = fonts.GetFontFamily(i)?.GetFirstMatchingFont(DWRITE_FONT_WEIGHT(f.weight), DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL)?;
             let mut m = DWRITE_FONT_METRICS::default();
             face.GetMetrics(&mut m);
@@ -509,6 +512,21 @@ impl Surface {
     }
 
     /// A CSS px value on a whole device pixel.
+    /// A picture laid over the pixels themselves, its left at `x` (device pixels), only inside the box.
+    pub fn lay(&self, p: &Pixels, x: i32, (left, top, right): (i32, i32, i32)) {
+        let (w, all) = (self.w, self.pixels_mut());
+        for y in 0..(p.h as i32).min(self.h - top) {
+            for at in left.max(x).max(0)..right.min(x + p.w as i32).min(w) {
+                let from = &p.px[((y * p.w as i32 + at - x) * 4) as usize..][..4];
+                let to = &mut all[(((y + top) * w + at) * 4) as usize..][..4];
+                let under = 255 - from[3] as u32;
+                for c in 0..4 {
+                    to[c] = (from[c] as u32 + (to[c] as u32 * under + 127) / 255).min(255) as u8;
+                }
+            }
+        }
+    }
+
     pub fn snap(&self, v: f32) -> f32 {
         (v * self.k + 0.001).round() / self.k
     }

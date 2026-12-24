@@ -294,6 +294,47 @@ async function notes() {
   await go('timer'); await js("$('.cd-add').click()"); await sleep(500); await shot('timer-form');
   await js("document.querySelector('.cd-form').name.value = 'Exam'; document.querySelector('.cd-form').date.value = '2027-01-15'; void 0"); await sleep(200); await shot('timer-form-filled');
 }
+// the other alerts, other apps' notifications and the next song's banner (made-up words)
+async function toasts() {
+  const notify = readFileSync(new URL('../../nova-app/src/main.rs', import.meta.url), 'utf8').match(/APP_NOTIFY_JS: &str = r#"([\s\S]*?)"#;/)[1];
+  await fresh(); await js("window.__art = ''; void 0"); await js(song({ has: false }));
+  const go = async (name, what, more = '') => { await js(`state.toastUntil = 0; render(); ${what}; state.toastUntil = Date.now() + 1e6; render(); ${more}`); await shot('toast-' + name); };
+  await go('charging', "showToast('charging', 'Charging', '76%', .76)");
+  await go('battery', "showToast('battery', 'On Battery', '55%', .55)");
+  await go('low', "showToast('low', 'Low Battery', '20%', .2)");
+  await go('kbd', "showToast('kbd', 'العربية', 'ع', 0)");
+  await go('kbd-en', "showToast('kbd', 'English', 'EN', 0)");
+  await go('caps', "showToast('caps', 'Caps Lock', 'On', 0); $('.l-toast').classList.add('on')");
+  await go('caps-off', "showToast('caps', 'Caps Lock', 'Off', 0)");
+  await go('net-off', "island.classList.add('net-down'); showToast('net-off', 'Internet lost', '', 0)");
+  await go('net-slow', "island.classList.remove('net-down'); showToast('net-off', 'Internet is slow', '245 ms', 0)");
+  await go('net-on', "showToast('net-on', 'Back online', 'after 3 min', 0)");
+  await go('url', "showToast('clip-url', 'example.com', 'Open', 0)");
+  await go('color', "island.style.setProperty('--sw', '#ff7a59'); showToast('clip-color', '#ff7a59', '', 0)");
+  await go('math', "showToast('clip-math', '12*4+1 =', '49', 0)");
+  await go('text', "showToast('clip-text', '1,250 words', '7,400 chars', 0)");
+  const art = await js(ART);
+  await go('shot', `$('.t-shot').src = 'data:image/png;base64,${art}'; showToast('shot', 'Screenshot copied', '', 0)`);
+  const note = (o) => `(${notify})(${JSON.stringify({ id: 1, app: 'WhatsApp', title: 'Sara', body: 'See you at seven', more: 0, icon: 'data:image/png;base64,' + art, rgb: [37, 211, 102], ...o })})`;
+  await go('app', note({}));
+  await go('app-ar', note({ title: 'سارة', body: 'أشوفك الساعة سبعة', more: 2 }));
+  await go('app-long', note({ body: 'This message is much longer than the island is wide, so it moves slowly from its start to its end while it is read' }));
+  await go('app-full', note({ body: 'This message is much longer than the island is wide, so it moves slowly from its start to its end while it is read' }), "setTimeout(() => island.classList.add('note-full'), 400)");
+  await go('missed', "showToast('appnote', '3 notifications while you focused', 'Show', 0); $('.l-toast').classList.add('noicon')");
+  await fresh(); await js(`window.__art = '${art}'; void 0`); await js(song({})); await js("state.peekUntil = Date.now() + 1e6; render()"); await shot('peek');
+  // what came while one focused, at the top of the Clipboard tab
+  const clips = ['Pinned address, 12 Main Street', 'Call the bank', 'Room 12', 'Milk and bread'].map((text, i) => ({ text, pinned: !i, long: false, chars: text.length }));
+  await fresh(); await js("window.__art = ''; void 0"); await js(song({ has: false }));
+  await js(`fire('onClipboard', ${JSON.stringify(clips)})`);
+  await js("island.classList.add('focus-on'); focusHold({ id: 1, app: 'WhatsApp', title: 'Sara', body: 'See you at seven' }); focusHold({ id: 2, app: 'Outlook', title: 'Weekly report', body: 'The numbers for this week are ready for you to read before the meeting' }); island.classList.remove('focus-on'); void 0");
+  await sleep(200); await js("state.toastUntil = 0; state.toastAction = null; selectTab('clip'); fire('onHover', true)"); await sleep(1200); await shot('clip-missed');
+  await js("document.querySelector('.nt-missed').click()"); await sleep(400); await shot('clip-missed-open');
+}
+if (only === 'toasts') {
+  await toasts();
+  ws.close(); edge.kill(); server.close();
+  process.exit(0);
+}
 if (only === 'notes') {
   await notes();
   ws.close(); edge.kill(); server.close();
@@ -350,6 +391,8 @@ await prayer();
 await timer();
 await sound();
 await system();
+await notes();
+await toasts();
 
 ws.close(); edge.kill(); server.close();
 process.exit(0);
