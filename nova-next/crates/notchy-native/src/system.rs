@@ -73,7 +73,7 @@ impl Counted {
 }
 
 /// `seen`: the tab is open, the island is hidden over a full-screen app. Ends when the other end is gone.
-pub fn work(seen: Receiver<(bool, bool)>, dots: bool, tell: impl Fn(Told)) {
+pub fn work(seen: Receiver<(bool, bool)>, dots: &std::sync::atomic::AtomicBool, tell: impl Fn(Told)) {
     const EVERY: Duration = Duration::from_secs(2);
     let smi = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\nvidia-smi.exe");
     let has_gpu = smi.exists();
@@ -83,7 +83,7 @@ pub fn work(seen: Receiver<(bool, bool)>, dots: bool, tell: impl Fn(Told)) {
     let (mut pinged, mut gpu_at): (Option<Instant>, Option<Instant>) = (None, None);
     let due = |at: Option<Instant>, every: u64| at.is_none_or(|t| t.elapsed() >= Duration::from_secs(every));
     loop {
-        if dots {
+        if dots.load(std::sync::atomic::Ordering::Relaxed) {
             let now = [privacy::query("microphone"), privacy::query("webcam")];
             if now != used {
                 used = now.clone();

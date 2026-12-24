@@ -111,6 +111,11 @@ impl System {
     pub fn start(self: &Arc<Self>) {
         let me = self.clone();
         std::thread::spawn(move || me.stats_loop());
+        self.start_weather();
+    }
+
+    /// The weather and the place alone (notchy-native has its own numbers).
+    pub fn start_weather(self: &Arc<Self>) {
         if let Some(w) = self.st.lock().unwrap().weather.clone() {
             self.ctx.send("weather", w); // the saved one, until a fresh one arrives
         }

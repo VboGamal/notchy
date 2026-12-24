@@ -1,0 +1,217 @@
+//! Settings: the current Notchy's own page, unchanged, in a process of its own that is there only
+//! while the window is open. So the island never holds a browser, and closing gives it all back.
+use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::{mpsc::{channel, Sender}, Arc, Mutex}};
+
+use nova_core::{features::Features, settings::Store};
+use nova_services::{ctx::Ctx, system::System};
+use nova_web::{Bridge, Msg, Page};
+use serde_json::{json, Value};
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
+use windows::{
+    core::{w, Interface, HSTRING, PCWSTR},
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::*,
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{HiDpi::*, WindowsAndMessaging::*},
+    },
+};
+
+pub const CLASS: PCWSTR = w!("NotchyNativeSettings");
+/// To the island: 0 read the settings again, 1 show a reminder now.
+pub const TELL: u32 = WM_APP + 4;
+const ANSWER: u32 = WM_APP + 1;
+/// The switches the island follows; the page's others are left out until it does.
+const CAN: &str = "['browserLine','hideFullscreen','mediaPill','trackPeek','netToasts','slowNetToast','smartClipboard','prayerAlerts','asrHanafi','reminders','remindAyah','remindDhikr','remindDua','quietHours','hudVolume','hudBrightness','battery','kbdToast','capsToast','screenshotToast','privacyDots','clipboardHistory','appNotify']";
+
+thread_local! {
+    static PAGE: RefCell<Option<Rc<Page>>> = const { RefCell::new(None) };
+}
+
+struct Settings {
+    hwnd: HWND,
+    island: HWND,
+    features: Features,
+    place: Arc<System>,
+    later: Sender<(u64, Value)>,
+}
+
+impl Settings {
+    fn tell(&self, what: usize) {
+        unsafe {
+            let _ = PostMessageW(Some(self.island), TELL, WPARAM(what), LPARAM(0));
+        }
+    }
+    fn changed(&self) {
+        self.tell(0);
+        say("features", self.features.get());
+    }
+    /// The page's messages (prefs/preload.js); None when the answer comes later.
+    fn handle(&mut self, channel: &str, args: &[Value], id: Option<u64>) -> Option<Value> {
+        let arg = args.first().cloned().unwrap_or(Value::Null);
+        match channel {
+            "features-get" => return Some(self.features.get()),
+            "features-set" => {
+                if self.features.set(&arg) {
+                    self.changed();
+                }
+            }
+            "features-reset" => {
+                self.features.reset();
+                self.changed();
+            }
+            "general-get" => return Some(json!({ "shown": true, "vertical": false, "startWithWindows": false, "version": env!("CARGO_PKG_VERSION"), "store": false, "battery": -1, "saver": false })),
+            "prefs-window" => unsafe {
+                if arg == "close" {
+                    let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                } else if arg == "minimize" {
+                    let _ = ShowWindow(self.hwnd, SW_MINIMIZE);
+                }
+            },
+            "reminder-preview" => self.tell(1),
+            "bridge-status" => return Some(json!({ "state": "ok", "detail": "", "engine": "built-in" })),
+            "loc-get" => return Some(self.place.location_info()),
+            "loc-set" => {
+                self.place.set_location(&arg);
+                say("location", self.place.location_info());
+                self.tell(0);
+            }
+            "loc-search" => {
+                let (place, later, hwnd) = (self.place.clone(), self.later.clone(), self.hwnd.0 as isize);
+                std::thread::spawn(move || {
+                    let found = place.search_city(arg.as_str().unwrap_or("")).unwrap_or(Value::Null);
+                    let _ = later.send((id.unwrap_or(0), found));
+                    let _ = unsafe { PostMessageW(Some(HWND(hwnd as *mut _)), ANSWER, WPARAM(0), LPARAM(0)) };
+                });
+                return None;
+            }
+            "update-state" => return Some(json!({ "ready": null })),
+            "plugins-list" => return Some(json!({ "plugins": [], "error": "" })),
+            "dl-folders" => return Some(json!([])),
+            _ => {}
+        }
+        Some(Value::Null)
+    }
+}
+
+fn say(channel: &str, v: Value) {
+    if let Some(p) = PAGE.with(|p| p.borrow().clone()) {
+        p.event(channel, v);
+    }
+}
+
+fn scale(h: HWND) -> f32 {
+    unsafe { GetDpiForWindow(h).max(96) as f32 / 96.0 }
+}
+
+unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match m {
+        // no system frame: the page draws its own title bar, the window keeps its resize edges
+        WM_NCCALCSIZE if wp.0 != 0 => {
+            if IsZoomed(h).as_bool() {
+                let r = &mut (*(lp.0 as *mut NCCALCSIZE_PARAMS)).rgrc[0];
+                let b = GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+                *r = RECT { left: r.left + b, top: r.top + b, right: r.right - b, bottom: r.bottom - b };
+            }
+            return LRESULT(0);
+        }
+        WM_NCHITTEST => {
+            let (x, y) = ((lp.0 & 0xffff) as i16 as i32, (lp.0 >> 16 & 0xffff) as i16 as i32);
+            let mut r = RECT::default();
+            let _ = GetWindowRect(h, &mut r);
+            let e = (6.0 * scale(h)) as i32;
+            let col = if x < r.left + e { 0 } else if x >= r.right - e { 2 } else { 1 };
+            let row = if y < r.top + e { 0 } else if y >= r.bottom - e { 2 } else { 1 };
+            return LRESULT([[HTTOPLEFT, HTTOP, HTTOPRIGHT], [HTLEFT, HTCLIENT, HTRIGHT], [HTBOTTOMLEFT, HTBOTTOM, HTBOTTOMRIGHT]][row][col] as isize);
+        }
+        WM_GETMINMAXINFO => {
+            let k = scale(h);
+            (*(lp.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: (640.0 * k) as i32, y: (480.0 * k) as i32 };
+            return LRESULT(0);
+        }
+        WM_SIZE => {
+            if let Some(p) = PAGE.with(|p| p.borrow().clone()) {
+                let mut r = RECT::default();
+                let _ = GetClientRect(h, &mut r);
+                let _ = p.controller.SetBounds(r);
+            }
+        }
+        WM_DPICHANGED => {
+            let r = &*(lp.0 as *const RECT);
+            let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            return LRESULT(0);
+        }
+        WM_DESTROY => {
+            if let Some(p) = PAGE.with(|p| p.borrow_mut().take()) {
+                let _ = p.controller.Close();
+            }
+            PostQuitMessage(0);
+        }
+        _ => {}
+    }
+    DefWindowProcW(h, m, wp, lp)
+}
+
+pub fn run(island: isize, dir: PathBuf) -> Result<(), String> {
+    let e = |e: windows::core::Error| e.to_string();
+    let hwnd = unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let inst = HINSTANCE(GetModuleHandleW(None).map_err(e)?.0);
+        // #0f0f15 until the page paints
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst, lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW).map_err(e)?, hbrBackground: CreateSolidBrush(COLORREF(0x00150f0f)), ..Default::default() });
+        let mut work = RECT::default();
+        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut _ as *mut _), Default::default());
+        let k = GetDpiForSystem() as f32 / 96.0;
+        let (w, h) = ((760.0 * k) as i32, (560.0 * k) as i32);
+        CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, w!("Notchy Settings"), WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_SYSMENU | WS_CAPTION, (work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2, w, h, None, None, Some(inst), None).map_err(e)?
+    };
+    let store = Store::new(dir.clone());
+    let features = Features::load(store);
+    let lang = if features.get()["prefsLang"] == "ar" { "?lang=ar" } else { "" };
+    let (later, answers) = channel();
+    let ctx = Ctx { emit: Arc::new(|_, _| {}), dir, features: Arc::new(Mutex::new(features.get())) };
+    let mut me = Settings { hwnd, island: HWND(island as *mut _), features, place: System::new(ctx), later };
+
+    let web = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("notchy-native").join("EBWebView");
+    let env = nova_web::environment(&web.to_string_lossy(), "")?;
+    let mut r = RECT::default();
+    unsafe {
+        let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        let _ = GetClientRect(hwnd, &mut r);
+    }
+    let page = Rc::new(Page::create(&env, hwnd, r.right, r.bottom, Some(Bridge::Prefs), move |msg| {
+        let (channel, args, id) = match msg {
+            Msg::Send { channel, args } => (channel, args, None),
+            Msg::Invoke { id, channel, args } => (channel, args, Some(id)),
+        };
+        if let (Some(v), Some(id), Some(p)) = (me.handle(&channel, &args, id), id, PAGE.with(|p| p.borrow().clone())) {
+            p.resolve(id, v);
+        }
+    })?);
+    page.set_background(0x0f, 0x0f, 0x15, 255)?;
+    unsafe {
+        // the page's title bar moves the window
+        if let Ok(s) = page.webview.Settings().and_then(|s| s.cast::<ICoreWebView2Settings9>()) {
+            let _ = s.SetIsNonClientRegionSupportEnabled(true);
+        }
+        page.webview.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(include_str!("settings.js").replace("CAN)", &format!("{CAN})"))), None).map_err(e)?;
+    }
+    PAGE.with(|p| *p.borrow_mut() = Some(page.clone()));
+    page.navigate(&format!("{}prefs/index.html{lang}", nova_web::ORIGIN))?;
+    drop(page);
+    let mut msg = MSG::default();
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetForegroundWindow(hwnd);
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            while let Ok((id, v)) = answers.try_recv() {
+                if let Some(p) = PAGE.with(|p| p.borrow().clone()) {
+                    p.resolve(id, v);
+                }
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    Ok(())
+}

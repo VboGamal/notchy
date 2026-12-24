@@ -18,6 +18,17 @@ struct Day {
     method: String,
 }
 
+/// Settings' "Time format": 24 hours
+pub static H24: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// "5:16 PM", or "17:16"
+pub fn hour(h: u32, m: u32) -> String {
+    if H24.load(std::sync::atomic::Ordering::Relaxed) {
+        return format!("{h:02}:{m:02}");
+    }
+    format!("{}:{m:02} {}", (h + 11) % 12 + 1, if h < 12 { "AM" } else { "PM" })
+}
+
 /// Today and tomorrow where the place is.
 pub struct Prayer {
     zone: String,
@@ -62,8 +73,7 @@ pub enum Call {
 }
 
 impl Prayer {
-    /// shortcut: the place is the one the current Notchy last found (or the city picked in it), until
-    /// its own place and weather lookup is brought over.
+    /// The city picked in Settings, or the place last found (nova-services system.rs keeps both).
     pub fn load(dir: &Path, now: f64, asr_hanafi: bool, hijri_adjust: i64) -> Option<Prayer> {
         let read = |n: &str| serde_json::from_slice::<Value>(&std::fs::read(dir.join(n)).ok()?).ok().filter(|v| v["lat"].is_number() && v["lon"].is_number());
         let picked = read("location.json");
@@ -97,7 +107,7 @@ impl Prayer {
 
     /// "5:16 AM", the place's own time
     fn clock(&self, ms: f64) -> String {
-        nova_prayer::wall(&self.zone, ms).map_or(String::new(), |f| format!("{}:{:02} {}", (f.hour + 11) % 12 + 1, f.minute, if f.hour < 12 { "AM" } else { "PM" }))
+        nova_prayer::wall(&self.zone, ms).map_or(String::new(), |f| hour(f.hour as u32, f.minute as u32))
     }
 
     pub fn view(&self, now: f64, ramadan_on: bool) -> View {

@@ -8,7 +8,7 @@ use std::{
 };
 
 use nova_core::{features::Features, settings::Store};
-use nova_services::{appnotify::AppNotify, ctx::Ctx, network::Network};
+use nova_services::{appnotify::AppNotify, ctx::Ctx, network::Network, system::System};
 use serde_json::{json, Value};
 use windows::{
     core::{w, Result},
@@ -20,7 +20,7 @@ use windows::{
     },
 };
 
-use crate::{blur, card, card::Card, grab, lists::{self, Key, Lists}, motion::*, paint::*, prayer, prayer::Prayer, scene::*, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}};
+use crate::{blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, motion::*, paint::*, prayer, prayer::Prayer, scene::*, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}};
 
 mod alerts;
 mod month;
@@ -370,6 +370,10 @@ struct App {
     heard: Heard,
     focused: bool,
     notes: Option<std::sync::Arc<AppNotify>>,
+    ctx: Ctx,
+    weather: std::sync::Arc<System>,
+    /// whether the microphone and the camera are watched for the dots
+    dots: std::sync::Arc<std::sync::atomic::AtomicBool>,
     peek_until: Option<Instant>,
     timer: Timer,
     alarm: Option<Alarm>,
@@ -428,14 +432,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 /// "9:41 PM" (renderer.js tickClock)
 fn clock() -> String {
     let t = unsafe { GetLocalTime() };
-    format!("{}:{:02} {}", (t.wHour + 11) % 12 + 1, t.wMinute, if t.wHour < 12 { "AM" } else { "PM" })
+    prayer::hour(t.wHour as u32, t.wMinute as u32)
 }
 
-/// The temperature the current Notchy last fetched (its file is only read), at most 3 hours old.
-/// shortcut: fetched here once its own weather service is brought over.
-fn temperature() -> Option<String> {
-    let file = std::path::Path::new(&std::env::var_os("APPDATA")?).join("notchy").join("weather-cache.json");
-    let v: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+/// The temperature last fetched (nova-services system.rs saves it), at most 3 hours old.
+fn temperature(dir: &Path) -> Option<String> {
+    let v: Value = serde_json::from_slice(&std::fs::read(dir.join("weather-cache.json")).ok()?).ok()?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as f64;
     (now - v["at"].as_f64()? < 3.0 * 3600e3).then_some(format!("{}°", v["weather"]["temp"].as_f64()?.round()))
 }
@@ -453,8 +455,10 @@ fn theirs() -> PathBuf {
 fn own_folder(trial: &Trial) -> PathBuf {
     let dir = trial.film.as_ref().map_or_else(|| theirs().with_file_name("notchy-native"), PathBuf::from);
     let _ = std::fs::create_dir_all(&dir);
-    if !dir.join("features.json").exists() {
-        let _ = std::fs::copy(theirs().join("features.json"), dir.join("features.json"));
+    for f in ["features.json", "location.json", "location-cache.json", "weather-cache.json"] {
+        if !dir.join(f).exists() {
+            let _ = std::fs::copy(theirs().join(f), dir.join(f));
+        }
     }
     dir
 }
@@ -522,32 +526,24 @@ pub fn run(trial: Trial) -> Result<()> {
         std::thread::Builder::new().name("sound".into()).spawn(move || sound::work(asks, |told| send(&t, Event::Sound(told))))?;
         let (seen, told) = channel();
         let t = tx.clone();
-        // the page's own switch for the dots; shortcut: read once, until Settings is brought over
-        let dots = Features::load(Store::new(own_folder(&trial))).bool("privacyDots");
-        std::thread::Builder::new().name("numbers".into()).spawn(move || system::work(told, dots, |n| send(&t, Event::Numbers(n))))?;
+        let dots = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(Features::load(Store::new(own_folder(&trial))).bool("privacyDots")));
+        let on = dots.clone();
+        std::thread::Builder::new().name("numbers".into()).spawn(move || system::work(told, &on, |n| send(&t, Event::Numbers(n))))?;
         // Ctrl+Alt+K and Ctrl+Alt+N, unless the current Notchy runs and has them
         if !trial.hidden {
             let _ = RegisterHotKey(Some(hwnd), 2, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'N' as u32);
             let _ = RegisterHotKey(Some(hwnd), 3, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'K' as u32);
         }
 
-        // other apps' notifications and the internet, watched by the current Notchy's own code
-        let mut notes = None;
+        // other apps' notifications, the internet, the place and its weather, by the current Notchy's own code
+        let t = tx.clone();
+        let dir = own_folder(&trial);
+        let shared = Features::load(Store::new(dir.clone())).get();
+        let ctx = Ctx { emit: std::sync::Arc::new(move |what, v| send(&t, Event::Service(what.into(), v))), dir, features: std::sync::Arc::new(std::sync::Mutex::new(shared)) };
+        let weather = System::new(ctx.clone());
         if !trial.hidden {
-            let dir = own_folder(&trial);
-            let features = Features::load(Store::new(dir.clone())).get().clone();
-            let (watch, listen) = (features["netToasts"] == true, features["appNotify"] == true);
-            let t = tx.clone();
-            let ctx = Ctx { emit: std::sync::Arc::new(move |what, v| send(&t, Event::Service(what.into(), v))), dir, features: std::sync::Arc::new(std::sync::Mutex::new(features)) };
-            if watch {
-                Network::new(ctx.clone()).start();
-            }
-            if listen {
-                nova_sys::notify::request();
-                let n = AppNotify::new(ctx);
-                n.start();
-                notes = Some(n);
-            }
+            Network::new(ctx.clone()).start();
+            weather.start_weather();
         }
 
         let place = Place::main_display();
@@ -556,7 +552,8 @@ pub fn run(trial: Trial) -> Result<()> {
         let now = Instant::now();
         let dir = own_folder(&trial);
         let features = Features::load(Store::new(dir.clone()));
-        let facts = Facts { time: clock(), temp: temperature(), alerts: features.bool("prayerAlerts"), ..Default::default() };
+        prayer::H24.store(features.bool("clock24"), std::sync::atomic::Ordering::Relaxed);
+        let facts = Facts { time: clock(), temp: temperature(&dir), alerts: features.bool("prayerAlerts"), ..Default::default() };
         let mut app = App {
             hwnd, trial, times: Vec::new(), sent: Vec::new(), place, kit, s, scene: Scene::new(), m: Moves::new(), tx, system, glass, sound, sound_at: now, vol_due: None, app_due: None, vol_sent: now, slide: None,
             seen, seen_now: (false, true), bright_due: None, bright_sent: now, bright_until: now, hot_at: None,
@@ -564,11 +561,12 @@ pub fn run(trial: Trial) -> Result<()> {
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None,
-            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None,
+            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
         };
         app.show_lists();
+        app.listen();
         if !app.trial.hidden {
             app.lists.known(nova_sys::clip::read_text());
         }
@@ -588,6 +586,11 @@ impl App {
         loop {
             while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
                 if msg.message == WM_QUIT {
+                    if !self.trial.hidden {
+                        if let Ok(h) = unsafe { FindWindowW(settings::CLASS, None) } {
+                            let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+                        }
+                    }
                     return self.report();
                 }
                 if msg.hwnd == self.hwnd {
@@ -611,7 +614,7 @@ impl App {
             if now >= slow {
                 slow = now + Duration::from_secs(5);
                 let time = clock();
-                let temp = temperature();
+                let temp = temperature(&self.dir);
                 if time != self.facts.time || temp != self.facts.temp {
                     (self.facts.time, self.facts.temp, self.dirty) = (time, temp, true);
                 }
@@ -681,14 +684,70 @@ impl App {
     }
 
     // ---- prayers and reminders ----
+    fn load_prayer(&mut self) {
+        let adjust = self.features.get()["hijriAdjust"].as_i64().unwrap_or(0);
+        self.prayer = Prayer::load(&self.dir, now_ms(), self.features.bool("asrHanafi"), adjust);
+    }
+
+    /// Other apps' notifications, from when they are first wanted.
+    fn listen(&mut self) {
+        if self.notes.is_none() && !self.trial.hidden && self.features.bool("appNotify") {
+            nova_sys::notify::request();
+            let n = AppNotify::new(self.ctx.clone());
+            n.start();
+            self.notes = Some(n);
+        }
+    }
+
+    /// Settings changed something.
+    fn settle(&mut self, now: Instant) {
+        self.features = Features::load(Store::new(self.dir.clone()));
+        *self.ctx.features.lock().unwrap() = self.features.get();
+        self.dots.store(self.features.bool("privacyDots"), std::sync::atomic::Ordering::Relaxed);
+        self.facts.alerts = self.features.bool("prayerAlerts");
+        prayer::H24.store(self.features.bool("clock24"), std::sync::atomic::Ordering::Relaxed);
+        self.facts.time = clock();
+        // the place too: saved by that process, told to this one's weather
+        let place = Store::new(self.dir.clone()).load("location.json").unwrap_or(Value::Null);
+        let was = self.weather.location_info();
+        if place["lat"] != was["lat"] || place["lon"] != was["lon"] {
+            self.weather.set_location(&place);
+        }
+        self.load_prayer();
+        self.listen();
+        self.show_times();
+        self.schedule(false);
+        (self.sound_at, self.dirty) = (now - LOOK_EVERY, true);
+    }
+
+    /// The Settings window, a process of its own; the one that is open comes to the front.
+    fn open_settings(&mut self) {
+        if self.trial.hidden {
+            return self.sent.push("settings".into());
+        }
+        unsafe {
+            if let Ok(h) = FindWindowW(settings::CLASS, None) {
+                if IsIconic(h).as_bool() {
+                    let _ = ShowWindow(h, SW_RESTORE);
+                }
+                let _ = SetForegroundWindow(h);
+                return;
+            }
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe).arg("--settings").arg((self.hwnd.0 as isize).to_string()).arg(&self.dir).spawn();
+        }
+        // out of its way
+        (self.pinned, self.hover) = (false, false);
+    }
+
     /// Once a second: the prayer times, their alerts, and whether a reminder is due.
     fn second(&mut self, now: Instant) -> Result<()> {
         let ms = now_ms();
         let first = self.looked;
         self.looked = ms;
         if self.prayer.as_ref().is_none_or(|p| !p.holds(ms)) && (self.prayer.is_some() || (ms / 60e3) as u64 != (first / 60e3) as u64) {
-            let adjust = self.features.get()["hijriAdjust"].as_i64().unwrap_or(0);
-            self.prayer = Prayer::load(&theirs(), ms, self.features.bool("asrHanafi"), adjust);
+            self.load_prayer();
         }
         self.show_times();
         self.slow_net(now);
@@ -1473,7 +1532,7 @@ impl App {
         let k = self.place.k;
         let (w, h, _) = if self.mode == Mode::Compact { COMPACT } else { IDLE };
         let (x, y) = (self.place.x() as f32 + (WIN_W - w) / 2.0 * k, self.place.top as f32);
-        let want = self.browser.is_some_and(|b| x < b.right as f32 && x + w * k > b.left as f32 && y < b.top as f32 + TAB_BAND * k && y + h * k > b.top as f32);
+        let want = self.features.bool("browserLine") && self.browser.is_some_and(|b| x < b.right as f32 && x + w * k > b.left as f32 && y < b.top as f32 + TAB_BAND * k && y + h * k > b.top as f32);
         if want == self.line {
             self.line_off = None;
         } else if want || now - *self.line_off.get_or_insert(now) >= LINE_KEEP {
@@ -1638,6 +1697,11 @@ impl App {
             WM_HOTKEY => {
                 self.pinned = !self.pinned;
                 self.hover &= self.pinned;
+            }
+            settings::TELL if m.wParam.0 == 0 => self.settle(now),
+            settings::TELL => {
+                self.ask_glass(now);
+                self.show_card(now)?;
             }
             PICKED => {
                 let v = m.wParam.0 as u32;
@@ -1824,7 +1888,8 @@ impl App {
                     self.show_lists();
                 }
             }
-            // Settings and the mini player are the next pieces
+            Target::Settings => self.open_settings(),
+            // the mini player is the next piece
             _ => {}
         }
     }
@@ -1843,10 +1908,11 @@ impl App {
         }
     }
 
-    /// shortcut: only "Quit", until the app's own menu is brought over
-    fn menu(&self) {
+    /// shortcut: only "Settings" and "Quit", until the app's own menu is brought over
+    fn menu(&mut self) {
         unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
+            let _ = AppendMenuW(menu, MF_STRING, 2, w!("Settings"));
             let _ = AppendMenuW(menu, MF_STRING, 1, w!("Quit"));
             let mut p = POINT::default();
             let _ = GetCursorPos(&mut p);
@@ -1855,6 +1921,8 @@ impl App {
             let _ = DestroyMenu(menu);
             if picked.0 == 1 {
                 let _ = DestroyWindow(self.hwnd);
+            } else if picked.0 == 2 {
+                self.open_settings();
             }
         }
     }
@@ -1878,7 +1946,7 @@ impl App {
             Mode::Toast
         } else if self.peek_until.is_some() && !self.song.front && (self.recording || !self.glass_asked) {
             Mode::Peek
-        } else if timing || (self.song.has && self.song.playing && !self.song.front) {
+        } else if timing || (self.song.has && self.song.playing && !self.song.front && self.features.bool("mediaPill")) {
             Mode::Compact
         } else {
             Mode::Idle
