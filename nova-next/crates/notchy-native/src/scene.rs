@@ -9,8 +9,9 @@ use crate::{theme, blur, card, card::Card, paint::*, lists, prayer, sound, syste
 pub const WIN_W: f32 = 640.0;
 pub const WIN_H: f32 = 360.0;
 pub const OPEN: (f32, f32, f32) = (500.0, 260.0, 34.0); // width, height, corner radius
-pub const IDLE: (f32, f32, f32) = (150.0, 30.0, 12.0);
-pub const COMPACT: (f32, f32, f32) = (170.0, 30.0, 12.0);
+// as wide on the screen as a MacBook's notch on its own (Ahmad's choice; the page's are 150 and 170)
+pub const IDLE: (f32, f32, f32) = (188.0, 30.0, 12.0);
+pub const COMPACT: (f32, f32, f32) = (208.0, 30.0, 12.0);
 /// How much wider the closed notch is with the muted microphone's mark, and with the dots of the
 /// microphone and camera in use.
 /// Closed on the screen's side: idle, with a song or the timer, with an alert.

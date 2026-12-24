@@ -94,6 +94,24 @@ const NOTE_LENGTH: usize = 500;
 const DAY_LENGTH: usize = 30;
 const HOT_AGAIN: Duration = Duration::from_secs(600);
 
+/// Two fingers sideways on the touchpad (or a wheel that tilts): one song each time, however long
+/// they go on. Until they rest for a moment it is the same swipe.
+struct Roll(i32, Instant);
+impl Roll {
+    fn add(&mut self, now: Instant, by: i32) -> Option<bool> {
+        if now - std::mem::replace(&mut self.1, now) > Duration::from_millis(250) {
+            self.0 = 0;
+        }
+        if self.0.abs() >= 120 {
+            return None;
+        }
+        self.0 += by;
+        (self.0.abs() >= 120).then_some(self.0 > 0)
+    }
+}
+/// How far the island is dragged sideways for another song, CSS px.
+const SWIPE: f32 = 40.0;
+
 /// How far the island is shaken aside after `t` seconds: twice .45s, eased between each stop.
 fn shake(t: f32) -> f32 {
     if !(0.0..SHAKE).contains(&t) {
@@ -171,6 +189,8 @@ struct Moves {
     art: Anim,
     art_glow: Anim,
     gear: Anim,
+    /// dragged aside by a swipe, and back
+    pull: Anim,
     /// the timer's ring, on its way after a press
     ring: Anim,
     /// the volume's bar in the notch
@@ -185,7 +205,7 @@ struct Moves {
 impl Moves {
     fn new() -> Moves {
         let z = Anim::new(0.0);
-        Moves { side: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, ring: z, level: z, loads: [z; 4], dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
+        Moves { side: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, pull: z, ring: z, level: z, loads: [z; 4], dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
     }
     /// Where everything goes for this mode (style.css's transitions). `own`: the alert's or the card's size.
     fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, own: (f32, f32, f32), alert: bool, (mark, dots): (bool, bool)) {
@@ -237,7 +257,7 @@ impl Moves {
         self.view.go(now, 1.0, 0.38, 0.0, SPRING);
     }
     fn moving(&self, now: Instant) -> bool {
-        [self.w, self.h, self.r, self.shadow, self.tint, self.edge, self.glow, self.art, self.art_glow, self.gear, self.ring, self.level, self.dot, self.carded, self.view]
+        [self.w, self.h, self.r, self.shadow, self.tint, self.edge, self.glow, self.art, self.art_glow, self.gear, self.pull, self.ring, self.level, self.dot, self.carded, self.view]
             .iter()
             .chain(self.tabs.iter().flatten())
             .chain(&self.thumb)
@@ -269,7 +289,7 @@ struct Place {
     work: (f32, f32),
 }
 /// Half of the widest closed island, and of the tallest one on a side (core.rs PILL_HALF_W, V_PILL_HALF_H).
-const HALF: (f32, f32) = (120.0, 124.0);
+const HALF: (f32, f32) = (139.0, 124.0);
 
 /// Where the island's own (0, 0) falls in its window, in device pixels, for its anchor there
 /// (renderer.js positionIsland): the island is always drawn in the middle of the window's top.
@@ -479,6 +499,15 @@ struct App {
     away: bool,
     /// pressed on an empty part: where, and that it is dragged now
     press: Option<(POINT, bool)>,
+    /// it takes the mouse though it is still shut: the wheel, a press and a swipe are its own
+    touch: bool,
+    /// dragged sideways for another song: how far, CSS px
+    swipe: Option<f32>,
+    roll: Roll,
+    /// the wheel or a swipe was used on the shut island: it stays shut until then
+    rest: Option<Instant>,
+    /// the volume in the clock's place on the open island, until then
+    vol_shown: Option<Instant>,
     /// how far from its middle the island is held
     grab: (f32, f32),
     /// stays shut until the cursor leaves
@@ -677,7 +706,7 @@ pub fn run(trial: Trial) -> Result<()> {
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None,
-            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, grab: (0.0, 0.0), leave: false,
+            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
         };
@@ -789,7 +818,7 @@ impl App {
                 continue;
             }
             let mut until = poll.min(second);
-            for t in [self.toast_until, self.copied_until, self.oops_until, self.peek_until, self.next_read(now)].into_iter().flatten() {
+            for t in [self.toast_until, self.vol_shown, self.copied_until, self.oops_until, self.peek_until, self.next_read(now)].into_iter().flatten() {
                 until = until.min(t);
             }
             if let Some(t) = self.out_at {
@@ -1506,6 +1535,9 @@ impl App {
         if self.peek_until.is_some_and(|t| now >= t) {
             self.peek_until = None;
         }
+        if self.vol_shown.is_some_and(|t| now >= t) {
+            (self.vol_shown, self.dirty) = (None, true);
+        }
         if self.oops_until.is_some_and(|t| now >= t) {
             (self.oops_until, self.facts.oops, self.dirty) = (None, None, true);
         }
@@ -1735,12 +1767,15 @@ impl App {
         let clickable = self.mode == Mode::Card || (self.mode == Mode::Toast && self.facts.toast.stays);
         let pad = if self.active { 8.0 } else if self.is_line() { 6.0 } else { 2.0 };
         if fx > pad || fy > pad || self.trial.hidden {
-            (self.inside, self.leave) = (None, false);
+            (self.inside, self.leave, self.rest) = (None, false, None);
+            self.set_touch(false);
             self.set_active(now, false);
         } else if !self.leave {
             let since = *self.inside.get_or_insert(now);
-            let click = !self.is_line() && unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000 != 0;
-            if !self.active && (clickable || now - since >= if self.is_line() { LINE_INTENT } else { HOVER_INTENT } || click) {
+            let resting = !clickable && self.rest.is_some_and(|t| now < t);
+            let click = !self.is_line() && !self.touch && unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000 != 0;
+            self.set_touch(!self.is_line());
+            if !self.active && !resting && (clickable || now - since >= if self.is_line() { LINE_INTENT } else { HOVER_INTENT } || click) {
                 self.set_active(now, true);
             }
         }
@@ -1768,17 +1803,27 @@ impl App {
             return;
         }
         self.active = on;
-        unsafe {
-            let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
-            let t = WS_EX_TRANSPARENT.0 as isize;
-            SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, if on { ex & !t } else { ex | t });
-        }
+        self.take_mouse();
         if on {
             (self.hover, self.out_at) = (true, None);
         } else {
             self.out_at = Some(now);
             self.slide = None;
             (self.seek, self.down) = (None, None);
+        }
+    }
+
+    fn set_touch(&mut self, on: bool) {
+        if std::mem::replace(&mut self.touch, on) != on {
+            self.take_mouse();
+        }
+    }
+    /// The mouse to the island, or through it to what is behind.
+    fn take_mouse(&self) {
+        unsafe {
+            let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+            let t = WS_EX_TRANSPARENT.0 as isize;
+            SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, if self.active || self.touch { ex & !t } else { ex | t });
         }
     }
 
@@ -1826,7 +1871,7 @@ impl App {
         let off = self.s.at.get();
         let at = || (((m.lParam.0 & 0xffff) as i16 as i32 - off.0) as f32 / k, ((m.lParam.0 >> 16 & 0xffff) as i16 as i32 - off.1) as f32 / k);
         match m.message {
-            WM_LBUTTONDOWN if self.active && self.hit(at().0, at().1).is_none() => {
+            WM_LBUTTONDOWN if (self.active || self.touch) && self.hit(at().0, at().1).is_none() => {
                 let mut p = POINT::default();
                 unsafe {
                     let _ = GetCursorPos(&mut p);
@@ -1836,6 +1881,11 @@ impl App {
             }
             WM_MOUSEMOVE if self.drag()? => return Ok(()),
             WM_LBUTTONUP if self.drop(now) => return Ok(()),
+            // pressed while shut: it opens
+            WM_LBUTTONUP if self.touch && !self.active => {
+                self.rest = None;
+                self.set_active(now, true);
+            }
             _ => {}
         }
         match m.message {
@@ -1970,11 +2020,23 @@ impl App {
                     (self.facts.lists.caret, self.blinked, self.dirty) = (true, now, true);
                 }
             }
-            WM_MOUSEWHEEL if self.active => {
+            WM_MOUSEHWHEEL if self.active || self.touch => {
+                let next = self.roll.add(now, (m.wParam.0 >> 16) as i16 as i32);
+                if let Some(next) = next.filter(|_| self.can_swipe()) {
+                    self.skip(now, next);
+                }
+            }
+            WM_MOUSEWHEEL if self.active || self.touch => {
                 // one notch is 3%
                 let step = ((m.wParam.0 >> 16) as i16 as f32 / 120.0 * 0.03).clamp(-0.05, 0.05);
                 self.set_volume(now, self.facts.vol + step);
-                if !(self.mode == Mode::Open && self.facts.tab == 0) && self.features.bool("hudVolume") {
+                let until = now + Duration::from_millis(1600);
+                if self.mode == Mode::Open {
+                    // the Sound tab has its own bar
+                    self.vol_shown = Some(until).filter(|_| self.facts.tab != 3);
+                } else {
+                    // it opens after the bar was seen
+                    self.rest = Some(until);
                     self.show_volume(now);
                 }
             }
@@ -2078,9 +2140,17 @@ impl App {
         let Some((from, dragging)) = self.press else { return Ok(false) };
         let mut p = POINT::default();
         let _ = unsafe { GetCursorPos(&mut p) };
+        let (dx, dy) = ((p.x - from.x) as f32 / self.place.k, (p.y - from.y) as f32 / self.place.k);
         if !dragging {
-            if ((p.x - from.x) as f32).hypot((p.y - from.y) as f32) < 5.0 * self.place.k {
+            if dx.hypot(dy) < 5.0 {
                 return Ok(false);
+            }
+            // sideways is another song, down takes it off the edge
+            if self.swipe.is_some() || (self.can_swipe() && dx.abs() > dy.abs()) {
+                self.swipe = Some(dx);
+                self.m.pull = Anim::new(12.0 * (dx / 60.0).tanh());
+                self.dirty = true;
+                return Ok(true);
             }
             // held near where it was pressed, on the closed island it becomes
             let (p, a) = (self.place, self.place.anchor());
@@ -2110,6 +2180,14 @@ impl App {
         unsafe {
             let _ = ReleaseCapture();
         }
+        if let Some(dx) = self.swipe.take() {
+            self.m.pull.go(now, 0.0, 0.35, 0.0, SPRING);
+            self.dirty = true;
+            if dx.abs() >= SWIPE {
+                self.skip(now, dx < 0.0);
+            }
+            return true;
+        }
         if dragged {
             self.keep_place();
             // it doesn't open under the cursor that brought it, until that leaves
@@ -2117,6 +2195,19 @@ impl App {
             (self.hover, self.out_at, self.inside, self.leave) = (false, None, None, true);
         }
         dragged
+    }
+
+    /// A swipe is for the song: on the Media tab, or on the shut island at the screen's top.
+    /// shortcut: on the screen's sides, and where it floats, dragging still only moves it, until that is asked for
+    fn can_swipe(&self) -> bool {
+        self.song.has && self.place.pose == Pose::Top && if self.mode == Mode::Open { self.facts.tab == 0 } else { !self.facts.toast.stays || self.toast_until.is_none() }
+    }
+    fn skip(&mut self, now: Instant, next: bool) {
+        self.command(if next { "next" } else { "prev" }.into());
+        if self.mode != Mode::Open {
+            // time for the next song's banner
+            self.rest = Some(now + Duration::from_millis(3400));
+        }
     }
 
     fn go_home(&mut self) {
@@ -2443,6 +2534,7 @@ impl App {
     fn step(&mut self, now: Instant) -> Result<Due> {
         if self.full || self.away {
             if std::mem::take(&mut self.shown) {
+                self.set_touch(false);
                 self.set_active(now, false);
                 (self.hover, self.pinned, self.out_at) = (false, false, None);
                 unsafe {
@@ -2524,12 +2616,21 @@ impl App {
             self.m.thumb[0].go(now, to.0, 0.42, 0.0, SPRING);
             self.m.thumb[1].go(now, to.1, 0.42, 0.0, SPRING);
         }
-        let fr = Frame { cx: WIN_W / 2.0 + shaken, left: if moving || !wave { self.time_left() } else { None }, ..self.frame(now, if moving { Some(self.clock(now)) } else { None }) };
+        let fr = Frame { cx: WIN_W / 2.0 + shaken + self.m.pull.get(now), left: if moving || !wave { self.time_left() } else { None }, ..self.frame(now, if moving { Some(self.clock(now)) } else { None }) };
         let t = Touch { hover: self.m.hover.map(|a| a.get(now)), press: self.m.press.map(|a| a.get(now)) };
         // a second of the timer in a still picture: only its own box, in the picture and on the screen
         let still = !moving && self.shown && !self.dirty && !wave && !meters && self.timer.active();
         let only = still.then(|| self.scene.timer_box(&fr, &self.facts));
-        self.scene.draw_in(&self.kit, &self.s, &fr, &self.facts, &t, only)?;
+        // the wheel's volume, for a moment where the clock is
+        let clock = self.vol_shown.map(|_| {
+            let vol = if self.facts.muted { "Muted".into() } else { format!("{:.0}%", self.facts.vol * 100.0) };
+            (std::mem::replace(&mut self.facts.time, vol), self.facts.temp.replace("Volume".into()))
+        });
+        let drawn = self.scene.draw_in(&self.kit, &self.s, &fr, &self.facts, &t, only);
+        if let Some(c) = clock {
+            (self.facts.time, self.facts.temp) = c;
+        }
+        drawn?;
         if let Some(b) = only {
             (self.drawn_bar, self.drawn_at) = (bar, now);
             let k = self.place.k;
@@ -2696,6 +2797,16 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_swipe_is_one_song() {
+        let t = Instant::now();
+        let mut r = Roll(0, t);
+        // little steps, then what the touchpad sends after the fingers left it
+        let said: Vec<_> = (0..60).filter_map(|i| r.add(t + Duration::from_millis(i * 10), 30)).collect();
+        assert_eq!(said, [true]);
+        assert_eq!((r.add(t + Duration::from_secs(2), -100), r.add(t + Duration::from_millis(2010), -20)), (None, Some(false)));
+    }
 
     #[test]
     fn shakes_twice() {

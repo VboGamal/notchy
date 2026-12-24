@@ -4,6 +4,9 @@ use windows::core::Result;
 use crate::{blur, card::{self, Card, Kind}, paint::*, prayer::{Row, State, View}, lists, scene::*, sound, system, timer::{self, Chip, Phase}};
 
 const K: f32 = 1.25;
+// the page's own widths, which its pictures have
+const IDLE: (f32, f32, f32) = (150.0, 30.0, 12.0);
+const COMPACT: (f32, f32, f32) = (170.0, 30.0, 12.0);
 
 fn still(size: (f32, f32, f32)) -> Frame {
     Frame { pose: Pose::Top, cx: 320.0, w: size.0, h: size.1, r: size.2, is_line: false, shadow: 0.0, tint: 0.0, look: Look::Closed, carded: 0.0, edge: 0.0, glow: 0.0, info: Layer::OUT, compact: Layer::OUT, toast: Layer::OUT, card: Layer::OUT, open: Layer::OUT, peek: Layer::OUT, tabs: tab_looks(0), thumb: (3.0, 86.0), view: 1.0, left: Some(1.0), art: 1.0, art_glow: 1.0, wave: Some(0.0), gear: 0.0, solid: false, mark: false, dots: Dots::None, dot: 1.0 }
