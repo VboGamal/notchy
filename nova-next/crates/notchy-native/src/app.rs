@@ -55,6 +55,7 @@ enum Event {
     Record(record::News),
     Phone(phone::News),
     Update(new_version::News),
+    Boosted(crate::boost::Done),
     /// a copied picture, and that it is taller than wide
     Shot(Pixels, bool),
     Numbers(system::Told),
@@ -539,6 +540,8 @@ struct App {
     update_at: Instant,
     ask_at: Instant,
     updating: bool,
+    /// until when what Boost did is said
+    boost_until: Option<Instant>,
     /// the still picture under the wave, and where the wave is (device pixels)
     under: Option<(RECT, Vec<u8>)>,
     drawn_bar: (u32, i32),
@@ -742,7 +745,7 @@ pub fn run(trial: Trial) -> Result<()> {
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None,
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
-            start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
+            start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, boost_until: None, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
         };
         app.m.side = app.place.pose.side();
         app.show_side();
@@ -1565,6 +1568,36 @@ impl App {
         self.dirty |= was != self.facts.sys && self.mode == Mode::Open && self.facts.tab == 4;
     }
 
+    fn in_the_back(&self, work: impl FnOnce() -> Event + Send + 'static) {
+        let (tx, window) = (self.tx.clone(), self.hwnd.0 as isize);
+        std::thread::spawn(move || {
+            let _ = tx.send(work());
+            let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), WAKE, WPARAM(0), LPARAM(0)) };
+        });
+    }
+
+    /// The Memory card's button.
+    fn boost(&mut self) {
+        if self.facts.sys.boost == system::Boost::Busy {
+            return;
+        }
+        // a hidden trial cleans only a folder it was given, and leaves the programs alone
+        let (folder, programs) = if self.trial.hidden { (std::env::var_os("NOTCHY_BOOST_DIR").map(Into::into), false) } else { (crate::boost::temp_folder(), true) };
+        (self.facts.sys.boost, self.boost_until, self.dirty) = (system::Boost::Busy, None, true);
+        self.in_the_back(move || Event::Boosted(crate::boost::run(folder, programs)));
+    }
+
+    fn boosted(&mut self, now: Instant, d: crate::boost::Done) {
+        if self.trial.hidden {
+            self.sent.push(format!("boosted {}", d.said));
+        }
+        self.load(now, 2, d.ram);
+        if let Some(n) = &mut self.facts.sys.stats {
+            n.ram = d.ram;
+        }
+        (self.facts.sys.boost, self.boost_until, self.dirty) = (system::Boost::Done { was: d.was, said: d.said }, Some(now + Duration::from_secs(10)), true);
+    }
+
     /// The user's own change of the volume: shown at once, and what the system says is left aside for a moment.
     fn set_volume(&mut self, now: Instant, v: f32) {
         (self.facts.vol, self.facts.muted, self.dirty) = ((v.clamp(0.0, 1.0) * 100.0).round() / 100.0, false, true);
@@ -1679,6 +1712,9 @@ impl App {
         if self.oops_until.is_some_and(|t| now >= t) {
             (self.oops_until, self.facts.oops, self.dirty) = (None, None, true);
         }
+        if self.boost_until.is_some_and(|t| now >= t) {
+            (self.boost_until, self.facts.sys.boost, self.dirty) = (None, system::Boost::Idle, true);
+        }
         if self.copied_until.is_some_and(|t| now >= t) {
             (self.copied_until, self.facts.copied, self.dirty) = (None, false, true);
         }
@@ -1708,6 +1744,7 @@ impl App {
             Event::Record(n) => self.recorded(Instant::now(), n),
             Event::Phone(n) => self.phoned(Instant::now(), n),
             Event::Update(n) => self.update_news(Instant::now(), n),
+            Event::Boosted(d) => self.boosted(Instant::now(), d),
             Event::Service(what, v) => self.service(Instant::now(), &what, &v),
             Event::Shot(p, tall) => self.shot(Instant::now(), p, tall),
             Event::Glass(g) => {
@@ -2569,6 +2606,7 @@ impl App {
                 self.features.set(&json!({ "prayerAlerts": self.facts.alerts }));
                 self.dirty = true;
             }
+            Target::Boost => self.boost(),
             Target::Close => self.hide_card(),
             Target::Copy => {
                 let text = self.scene.card_text();

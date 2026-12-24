@@ -29,6 +29,16 @@ pub struct View {
     pub used: [Vec<String>; 2],
     /// the bars on their way: CPU, graphics card, memory, battery
     pub bars: [f32; 4],
+    pub boost: Boost,
+}
+/// The Memory card's button: its press on the way, or what it did, for a moment.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub enum Boost {
+    #[default]
+    Idle,
+    Busy,
+    /// the memory in use before it, 0..1, and what to say
+    Done { was: f32, said: String },
 }
 
 pub enum Told {

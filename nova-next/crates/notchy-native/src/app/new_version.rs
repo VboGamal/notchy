@@ -18,14 +18,6 @@ impl App {
         if self.trial.hidden { std::env::var("NOTCHY_UPDATE_FEED").ok() } else { Some(update::FEED.into()) }
     }
 
-    fn in_the_back(&self, work: impl FnOnce() -> News + Send + 'static) {
-        let (tx, window) = (self.tx.clone(), self.hwnd.0 as isize);
-        std::thread::spawn(move || {
-            let _ = tx.send(Event::Update(work()));
-            let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), WAKE, WPARAM(0), LPARAM(0)) };
-        });
-    }
-
     /// Each second: asks GitHub when it is time, and the user once the notch is free.
     pub(super) fn look_for_update(&mut self, now: Instant) {
         if !self.features.bool("updateCheck") {
@@ -35,11 +27,11 @@ impl App {
         if now >= self.update_at && !self.full && !self.updating {
             self.update_at = now + DAY;
             if let Some(feed) = self.feed() {
-                self.in_the_back(move || match update::check(&feed) {
+                self.in_the_back(move || Event::Update(match update::check(&feed) {
                     Ok(Some(r)) => News::Found(r),
                     Ok(None) => News::Got(None),
                     Err(()) => News::Unreached,
-                });
+                }));
             }
         }
         // a restart would end a recording, a timer or what the phone is sending
@@ -60,7 +52,7 @@ impl App {
         let (Some(r), Some(feed), true) = (self.update.clone(), self.feed(), yes) else { return };
         self.updating = true;
         self.toast(now, Toast { note: Note::Words, label: format!("Downloading Notchy {}", r.version), ..Default::default() }, 300_000);
-        self.in_the_back(move || News::Got(update::download(&feed, &r)));
+        self.in_the_back(move || Event::Update(News::Got(update::download(&feed, &r))));
     }
 
     pub(super) fn update_news(&mut self, now: Instant, n: News) {

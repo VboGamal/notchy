@@ -167,7 +167,7 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
     let usual = system::View { stats: stats(0.23, 0.61, 2.5e6, 1500.0, Some(42)), gpu: Some((0.12, 54.0)), bat: Some((76, true)), bright: Some(60), bars: [0.23, 0.12, 0.61, 0.76], ..Default::default() };
     for (name, sys) in [
         ("system", usual.clone()),
-        ("system-busy", system::View { stats: stats(0.95, 0.78, 45e6, 250e3, Some(180)), gpu: Some((0.99, 88.0)), bat: Some((76, false)), bright: Some(100), used: zoom(true, false), bars: [0.95, 0.99, 0.78, 0.76] }),
+        ("system-busy", system::View { stats: stats(0.95, 0.78, 45e6, 250e3, Some(180)), gpu: Some((0.99, 88.0)), bat: Some((76, false)), bright: Some(100), used: zoom(true, false), bars: [0.95, 0.99, 0.78, 0.76], ..Default::default() }),
         ("system-plain", system::View { stats: stats(0.05, 0.5, 20.0, 20.0, None), bat: Some((76, false)), used: [vec!["Zoom".into()], vec!["Camera".into()]], bars: [0.05, 0.0, 0.5, 0.76], ..Default::default() }),
     ] {
         let f = Facts { tab: 4, sys, ..none.clone() };

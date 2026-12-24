@@ -50,6 +50,8 @@ notch shows the time and a stop button, and is not in the video itself.
 - Other apps' notifications show on it, sized to the message.
 - Over a browser it becomes a thin line, and over a full-screen game or film it hides.
 - It can stand on the left or the right of the screen too.
+- **Boost**, in the System tab: the programs behind give their memory back to Windows (none is closed, and the
+  one in front is left alone), and files older than a day leave your temp folder. No administrator rights.
 
 | Keys | |
 |---|---|

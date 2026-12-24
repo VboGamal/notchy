@@ -376,7 +376,7 @@ impl Default for Touch {
         Self { hover: [0.0; TARGETS], press: [0.0; TARGETS] }
     }
 }
-pub const TARGETS: usize = 85;
+pub const TARGETS: usize = 86;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
     Tab(usize), // 0 Media .. 6 Clipboard, 7 Matches
@@ -406,6 +406,7 @@ pub enum Target {
     /// a device in the open list
     Device(usize),
     Bright,
+    Boost,
     /// the line a note is written in
     Write,
     /// a note or a clip, its button on the right, and the one that shows it whole
@@ -473,6 +474,7 @@ impl Target {
             Target::FormAdd => 74,
             Target::Table(i) => 76 + i.min(7),
             Target::Phone => 84,
+            Target::Boost => 85,
         }
     }
 }
@@ -763,7 +765,11 @@ impl Places {
             return timer_hit(kit, &self.presets, r, &f.timer, x, y);
         }
         if f.tab == 4 {
-            let (bx, by, w) = bright_line(Rect::new(self.art.x - 16.0, 0.0, OPEN.0, OPEN.1));
+            let r = Rect::new(self.art.x - 16.0, 0.0, OPEN.0, OPEN.1);
+            if boost_pill(r).has(x, y) {
+                return Some(Target::Boost);
+            }
+            let (bx, by, w) = bright_line(r);
             return (f.sys.bright.is_some() && Rect::new(bx, by - 9.0, w, 18.0).has(x, y)).then_some(Target::Bright);
         }
         if f.tab >= 5 {
@@ -993,6 +999,11 @@ fn score(m: &matches::Match) -> String {
 /// How high the System tab's two rows are.
 fn system_row(r: Rect) -> f32 {
     ((r.h - 108.0) / 2.0).max(0.0)
+}
+/// The button at the top of the Memory card.
+fn boost_pill(r: Rect) -> Rect {
+    let h = system_row(r);
+    Rect::new(r.x + 16.0 + 468.0 - 68.0, 62.0 + h + h.max(71.0) / 2.0 - 30.0, 56.0, 22.0)
 }
 fn bright_line(r: Rect) -> (f32, f32, f32) {
     (r.x + 47.0, 81.0 + 2.0 * system_row(r), 113.0)
@@ -2360,7 +2371,17 @@ impl Scene {
             let c = if temp >= 85.0 { BAD } else if temp >= 75.0 { FAIR } else { DIM };
             meter(x + w + 8.0, w, y, second, "GPU", percent(load), Some((format!("{}°C", temp.round()), c)))?;
         }
-        meter(x + 468.0 - w, w, y, second, "Memory", percent(ram), None)?;
+        let was = match &v.boost {
+            system::Boost::Done { was, .. } => Some((format!("was {}", percent(*was)), MINT)),
+            _ => None,
+        };
+        meter(x + 468.0 - w, w, y, second, "Memory", percent(ram), was)?;
+        let (p, f, ink) = (s.snap_rect(boost_pill(r)), font(12.0, 700), Rgba(6.0, 38.0, 27.0, 1.0));
+        let busy = v.boost == system::Boost::Busy;
+        s.fill(p, 11.0, if busy { MINT.alpha(0.55) } else { MINT })?;
+        s.fill(p, 11.0, white(0.25 * t.hover[Target::Boost.index()]))?;
+        let word = if busy { "..." } else { "Boost" };
+        s.text(kit, word, f, p.x + (p.w - kit.measure(word, f)) / 2.0, p.y + 11.0 - kit.line(f) / 2.0, 0.0, 1000.0, false, ink)?;
         for b in full_bars(s, r, v).into_iter().filter(|b| bars && b.w > 0.0) {
             s.fill(b, 3.0, MINT)?;
         }
@@ -2373,6 +2394,9 @@ impl Scene {
             slider(kit, s, line, b as f32 / 100.0, t.hover[Target::Bright.index()])?;
             self.to_right(kit, s, &format!("{b}%"), Font { tabular: true, ..font(13.0, 500) }, x + 194.0, line.1 - 8.79, 0.0, WHITE)?;
             at = x + 208.0;
+        }
+        if let system::Boost::Done { said, .. } = &v.boost {
+            return s.text(kit, said, font(13.0, 600), at, line.1 - 8.79, 0.0, x + 464.0 - at, false, MINT);
         }
         let [mic, cam] = &v.used;
         let who: Vec<String> = [("Camera", cam), ("Mic", mic)].iter().filter(|(_, u)| !u.is_empty()).map(|(n, u)| format!("{n}: {}", u.join(", "))).collect();

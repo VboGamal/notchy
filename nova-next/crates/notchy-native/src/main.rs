@@ -12,6 +12,7 @@ mod area;
 #[path = "../../nova-app/src/banners.rs"]
 mod banners;
 mod blur;
+mod boost;
 mod call;
 mod card;
 #[path = "../../nova-app/src/files.rs"]
