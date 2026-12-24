@@ -86,6 +86,7 @@ pub fn hide(dir: &Path) {
         saved.insert(app.clone(), get(&app).map_or(Value::Null, Value::from));
         changed = true;
     }
+    let _ = std::fs::create_dir_all(dir); // the earlier app's folder: not there on a new computer
     if changed && std::fs::write(saved_path(dir), serde_json::to_string_pretty(&Value::Object(saved.clone())).unwrap_or_default()).is_err() {
         return; // not saved: change nothing, or they could never be put back
     }
