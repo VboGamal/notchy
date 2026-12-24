@@ -8,10 +8,10 @@ document.addEventListener('DOMContentLoaded', () => {
   const gone = (e) => getComputedStyle(e).display === 'none';
   document.querySelectorAll('.page').forEach((p) => {
     p.classList.add('on');
-    p.querySelectorAll('.group').forEach((g) => [...g.querySelectorAll('.row, .chip')].every((r) => r.style.display === 'none') && hide(g));
+    p.querySelectorAll('.group').forEach((g) => g.querySelector('.row, .chip') && [...g.querySelectorAll('.row, .chip')].every((r) => r.style.display === 'none') && hide(g));
     const none = [...p.querySelectorAll('.group')].every((g) => g.style.display === 'none');
     p.classList.remove('on');
-    if (none || ['themes-page', 'widgets', 'plugins', 'support', 'more'].includes(p.id)) {
+    if (none || ['widgets', 'plugins', 'support', 'more'].includes(p.id)) {
       hide(p);
       hide(document.querySelector(`.side a[data-page="${p.id}"]`));
     }

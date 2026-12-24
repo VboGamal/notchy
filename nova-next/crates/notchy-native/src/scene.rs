@@ -4,7 +4,7 @@
 use windows::{core::Result, Win32::Graphics::Direct2D::ID2D1Bitmap};
 use windows_numerics::{Matrix3x2, Vector2};
 
-use crate::{blur, card, card::Card, paint::*, lists, prayer, sound, system, timer::{self, Phase}};
+use crate::{theme, blur, card, card::Card, paint::*, lists, prayer, sound, system, timer::{self, Phase}};
 
 pub const WIN_W: f32 = 640.0;
 pub const WIN_H: f32 = 360.0;
@@ -1077,6 +1077,10 @@ impl Scene {
     pub fn new() -> Scene {
         Scene { glass: None, glass_bmp: None, art: Art::default(), card: None, art_bmp: [None, None], pic: None, strip: None, aside: None }
     }
+    /// What belongs to a surface that is gone is made again.
+    pub fn renew(&mut self) {
+        (self.glass_bmp, self.art_bmp, self.aside) = (None, [None, None], None);
+    }
     pub fn set_glass(&mut self, g: Option<Vec<u8>>) {
         self.glass = g.map(|px| Pixels { w: blur::GLASS_W, h: blur::GLASS_H, px });
         self.glass_bmp = None;
@@ -1144,6 +1148,8 @@ impl Scene {
 
     /// The picture, or only what is in the box only of it.
     pub fn draw_in(&mut self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: &Touch, only: Option<Rect>) -> Result<()> {
+        let look = theme::now();
+        let fr = &Frame { r: look.as_ref().and_then(|t| t.radius).map_or(fr.r, |r| r.min(fr.r)), ..fr.clone() };
         // the island stands on a whole device pixel, and everything in it is placed from there
         let r = Rect { x: s.snap(fr.rect().x), ..fr.rect() };
         let sr = s.snap_rect(fr.rect());
@@ -1153,6 +1159,11 @@ impl Scene {
             None => s.begin(),
         }
         self.shadows(kit, s, sr, shape, fr)?;
+        if fr.pose == Pose::Low && !fr.is_line && look.is_some_and(|t| t.ears) {
+            for x in [sr.x + sr.w * 0.16, sr.x + sr.w * 0.84 - 16.0] {
+                s.icon(kit, &["M0 24 12 0 24 24Z"], Rect::new(x, sr.y - 9.0, 16.0, 11.0), None, Rgba(43.0, 43.0, 51.0, 1.0))?;
+            }
+        }
         if fr.is_line {
             s.fill(shape, fr.r, match &f.sys.used {
                 [_, cam] if !cam.is_empty() => GREEN,
@@ -1252,10 +1263,13 @@ impl Scene {
     }
 
     fn surface(&mut self, kit: &Kit, s: &Surface, r: Rect, shape: Rect, fr: &Frame) -> Result<()> {
+        let look = theme::now();
         // every coat has its own soft edge, as in the page: together they make the corners fuller
         s.fill(shape, fr.r, Rgba(20.0, 20.0, 26.0, 0.6))?;
         let tint = TINT_CLOSED.mix(TINT_OPEN.mix(TINT_CARD, fr.carded), fr.tint.clamp(0.0, 1.0));
-        if fr.solid {
+        if let Some(t) = look.as_ref().filter(|t| fr.solid || !t.glass) {
+            t.surface(s, shape, fr.r, r)?;
+        } else if fr.solid {
                 s.linear(shape, fr.r, r, 180.0, &[(0.0, Rgba(44.0, 53.0, 55.0, 1.0)), (1.0, Rgba(27.0, 32.0, 34.0, 1.0))])?;
             } else if let Some(g) = &self.glass {
                 if self.glass_bmp.is_none() {
@@ -1265,7 +1279,11 @@ impl Scene {
                 let at = s.at.get();
                 s.image_in(self.glass_bmp.as_ref().unwrap(), Rect::new(-at.0 as f32 / s.k, -at.1 as f32 / s.k, WIN_W, WIN_H), shape, fr.r)?;
             }
-        s.fill(shape, fr.r, tint)?;
+        match &look {
+            None => s.fill(shape, fr.r, tint)?,
+            Some(t) if t.glass && !fr.solid => s.fill(shape, fr.r, t.tint[0].mix(t.tint[1], fr.tint.clamp(0.0, 1.0)))?,
+            _ => {}
+        }
         if fr.glow > 0.0 {
             let light = |at: (f32, f32), size: (f32, f32), c: Rgba, end: f32| s.radial(shape, fr.r, (r.x + r.w * at.0, r.y + r.h * at.1), (r.w * size.0, r.h * size.1), &[(0.0, c), (end, c.alpha(0.0))], fr.glow);
             // the first in the page's list is on top
@@ -1280,30 +1298,47 @@ impl Scene {
                 }
             }
         }
+        if let Some(t) = &look {
+            t.deco(s, shape, fr.r, r)?;
+            if !t.light && !t.mono {
+                s.linear(shape, fr.r, r, 180.0, &[(0.0, white(0.06)), (0.45, white(0.0))])?;
+            }
+            return self.edge(kit, s, r, shape, fr, t.line_w, t.line, None);
+        }
         let (a, end) = if matches!(fr.look, Look::Open | Look::Card) { (0.16, 0.38) } else { (0.06, 0.45) };
         s.linear(shape, fr.r, r, 180.0, &[(0.0, white(a)), (end, white(0.0))])?;
-        if fr.edge > 0.0 {
-            let e = fr.edge;
+        let e = fr.edge;
+        self.edge(kit, s, r, shape, fr, e, white(0.22 * e), Some(white(0.55 * e)))
+    }
+
+    /// The line just inside the island's edge, `e` wide, and the light on its top.
+    #[allow(clippy::too_many_arguments)]
+    fn edge(&self, kit: &Kit, s: &Surface, r: Rect, shape: Rect, fr: &Frame, e: f32, line: Rgba, light: Option<Rgba>) -> Result<()> {
+        if e > 0.0 {
             let inner = Rect::new(r.x + e, r.y + e, r.w - 2.0 * e, r.h - 2.0 * e);
             // the top corners are square: the inner edge's top is drawn above the box and cut
             let open_in = match fr.pose {
                 Pose::Top => Rect::new(inner.x, shape.y, inner.w, inner.y + inner.h - shape.y),
                 p => p.body(inner),
             };
-            s.ring(kit, shape, fr.r, open_in, (fr.r - e).max(0.0), white(0.22 * e))?;
+            s.ring(kit, shape, fr.r, open_in, (fr.r - e).max(0.0), line)?;
             if fr.pose == Pose::Top {
-                s.fill(Rect::new(inner.x, r.y, inner.w, e), 0.0, white(0.22 * e))?;
-                s.fill(Rect::new(r.x, r.y, r.w, e), 0.0, white(0.55 * e))?;
+                s.fill(Rect::new(inner.x, r.y, inner.w, e), 0.0, line)?;
+                if let Some(c) = light {
+                    s.fill(Rect::new(r.x, r.y, r.w, e), 0.0, c)?;
+                }
             } else {
                 match fr.pose {
-                    Pose::Left => s.fill(Rect { x: r.x, w: e, ..inner }, 0.0, white(0.22 * e))?,
-                    Pose::Right => s.fill(Rect { x: r.x + r.w - e, w: e, ..inner }, 0.0, white(0.22 * e))?,
+                    Pose::Left => s.fill(Rect { x: r.x, w: e, ..inner }, 0.0, line)?,
+                    Pose::Right => s.fill(Rect { x: r.x + r.w - e, w: e, ..inner }, 0.0, line)?,
                     _ => {}
                 }
                 // the light on its top edge follows the round corners
-                s.push_box(Rect { h: r.h / 2.0, ..shape });
-                s.ring(kit, shape, fr.r, Rect { y: shape.y + e, ..shape }, fr.r, white(0.55 * e))?;
-                s.pop_box();
+                if let Some(c) = light {
+                    s.push_box(Rect { h: r.h / 2.0, ..shape });
+                    s.ring(kit, shape, fr.r, Rect { y: shape.y + e, ..shape }, fr.r, c)?;
+                    s.pop_box();
+                }
             }
         }
         Ok(())
@@ -1627,7 +1662,7 @@ impl Scene {
         };
         // the next prayer
         let card = s.snap_rect(Rect::new(left, 54.0, 190.0, 190.0));
-        let ends = [(0.0, Rgba(48.0, 180.0, 140.0, 0.30)), (0.7, GOLD.alpha(0.10)), (1.0, white(0.04))];
+        let ends = [(0.0, Rgba(48.0, 180.0, 140.0, 0.30)), (0.7, GOLD.alpha(0.10)), (1.0, white(0.04))].map(|(at, c)| (at, theme::paint(c)));
         // the browser mixes colours with their opacity in them: near enough in small steps
         let stops: Vec<_> = ends.windows(2).flat_map(|e| (0..8).map(move |i| (e[0].0 + (e[1].0 - e[0].0) * i as f32 / 8.0, e[0].1.mix(e[1].1, i as f32 / 8.0)))).chain([ends[2]]).collect();
         s.linear(card, 16.0, card, 160.0, &stops)?;
@@ -1681,7 +1716,12 @@ impl Scene {
             }
             self.to_right(kit, s, &row.name, f, b.x + 118.0, b.y + 15.0 - kit.line(f) / 2.0, 0.0, name)?;            s.text(kit, &row.time, digits(13.0, 400), b.x + 10.0, b.y + 15.0 - kit.line(font(13.0, 400)) / 2.0, 0.0, 1000.0, false, time)?;
         }
-        self.to_right(kit, s, &v.foot, font(11.5, 400), right - 10.0, top + lines * 36.0 + 2.0, 0.0, DIM)
+        // a theme's wide letters are cut before the card
+        let (small, y, room) = (font(11.5, 400), top + lines * 36.0 + 2.0, right - 10.0 - (card.x + card.w + 10.0));
+        if kit.measure(&v.foot, small) > room {
+            return s.text(kit, &v.foot, small, right - 10.0 - room, y, 0.0, room, false, DIM);
+        }
+        self.to_right(kit, s, &v.foot, small, right - 10.0, y, 0.0, DIM)
     }
 
     #[allow(clippy::too_many_arguments)]

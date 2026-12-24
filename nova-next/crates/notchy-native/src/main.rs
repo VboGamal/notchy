@@ -24,6 +24,7 @@ mod sound;
 mod startup;
 mod system;
 mod text;
+mod theme;
 mod timer;
 mod tray;
 

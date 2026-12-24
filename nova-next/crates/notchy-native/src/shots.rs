@@ -218,14 +218,14 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
     // lower on the screen, and on its sides
     let low = |f: Frame| Frame { pose: Pose::Low, ..f };
     let side = |pose, f: Frame| Frame { pose, ..f };
-    let day = Facts { side: Side { day: "23 Wed".into(), sky: Some(system::sky(1, false)), load: Some((0.12, 0.57)), next: Some(("الفجر".into(), "7:36".into())) }, ..none.clone() };
+    let beside = Facts { side: Side { day: "23 Wed".into(), sky: Some(system::sky(1, false)), load: Some((0.12, 0.57)), next: Some(("الفجر".into(), "7:36".into())) }, ..none.clone() };
     let bare = Facts { artist: "The Weeknd".into(), playing: true, has: true, ..none.clone() };
     let said = |note, value: &str, level| Facts { toast: Toast { note, value: value.into(), level, ..Default::default() }, vol: 0.4, ..bare.clone() };
     states.extend([
         ("float-idle", low(Frame { info: Layer::IN, ..still(IDLE) }), none.clone(), true),
         ("float-open", low(opened(1.0)), bare.clone(), true),
-        ("side-idle", side(Pose::Left, Frame { info: Layer::IN, ..still(SIDE_IDLE) }), day.clone(), true),
-        ("side-idle-right", side(Pose::Right, Frame { info: Layer::IN, ..still(SIDE_IDLE) }), day, true),
+        ("side-idle", side(Pose::Left, Frame { info: Layer::IN, ..still(SIDE_IDLE) }), beside.clone(), true),
+        ("side-idle-right", side(Pose::Right, Frame { info: Layer::IN, ..still(SIDE_IDLE) }), beside, true),
         ("side-compact", side(Pose::Right, Frame { compact: Layer::IN, ..still(SIDE_COMPACT) }), bare.clone(), true),
         ("side-open", side(Pose::Right, opened(1.0)), bare.clone(), true),
         ("side-vol", side(Pose::Right, Frame { toast: Layer::IN, ..still(SIDE_TOAST) }), said(Note::Volume, "40%", 0.4), true),
@@ -294,6 +294,25 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
     let at = std::time::Instant::now();
     scene.bars(&s, &fr, &f([0.3, 0.2, 0.6, 0.5]));
     println!("the bars alone: {:.2} ms, at most {} off", at.elapsed().as_secs_f32() * 1000.0, whole.iter().zip(s.pixels()).map(|(a, b)| a.abs_diff(*b)).max().unwrap());
+    // the other looks: open, closed, with a song, and floating
+    s.at.set((0, 0));
+    for name in nova_core::features::THEMES.iter().skip(1) {
+        crate::theme::set(name);
+        let kit = Kit::new(K)?;
+        let s = Surface::new(&kit, s.w, s.h, K)?;
+        let bare = Facts { artist: "The Weeknd".into(), playing: true, has: true, title: "Blinding Lights".into(), dur: 200.0, pos: 83.0, ..none.clone() };
+        let y = day("العصر", "2:13:00", "اليوم 2:43 PM", 3);
+        for (what, fr, f) in [("open", opened(1.0), bare.clone()), ("idle", Frame { info: Layer::IN, pose: Pose::Low, ..still(IDLE) }, none.clone()), ("prayer", Frame { tabs: tab_looks(1), thumb: Places::new(&kit, r, &Facts { tab: 1, ..none.clone() }, &tab_looks(1)).thumb(1), ..opened(0.0) }, Facts { tab: 1, prayer: Some(y), ..none.clone() })] {
+            let mut scene = Scene::new();
+            scene.set_glass(Some(glass.clone()));
+            scene.set_art(art.clone());
+            s.at.set((0, if fr.pose == Pose::Low { 12 } else { 0 }));
+            scene.draw(&kit, &s, &fr, &f, &Touch::default())?;
+            kit.write_png(&format!("{out}/theme-{name}-{what}.png"), &Pixels { w: s.w as usize, h: s.h as usize, px: s.pixels().to_vec() })?;
+        }
+    }
+    crate::theme::set("liquid");
+    s.at.set((0, 0));
     speed(&kit, &s, &glass, &art)
 }
 

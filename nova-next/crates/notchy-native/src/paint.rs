@@ -20,12 +20,12 @@ use windows::{
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::{
-    blur,
+    blur, theme,
     text::{self, Mask, TextKey},
 };
 
 /// r, g, b (0..255), a (0..1)
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Rgba(pub f32, pub f32, pub f32, pub f32);
 
 impl Rgba {
@@ -119,6 +119,8 @@ pub struct Kit {
     formats: RefCell<HashMap<(u32, i32, bool), (IDWriteTextFormat, f32, f32)>>,
     icons: RefCell<HashMap<(usize, usize), ID2D1PathGeometry>>,
     tabular: IDWriteTypography,
+    /// a theme writes everything in Consolas
+    mono: bool,
     quran: std::cell::OnceCell<(IDWriteFontCollection, windows::core::HSTRING)>,
 }
 
@@ -134,14 +136,14 @@ impl Kit {
             let round = d2d.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, dashCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 10.0, ..Default::default() }, None)?;
             let tabular = dw.CreateTypography()?;
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
-            Ok(Kit { k, d2d, dw, wic, round, masks: Default::default(), shadows: Default::default(), formats: Default::default(), icons: Default::default(), tabular, quran: Default::default() })
+            Ok(Kit { k, d2d, dw, wic, round, masks: Default::default(), shadows: Default::default(), formats: Default::default(), icons: Default::default(), tabular, mono: theme::now().is_some_and(|t| t.mono), quran: Default::default() })
         }
     }
 
     /// The format of a size and weight, and the browser's ascent and descent for it (whole device px).
     fn format(&self, f: Font) -> Result<(IDWriteTextFormat, f32, f32)> {
         let key = (f.size.to_bits(), f.weight, f.mono);
-        let family = if f.mono { w!("Consolas") } else { FAMILY };
+        let family = if f.mono || self.mono { w!("Consolas") } else { FAMILY };
         if let Some(x) = self.formats.borrow().get(&key) {
             return Ok(x.clone());
         }
@@ -491,7 +493,7 @@ impl Surface {
 
     /// A small rounded box painted without Direct2D, 4 x 4 samples a pixel (between end() and begin()).
     pub fn pill(&self, r: Rect, (rx, ry): (f32, f32), c: Rgba) {
-        let (k, at) = (self.k, self.at.get());
+        let (k, at, c) = (self.k, self.at.get(), theme::paint(c));
         let r = Rect { x: r.x + at.0 as f32 / k, y: r.y + at.1 as f32 / k, ..r };
         let (x0, y0) = ((r.x * k) as i32, (r.y * k) as i32);
         let (x1, y1) = ((((r.x + r.w) * k).ceil() as i32).min(self.w), (((r.y + r.h) * k).ceil() as i32).min(self.h));
@@ -546,7 +548,7 @@ impl Surface {
     }
 
     fn brush(&self, c: Rgba) -> Result<ID2D1SolidColorBrush> {
-        unsafe { self.rt.CreateSolidColorBrush(&c.d2d(), None) }
+        unsafe { self.rt.CreateSolidColorBrush(&theme::paint(c).d2d(), None) }
     }
 
     pub fn fill(&self, r: Rect, radius: f32, c: Rgba) -> Result<()> {
@@ -596,7 +598,7 @@ impl Surface {
     }
 
     fn stops(&self, stops: &[(f32, Rgba)]) -> Result<ID2D1GradientStopCollection> {
-        let s: Vec<_> = stops.iter().map(|(p, c)| D2D1_GRADIENT_STOP { position: *p, color: c.d2d() }).collect();
+        let s: Vec<_> = stops.iter().map(|(p, c)| D2D1_GRADIENT_STOP { position: *p, color: theme::paint(*c).d2d() }).collect();
         unsafe { self.rt.CreateGradientStopCollection(&s, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) }
     }
 

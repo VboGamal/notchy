@@ -346,6 +346,15 @@ async function places() {
   await js(`showToast('prayer', 'حان الآن موعد صلاة العشاء', '6:24 PM', 0, 30000)`); await shot('side-prayer');
   await fresh(); await at('left'); await js(`setTimer(120); Object.assign(state.timer, { remaining: 5400, endAt: Date.now() + 5400000, running: true }); drawTimer(); render();`); await shot('side-timer');
 }
+if (only === 'themes') {
+  await fresh();
+  await js(`window.__art = ${ART}; void 0`); await js(song({})); await js(`fire('onHover', true)`);
+  for (const theme of ['original', 'bakka', 'outline', 'midnight', 'forest', 'snow', 'cat', 'galaxy', 'aurora', 'ocean', 'nody', 'lava', 'retro', 'madar']) {
+    await js(`applyFeatures({ ...state.features, theme: '${theme}' })`); await shot('theme-' + theme);
+  }
+  ws.close(); edge.kill(); server.close();
+  process.exit(0);
+}
 if (only === 'places') {
   await places();
   ws.close(); edge.kill(); server.close();

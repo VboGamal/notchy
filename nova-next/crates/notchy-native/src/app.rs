@@ -20,7 +20,7 @@ use windows::{
     },
 };
 
-use crate::{banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, mini, motion::*, paint::*, prayer, prayer::Prayer, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
+use crate::{theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, mini, motion::*, paint::*, prayer, prayer::Prayer, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
 
 mod alerts;
 mod month;
@@ -638,11 +638,12 @@ pub fn run(trial: Trial) -> Result<()> {
         }
 
         let place = Place::load(&own_folder(&trial));
+        let features = Features::load(Store::new(own_folder(&trial)));
+        theme::set(features.get()["theme"].as_str().unwrap_or("liquid"));
         let kit = Kit::new(place.k)?;
         let s = Surface::new(&kit, place.size().0, place.size().1, place.k)?;
         let now = Instant::now();
         let dir = own_folder(&trial);
-        let features = Features::load(Store::new(dir.clone()));
         prayer::H24.store(features.bool("clock24"), std::sync::atomic::Ordering::Relaxed);
         let facts = Facts { time: clock(), temp: temperature(&dir), alerts: features.bool("prayerAlerts"), ..Default::default() };
         let mut app = App {
@@ -817,6 +818,13 @@ impl App {
         *self.ctx.features.lock().unwrap() = self.features.get();
         self.dots.store(self.features.bool("privacyDots"), std::sync::atomic::Ordering::Relaxed);
         self.facts.alerts = self.features.bool("prayerAlerts");
+        theme::set(self.features.get()["theme"].as_str().unwrap_or("liquid"));
+        // its font is the kit's, and what was made with the old kit goes with it
+        let (k, (w, h)) = (self.place.k, self.place.size());
+        if let Ok((kit, s)) = Kit::new(k).and_then(|kit| Surface::new(&kit, w, h, k).map(|s| (kit, s))) {
+            (self.kit, self.s, self.glass_at, self.shown) = (kit, s, None, false);
+            self.scene.renew();
+        }
         prayer::H24.store(self.features.bool("clock24"), std::sync::atomic::Ordering::Relaxed);
         self.facts.time = clock();
         // the place too: saved by that process, told to this one's weather
@@ -878,7 +886,7 @@ impl App {
         }
         if ms >= self.remind_at && self.card.is_none() && self.features.bool("reminders") && !self.timer.focusing() && !self.quiet() && self.shown && self.mode < Mode::Toast {
             // the glass first, so the card doesn't come up without it
-            if self.recording || self.glass_at.is_some_and(|t| !self.glass_asked && now - t < Duration::from_millis(1500)) {
+            if self.solid() || self.glass_at.is_some_and(|t| !self.glass_asked && now - t < Duration::from_millis(1500)) {
                 self.show_card(now)?;
             } else if !self.glass_asked {
                 self.ask_glass(now);
@@ -1421,7 +1429,7 @@ impl App {
                         self.front_glass = g;
                         self.fade = 0;
                         self.scene.set_glass(Some(self.front_glass.clone()));
-                        self.dirty |= self.mode >= Mode::Peek;
+                        self.dirty |= self.mode >= Mode::Peek || theme::now().is_some();
                     } else {
                         self.next_glass = g;
                         // the page's ten steps at 240 Hz are 42 ms: as long in three
@@ -1454,7 +1462,7 @@ impl App {
             if !first && self.song.has && !self.song.title.is_empty() && !self.song.front && self.features.bool("trackPeek") {
                 // it comes with its glass
                 self.peek_until = Some(now + Duration::from_millis(3200));
-                if !self.glass_asked && !self.recording {
+                if !self.glass_asked && !self.solid() {
                     self.ask_glass(now);
                 }
             }
@@ -1628,7 +1636,9 @@ impl App {
         let over = if self.active && self.mode >= Mode::Card { self.hit(x, y) } else { None };
         self.set_over(now, over);
         // the glass is taken as the cursor arrives, so it is ready when the island opens
-        if (self.mode >= Mode::Peek || self.inside.is_some()) && !self.recording && !self.glass_asked && self.glass_at.is_none_or(|t| now - t >= GLASS_EVERY) {
+        // (closed, only another theme lets it through: less often)
+        let seen = self.mode >= Mode::Peek || self.inside.is_some();
+        if (seen || (theme::now().is_some() && !self.is_line())) && !self.solid() && !self.glass_asked && self.glass_at.is_none_or(|t| now - t >= if seen { GLASS_EVERY } else { 3 * GLASS_EVERY }) {
             self.ask_glass(now);
         }
     }
@@ -2246,6 +2256,11 @@ impl App {
     }
 
     // ---- the shape ----
+    /// No glass: a screen recorder runs, or the theme has none.
+    fn solid(&self) -> bool {
+        self.recording || theme::now().is_some_and(|t| !t.glass)
+    }
+
     fn is_line(&self) -> bool {
         self.line && self.mode < Mode::Toast
     }
@@ -2262,7 +2277,7 @@ impl App {
             Mode::Open
         } else if toast {
             Mode::Toast
-        } else if self.peek_until.is_some() && !self.song.front && (self.recording || !self.glass_asked) {
+        } else if self.peek_until.is_some() && !self.song.front && (self.solid() || !self.glass_asked) {
             Mode::Peek
         } else if timing || (self.song.has && self.song.playing && !self.song.front && self.features.bool("mediaPill")) {
             Mode::Compact
