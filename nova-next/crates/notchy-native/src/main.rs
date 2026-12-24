@@ -51,6 +51,14 @@ fn main() {
         Some("--shots") => shots::run(&args[2], &args[3]).expect("shots"),
         Some("--settings") => settings::run(args[2].parse().expect("a window"), args[3].clone().into()).expect("settings"),
         Some("--mini") => mini::run(&args[2], args[3].parse().unwrap_or(0.0), &args[4], args[5].clone().into()).expect("the mini player"),
-        a => app::run(app::Trial { hidden: a == Some("--hidden"), film: args.get(2).cloned() }).expect("the island"),
+        a => {
+            app::run(app::Trial { hidden: a == Some("--hidden"), film: args.get(2).cloned() }).expect("the island");
+            // all is saved and put back by now; at once, because what the desktop's widgets drew with
+            // (a thread's own, freed while Windows takes the DLLs down) made a normal exit crash
+            unsafe {
+                use windows::Win32::System::Threading::*;
+                let _ = TerminateProcess(GetCurrentProcess(), 0);
+            }
+        }
     }
 }

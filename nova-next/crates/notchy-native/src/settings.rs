@@ -59,6 +59,8 @@ impl Settings {
         match channel {
             "features-get" => return Some(self.features.get()),
             "features-set" => {
+                // the island writes there too (the bell on its Prayer tab): never over what it changed
+                self.features = Features::load(Store::new(self.dir.clone()));
                 if self.features.set(&arg) {
                     self.changed();
                 }

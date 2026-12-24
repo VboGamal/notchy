@@ -41,6 +41,12 @@ pub fn add(hwnd: HWND, dir: &std::path::Path) {
     }
 }
 
+/// What Windows tells every window when its taskbar starts (again).
+pub fn started() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
+}
+
 pub fn remove(hwnd: HWND) {
     unsafe {
         let _ = Shell_NotifyIconW(NIM_DELETE, &icon_data(hwnd));

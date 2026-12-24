@@ -38,6 +38,8 @@ const WAKE: u32 = WM_APP; // something is waiting in the channel
 const MOVED: u32 = WM_APP + 1; // the displays changed
 const PICKED: u32 = WM_APP + 3; // a day in the calendar, year << 16 | month << 8 | day
 const MENU: u32 = WM_APP + 6; // the icon by the clock was pressed
+const WOKE: u32 = WM_APP + 7; // the computer is back from sleep
+const TASKBAR: u32 = WM_APP + 8; // Windows' taskbar started again, without the icon
 const TRY: u32 = WM_APP + 2; // hidden runs only: 1 a card now, 2 a prayer's alert now, 3 to 9 a tab, 10 the timer ends in lParam ms, 11 the microphone, 12 the volume, 13 made-up apps, 14 the microphone (1) and camera (2) in use, 15 the graphics card at lParam °C, 16 five made-up copies, 17 a notification (long when lParam is 1), 18 song lParam plays, 19 the internet goes (0) or is back (1), 20 the keyboard is lParam, 21 a copied address (0), sum (1), colour (2)
 
 enum Event {
@@ -504,6 +506,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let _ = PostMessageW(Some(h), MOVED, WPARAM(0), LPARAM(0));
             LRESULT(0)
         }
+        WM_POWERBROADCAST if wp.0 as u32 == PBT_APMRESUMEAUTOMATIC => {
+            let _ = PostMessageW(Some(h), WOKE, WPARAM(0), LPARAM(0));
+            LRESULT(1)
+        }
+        m if m == tray::started() => {
+            let _ = PostMessageW(Some(h), TASKBAR, WPARAM(0), LPARAM(0));
+            LRESULT(0)
+        }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_NOTIFY => {
             if let Some(day) = month::picked(lp) {
@@ -588,6 +598,10 @@ pub fn run(trial: Trial) -> Result<()> {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _one = CreateMutexW(None, true, w!("NotchyNative.one"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS && !trial.hidden {
+            // opened again: the one that runs shows itself, if it was hidden from its menu
+            if let Ok(h) = FindWindowW(w!("NotchyNative"), w!("Notchy native")) {
+                let _ = PostMessageW(Some(h), settings::TELL, WPARAM(2), LPARAM(0));
+            }
             return Ok(());
         }
         let inst = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -840,6 +854,19 @@ impl App {
         }
     }
 
+    /// Back from sleep, or the internet is back: the weather and the prayer times at once, after a
+    /// moment for the Wi-Fi.
+    pub(super) fn catch_up(&self) {
+        let (weather, times) = (self.weather.clone(), self.times_file.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(5));
+            weather.refresh_now();
+            if let Some(t) = times {
+                t.retry();
+            }
+        });
+    }
+
     /// Settings changed something.
     fn settle(&mut self, now: Instant) {
         self.features = Features::load(Store::new(self.dir.clone()));
@@ -942,6 +969,10 @@ impl App {
         }
         self.hear(now);
         self.meet(now, ms);
+        // apps that sent their first notification since: their pop-ups off too
+        if (ms / 60e3) as u64 != (first / 60e3) as u64 && self.features.bool("appNotify") {
+            self.pop_ups(true);
+        }
         if ms >= self.remind_at && self.card.is_none() && self.features.bool("reminders") && !self.timer.focusing() && !self.quiet() && self.shown && self.mode < Mode::Toast {
             // the glass first, so the card doesn't come up without it
             if self.solid() || self.glass_at.is_some_and(|t| !self.glass_asked && now - t < Duration::from_millis(1500)) {
@@ -957,7 +988,7 @@ impl App {
     fn call_to_prayer(&mut self, now: Instant, name: &str, at: String) {
         let t = Toast { note: Note::Prayer, stays: true, label: format!("حان الآن موعد صلاة {name}"), value: at, ..Default::default() };
         let file = if self.features.bool("adhanSound") { call::file(name == "الفجر") } else { None };
-        self.adhan = file.map(|f| (call::play(&f, self.trial.hidden), t.clone()));
+        self.adhan = file.map(|f| (call::play(&f, self.trial.hidden && std::env::var_os("NT_LOUD").is_none()), t.clone()));
         self.toast(now, t, 9000);
     }
     /// While the adhan plays its alert stays, and comes back after another one: a click on it is what
@@ -2020,6 +2051,8 @@ impl App {
                 self.rescale()?;
             }
             MENU => self.menu(),
+            WOKE => self.catch_up(),
+            TASKBAR if !self.trial.hidden => tray::add(self.hwnd, &self.dir),
             _ => {}
         }
         Ok(())

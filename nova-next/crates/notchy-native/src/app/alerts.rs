@@ -208,6 +208,8 @@ impl App {
         match what {
             "network" => self.network(now, v),
             "app-notify" => self.notified(now, v),
+            // the place was found, or found better
+            "prayer" => self.load_prayer(),
             "calendar" => self.meetings = Meetings::new(v, &mut self.meetings),
             "mini" => {
                 self.popping = false;
@@ -242,10 +244,16 @@ impl App {
     fn network(&mut self, now: Instant, v: &Value) {
         let p = &v["prev"];
         // the first reading is no news
-        if p["internet"].is_null() || !self.features.bool("netToasts") {
+        if p["internet"].is_null() {
             return;
         }
         let (had, has) = (p["internet"] == true, v["internet"] == true);
+        if !had && has && !self.trial.hidden {
+            self.catch_up();
+        }
+        if !self.features.bool("netToasts") {
+            return;
+        }
         let (note, label, value, ms) = if had && !has {
             self.heard.down = Some(now);
             (Note::NetOff, if v["link"] == "none" { "No connection" } else { "Internet lost" }, String::new(), 4500)
@@ -280,7 +288,6 @@ impl App {
     }
 
     /// Another app's notification; one that comes while the user focuses waits for the end.
-    /// shortcut: Windows' own pop-up shows too (the current Notchy turns those off, a Windows setting), until this is the main version
     fn notified(&mut self, now: Instant, v: &Value) {
         let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
         let head = if s("title").is_empty() { s("app") } else { s("title") };
