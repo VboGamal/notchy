@@ -70,7 +70,7 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
     let looks = tab_looks(2);
     let at = |min: f32, left: f32, running: bool, phase: Option<Phase>| timer::View { total: min * 60.0, left, part: if min > 0.0 { left / (min * 60.0) } else { 0.0 }, running, phase, chips: timer::chips(&[], timer::days(2026, 12, 23)), ..Default::default() };
     let chip = |name: &str, big: &str, after, own| Chip { name: name.into(), big: big.into(), after, own, ..Default::default() };
-    let mut views = [
+    let mut views = vec![
         ("timer-empty", at(0.0, 0.0, false, None)),
         ("timer-ready", at(25.0, 1500.0, false, None)),
         ("timer-running", at(10.0, 437.0, true, None)),
@@ -81,6 +81,9 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
         ("timer-countdowns", at(0.0, 0.0, false, None)),
     ];
     views[7].1.chips = vec![chip("Ramadan", "47", " days", None), chip("امتحان الفيزياء", "Tomorrow", "", Some(0)), chip("A trip with a long name", "23", " days", Some(1)), chip("Exam", "68", " days", Some(2))];
+    let form = |name: &str, date| timer::Form { open: true, name: lists::Field { text: name.into(), ..Default::default() }, date, ..Default::default() };
+    views.push(("timer-form", timer::View { form: form("", [0; 3]), ..at(0.0, 0.0, false, None) }));
+    views.push(("timer-form-filled", timer::View { form: form("Exam", [1, 15, 2027]), ..at(0.0, 0.0, false, None) }));
     for (name, timer) in views {
         let f = Facts { tab: 2, timer, ..none.clone() };
         states.push((name, Frame { tabs: looks, thumb: Places::new(&kit, r, &f, &looks).thumb(2), ..opened(0.0) }, f, true));

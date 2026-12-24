@@ -23,6 +23,7 @@ use windows::{
 use crate::{blur, card, card::Card, grab, lists::{self, Key, Lists}, motion::*, paint::*, prayer, prayer::Prayer, scene::*, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}};
 
 mod alerts;
+mod month;
 use alerts::*;
 
 const HOVER_INTENT: Duration = Duration::from_millis(280);
@@ -34,6 +35,7 @@ const TAB_BAND: f32 = 56.0;
 const WAVE_STEP: Duration = Duration::from_millis(16);
 const WAKE: u32 = WM_APP; // something is waiting in the channel
 const MOVED: u32 = WM_APP + 1; // the displays changed
+const PICKED: u32 = WM_APP + 3; // a day in the calendar, year << 16 | month << 8 | day
 const TRY: u32 = WM_APP + 2; // hidden runs only: 1 a card now, 2 a prayer's alert now, 3 to 9 a tab, 10 the timer ends in lParam ms, 11 the microphone, 12 the volume, 13 made-up apps, 14 the microphone (1) and camera (2) in use, 15 the graphics card at lParam °C, 16 five made-up copies, 17 a notification (long when lParam is 1), 18 song lParam plays, 19 the internet goes (0) or is back (1), 20 the keyboard is lParam, 21 a copied address (0), sum (1), colour (2)
 
 enum Event {
@@ -85,6 +87,7 @@ const BARS_EVERY: Duration = Duration::from_millis(33);
 const HOT: f32 = 85.0; // °C
 const BLINK: Duration = Duration::from_millis(530);
 const NOTE_LENGTH: usize = 500;
+const DAY_LENGTH: usize = 30;
 const HOT_AGAIN: Duration = Duration::from_secs(600);
 
 /// How far the island is shaken aside after `t` seconds: twice .45s, eased between each stop.
@@ -313,6 +316,8 @@ struct App {
     /// when the caret last came or went
     blinked: Instant,
     half: u16,
+    /// the date field's calendar
+    month: Option<month::Month>,
     /// Ctrl+Alt+N opened the island: it closes with the note
     noting: bool,
     /// the window that had the keyboard before the island took it
@@ -406,6 +411,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_NOTIFY => {
+            if let Some(day) = month::picked(lp) {
+                let _ = PostMessageW(Some(h), PICKED, WPARAM(day), LPARAM(0));
+            }
+            LRESULT(0)
+        }
         WM_DESTROY => {
             PostQuitMessage(0);
             LRESULT(0)
@@ -549,7 +560,7 @@ pub fn run(trial: Trial) -> Result<()> {
         let mut app = App {
             hwnd, trial, times: Vec::new(), sent: Vec::new(), place, kit, s, scene: Scene::new(), m: Moves::new(), tx, system, glass, sound, sound_at: now, vol_due: None, app_due: None, vol_sent: now, slide: None,
             seen, seen_now: (false, true), bright_due: None, bright_sent: now, bright_until: now, hot_at: None,
-            lists: Lists::load(Store::new(dir.clone()), Store::new(theirs())), copies: None, blinked: now, half: 0, noting: false, keys_from: 0,
+            lists: Lists::load(Store::new(dir.clone()), Store::new(theirs())), copies: None, blinked: now, half: 0, month: None, noting: false, keys_from: 0,
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None,
@@ -581,6 +592,8 @@ impl App {
                 }
                 if msg.hwnd == self.hwnd {
                     self.input(&msg)?;
+                } else if msg.message == WM_KEYDOWN && msg.wParam.0 == VK_ESCAPE.0 as usize && self.month.as_ref().is_some_and(|m| m.0 == msg.hwnd) {
+                    self.close_month();
                 }
                 unsafe {
                     let _ = TranslateMessage(&msg);
@@ -916,7 +929,12 @@ impl App {
     fn key(&mut self, now: Instant, vk: VIRTUAL_KEY) {
         let held = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
         let (ctrl, shift) = (held(VK_CONTROL) && !held(VK_MENU), held(VK_SHIFT));
-        let f = &mut self.facts.lists.write;
+        let form = self.facts.tab == 2;
+        if form && self.form_key(now, vk, shift) {
+            (self.facts.lists.caret, self.blinked, self.dirty) = (true, now, true);
+            return;
+        }
+        let (f, most) = if form { (&mut self.facts.timer.form.name, DAY_LENGTH) } else { (&mut self.facts.lists.write, NOTE_LENGTH) };
         let back = rtl(&f.text);
         match vk {
             VK_LEFT => f.key(if back { Key::Right } else { Key::Left }, shift),
@@ -926,11 +944,11 @@ impl App {
             VK_BACK => f.key(Key::Back, false),
             VK_DELETE => f.key(Key::Delete, false),
             VK_A if ctrl => f.all(),
-            VK_V if ctrl => f.insert(&nova_sys::clip::read_text(), NOTE_LENGTH),
+            VK_V if ctrl => f.insert(&nova_sys::clip::read_text(), most),
             VK_C | VK_X if ctrl && !f.selected().is_empty() => {
                 let text = f.text[f.selected()].to_string();
                 if vk == VK_X {
-                    f.insert("", NOTE_LENGTH);
+                    f.insert("", most);
                 }
                 self.put_copy(&text);
             }
@@ -950,6 +968,57 @@ impl App {
             _ => return,
         }
         (self.facts.lists.caret, self.blinked, self.dirty) = (true, now, true);
+    }
+
+    /// A key the new day's form takes itself: all but the writing of its name.
+    /// shortcut: Tab goes round the name and the date, not to Add (Enter adds), as long as no other button takes keys
+    fn form_key(&mut self, now: Instant, vk: VIRTUAL_KEY, shift: bool) -> bool {
+        let f = &mut self.facts.timer.form;
+        match vk {
+            VK_ESCAPE => {
+                *f = Default::default();
+                self.type_here(now, false);
+            }
+            VK_RETURN => self.add_day(now),
+            VK_TAB => f.go((f.at + if shift { 3 } else { 1 }) % 4),
+            _ if f.at == 0 => return false,
+            VK_LEFT => f.go((f.at - 1).max(1)),
+            VK_RIGHT => f.go(f.at + 1),
+            VK_UP | VK_DOWN => f.step(vk == VK_UP, unsafe { GetLocalTime() }.wYear as u32),
+            VK_BACK | VK_DELETE => f.clear(),
+            _ => {}
+        }
+        true
+    }
+    fn add_day(&mut self, now: Instant) {
+        let Some(day) = self.facts.timer.form.day() else { return };
+        self.days.push(day);
+        self.days.sort_by(|a, b| a.1.cmp(&b.1));
+        timer::save(&self.dir, &self.days);
+        self.facts.timer.form = Default::default();
+        self.type_here(now, false);
+        self.show_times();
+        self.dirty = true;
+    }
+    fn open_month(&mut self) {
+        if self.month.is_some() {
+            return self.close_month();
+        }
+        let ((x, y), k) = (form_month(Rect::new((WIN_W - OPEN.0) / 2.0, 0.0, OPEN.0, OPEN.1)), self.place.k);
+        if !self.trial.hidden {
+            let mut p = POINT { x: (x * k) as i32, y: (y * k) as i32 };
+            let _ = unsafe { ClientToScreen(self.hwnd, &mut p) };
+            self.month = month::Month::open(self.hwnd, (p.x, p.y), k, self.facts.timer.form.date);
+        }
+    }
+    /// The keys go back to the form.
+    fn close_month(&mut self) {
+        if self.month.take().is_some() && self.facts.lists.typing {
+            unsafe {
+                let _ = SetForegroundWindow(self.hwnd);
+                let _ = SetFocus(Some(self.hwnd));
+            }
+        }
     }
 
     fn open_clip(&mut self, i: usize) {
@@ -1295,7 +1364,7 @@ impl App {
     /// Another app came to the front: a full-screen viewer can take the topmost place (island.rs).
     fn keep_on_top(&mut self) {
         let fg = unsafe { GetForegroundWindow() }.0 as isize;
-        if std::mem::replace(&mut self.front, fg) != fg && self.shown && !self.trial.hidden {
+        if std::mem::replace(&mut self.front, fg) != fg && self.shown && !self.trial.hidden && self.month.is_none() {
             unsafe {
                 let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
             }
@@ -1325,8 +1394,10 @@ impl App {
         }
         let (x, y) = self.cursor();
         // another window took the keyboard
-        if self.facts.lists.typing && !self.trial.hidden && unsafe { GetForegroundWindow() } != self.hwnd {
+        let front = unsafe { GetForegroundWindow() };
+        if self.facts.lists.typing && !self.trial.hidden && front != self.hwnd && self.month.as_ref().is_none_or(|m| m.0 != front) {
             self.type_here(now, false);
+            self.month = None;
         }
         let r = self.island(now);
         let (fx, fy) = ((r.x - x).max(x - r.x - r.w).max(0.0), (r.y - y).max(y - r.y - r.h).max(0.0));
@@ -1356,7 +1427,7 @@ impl App {
         let r = Rect::new((WIN_W - OPEN.0) / 2.0, 0.0, OPEN.0, OPEN.1);
         match self.mode {
             Mode::Card => Scene::card_hit(x, y),
-            Mode::Open => Places::new(&self.kit, r, &self.facts, &tab_looks(self.facts.tab)).hit(&self.facts, x, y),
+            Mode::Open => Places::new(&self.kit, r, &self.facts, &tab_looks(self.facts.tab)).hit(&self.kit, &self.facts, x, y),
             _ => None,
         }
     }
@@ -1437,17 +1508,25 @@ impl App {
                 if let Some(t) = self.down {
                     self.m.press[t.index()].go(now, 1.0, 0.25, 0.0, SPRING);
                 }
-                if self.down == Some(Target::Write) {
+                if self.down != Some(Target::FormMonth) {
+                    self.close_month();
+                }
+                if let Some(t @ (Target::Write | Target::FormName)) = self.down {
                     self.type_here(now, true);
-                    let f = &mut self.facts.lists.write;
+                    self.facts.timer.form.go(0);
+                    let (f, line) = if t == Target::Write { (&mut self.facts.lists.write, &WRITE) } else { (&mut self.facts.timer.form.name, &DAY) };
                     if m.message == WM_LBUTTONDBLCLK {
                         f.all();
                     } else {
-                        f.at = letter_at(&self.kit, f, x);
+                        f.at = letter_at(&self.kit, line, f, x);
                         f.from = f.at;
                     }
                     (self.facts.lists.caret, self.blinked, self.dirty) = (true, now, true);
-                } else if self.facts.lists.typing {
+                } else if let Some(Target::FormDate(i)) = self.down {
+                    self.type_here(now, true);
+                    self.facts.timer.form.go(i);
+                    self.dirty = true;
+                } else if self.facts.lists.typing && !matches!(self.down, Some(Target::FormMonth | Target::FormAdd)) {
                     self.done_noting(now);
                 }
                 if matches!(self.down, Some(Target::Volume | Target::App(_) | Target::Bright)) {
@@ -1528,7 +1607,16 @@ impl App {
                     self.half = unit;
                 } else if unit >= 32 && unit != 127 {
                     let text = String::from_utf16_lossy(&[std::mem::take(&mut self.half), unit][if unit >> 10 == 0x37 { 0 } else { 1 }..]);
-                    self.facts.lists.write.insert(&text, NOTE_LENGTH);
+                    let form = &mut self.facts.timer.form;
+                    if self.facts.tab != 2 {
+                        self.facts.lists.write.insert(&text, NOTE_LENGTH);
+                    } else if form.at == 0 {
+                        form.name.insert(&text, DAY_LENGTH);
+                    } else if let Some(d) = text.chars().next().and_then(|c| c.to_digit(10)) {
+                        form.digit(d);
+                    } else if text == "/" || text == "-" {
+                        form.go(form.at + 1);
+                    }
                     (self.facts.lists.caret, self.blinked, self.dirty) = (true, now, true);
                 }
             }
@@ -1550,6 +1638,12 @@ impl App {
             WM_HOTKEY => {
                 self.pinned = !self.pinned;
                 self.hover &= self.pinned;
+            }
+            PICKED => {
+                let v = m.wParam.0 as u32;
+                self.facts.timer.form.date = [v >> 8 & 255, v & 255, v >> 16];
+                self.dirty = true;
+                self.close_month();
             }
             TRY if self.trial.hidden => match m.wParam.0 {
                 1 => {
@@ -1641,6 +1735,17 @@ impl App {
             Target::Minus => self.change(now, |t, _| t.step(now, false)),
             Target::Plus => self.change(now, |t, _| t.step(now, true)),
             Target::Start => self.change(now, |t, _| t.toggle(now)),
+            Target::Add => {
+                self.facts.timer.form.open = true;
+                self.facts.timer.form.go(0);
+                self.type_here(now, true);
+            }
+            Target::FormAdd => self.add_day(now),
+            Target::FormMonth => {
+                self.facts.timer.form.go(1);
+                self.type_here(now, true);
+                self.open_month();
+            }
             Target::Drop(i) if i < self.days.len() => {
                 self.days.remove(i);
                 timer::save(&self.dir, &self.days);
@@ -1719,7 +1824,7 @@ impl App {
                     self.show_lists();
                 }
             }
-            // Settings, the mini player and a new day's form are the next pieces
+            // Settings and the mini player are the next pieces
             _ => {}
         }
     }
@@ -1731,6 +1836,7 @@ impl App {
             if tab != 5 {
                 self.type_here(now, false);
             }
+            self.month = None;
             self.m.tab(now, tab);
             self.sound_at = now - LOOK_EVERY;
             self.show_times();
@@ -1766,7 +1872,7 @@ impl App {
             Mode::Toast
         } else if !self.pinned && self.card.is_some() {
             Mode::Card
-        } else if self.hover || self.pinned {
+        } else if self.hover || self.pinned || self.month.is_some() {
             Mode::Open
         } else if toast {
             Mode::Toast
@@ -1787,6 +1893,8 @@ impl App {
             if next != Mode::Open {
                 self.noting = false;
                 self.facts.lists.missed_open = false;
+                self.facts.timer.form.open = false;
+                self.month = None;
                 self.type_here(now, false);
             }
             if next == Mode::Open {

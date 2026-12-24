@@ -4,7 +4,7 @@ use std::{path::Path, time::{Duration, Instant}};
 
 use serde_json::{json, Value};
 
-use crate::leveldb;
+use crate::{leveldb, lists::Field};
 
 const STEP: f32 = 5.0; // minutes a press of - and +
 const MAX: f32 = 180.0;
@@ -126,6 +126,60 @@ pub struct View {
     pub chips: Vec<Chip>,
     /// the first day in sight
     pub scroll: usize,
+    pub form: Form,
+}
+
+/// The new day's form. What was written stays if the island closes before Add.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Form {
+    pub open: bool,
+    pub name: Field,
+    /// month, day, year; 0: not yet
+    pub date: [u32; 3],
+    /// where the keys go: 0 the name, 1 to 3 a part of the date
+    pub at: usize,
+    /// digits typed into that part
+    pub typed: u32,
+}
+const MOST: [u32; 3] = [12, 31, 9999];
+impl Form {
+    pub fn go(&mut self, at: usize) {
+        (self.at, self.typed) = (at.min(3), 0);
+    }
+    /// A digit into the date, as the browser's own field takes it: a full part passes the keys on.
+    pub fn digit(&mut self, d: u32) {
+        let (i, more) = (self.at - 1, self.date[self.at - 1] * 10 + d);
+        self.date[i] = if self.typed == 0 || more > MOST[i] { d } else { more };
+        self.typed += 1;
+        if i < 2 && (self.typed == 2 || self.date[i] * 10 > MOST[i]) {
+            self.go(self.at + 1);
+        }
+    }
+    /// The arrow keys: an empty part starts at its first, or at this year.
+    pub fn step(&mut self, up: bool, year: u32) {
+        let (v, most) = (&mut self.date[self.at - 1], MOST[self.at - 1]);
+        *v = match (*v, up) {
+            (0, _) if self.at == 3 => year,
+            (0, false) => most,
+            (v, true) => v % most + 1,
+            (v, false) => if v == 1 { most } else { v - 1 },
+        };
+        self.typed = 0;
+    }
+    pub fn clear(&mut self) {
+        (self.date[self.at - 1], self.typed) = (0, 0);
+    }
+    pub fn parts(&self) -> [String; 3] {
+        let [m, d, y] = self.date;
+        [if m > 0 { format!("{m:02}") } else { "mm".into() }, if d > 0 { format!("{d:02}") } else { "dd".into() }, if y > 0 { format!("{y:04}") } else { "yyyy".into() }]
+    }
+    /// The day, once it has a name and a real date.
+    pub fn day(&self) -> Option<Day> {
+        let ([m, d, y], name) = (self.date, self.name.text.trim());
+        let (next, last) = if m == 12 { (1, y + 1) } else { (m + 1, y) };
+        let real = m > 0 && d > 0 && y > 0 && d as i64 <= days(last as i64, next as i64, 1) - days(y as i64, m as i64, 1);
+        (real && !name.is_empty()).then(|| (name.into(), format!("{y:04}-{m:02}-{d:02}")))
+    }
 }
 
 /// A day counted down to; `own`: which of the user's own (Ramadan is there by itself).
@@ -291,6 +345,29 @@ mod tests {
         assert_eq!(show(days(2027, 2, 6)), "Ramadan 2 days, a Tomorrow, b 5 days");
         assert_eq!(show(days(2027, 2, 10)), "Ramadan Day 3, a 3 days ago, b Tomorrow");
         assert_eq!(chips(&[], days(2027, 3, 11))[0].big, "323"); // the 31st day: the next one
+    }
+
+    #[test]
+    fn a_new_day() {
+        let mut f = Form { name: Field { text: " Exam ".into(), ..Default::default() }, ..Default::default() };
+        f.go(1);
+        for d in [2, 2, 9, 2, 0, 2, 7] {
+            f.digit(d); // 2 is a whole month, 29 a whole day
+        }
+        assert_eq!((f.parts().join("/").as_str(), f.at, f.day()), ("02/29/2027", 3, None));
+        f.step(true, 2026);
+        assert_eq!(f.day(), Some(("Exam".into(), "2028-02-29".into())));
+        f.go(1);
+        f.digit(1);
+        f.digit(2);
+        assert_eq!((f.date[0], f.at), (12, 2));
+        f.clear();
+        assert_eq!((f.parts()[1].as_str(), f.day()), ("dd", None));
+        f.step(false, 2026);
+        assert_eq!(f.day(), Some(("Exam".into(), "2028-12-31".into())));
+        f.go(1);
+        f.step(true, 2026);
+        assert_eq!(f.date[0], 1);
     }
 
     #[test]

@@ -327,7 +327,7 @@ impl Default for Touch {
         Self { hover: [0.0; TARGETS], press: [0.0; TARGETS] }
     }
 }
-pub const TARGETS: usize = 71;
+pub const TARGETS: usize = 75;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
     Tab(usize), // 0 Media .. 6 Clipboard
@@ -370,6 +370,11 @@ pub enum Target {
     /// what came while the user focused, and its cross
     Missed,
     MissedClear,
+    /// the new day's form: its name, a part of its date (1 to 3), the calendar and Add
+    FormName,
+    FormDate(usize),
+    FormMonth,
+    FormAdd,
 }
 impl Target {
     pub fn index(self) -> usize {
@@ -408,6 +413,10 @@ impl Target {
             Target::FullCopy => 68,
             Target::Missed => 69,
             Target::MissedClear => 70,
+            Target::FormName => 71,
+            Target::FormDate(_) => 72,
+            Target::FormMonth => 73,
+            Target::FormAdd => 74,
         }
     }
 }
@@ -599,7 +608,7 @@ impl Places {
         Rect::new(self.art.x + 14.0, 191.4 + self.more(), 74.5, 24.0)
     }
 
-    pub fn hit(&self, f: &Facts, x: f32, y: f32) -> Option<Target> {
+    pub fn hit(&self, kit: &Kit, f: &Facts, x: f32, y: f32) -> Option<Target> {
         if let Some(i) = self.tabs.iter().position(|t| t.has(x, y)) {
             return Some(Target::Tab(i));
         }
@@ -611,7 +620,7 @@ impl Places {
         }
         if f.tab == 2 {
             let r = Rect::new(self.art.x - 16.0, 0.0, OPEN.0, OPEN.1);
-            return timer_hit(&self.presets, r, &f.timer, x, y);
+            return timer_hit(kit, &self.presets, r, &f.timer, x, y);
         }
         if f.tab == 4 {
             let (bx, by, w) = bright_line(Rect::new(self.art.x - 16.0, 0.0, OPEN.0, OPEN.1));
@@ -669,11 +678,42 @@ fn drop_button(chip: Rect) -> Rect {
     Rect::new(chip.x + chip.w - 34.0, chip.y + 4.0, 30.0, 30.0)
 }
 
-fn timer_hit(parts: &[(Target, Rect)], r: Rect, v: &timer::View, x: f32, y: f32) -> Option<Target> {
-    if let Some((t, _)) = parts.iter().find(|(_, b)| b.has(x, y)) {
+/// The form's boxes in the days' row: the name, the date, Add.
+fn form_boxes(row: Rect) -> [Rect; 3] {
+    [(7.0, 119.7), (132.7, 128.0), (266.7, 48.3)].map(|(x, w)| Rect::new(row.x + x, row.y + 7.0, w, 30.0))
+}
+/// Where the date's calendar opens: under its box.
+pub fn form_month(r: Rect) -> (f32, f32) {
+    let b = form_boxes(days_row(r, &timer::View::default()).0)[1];
+    (b.x, b.y + b.h + 2.0)
+}
+const FORM: Font = font(13.0, 400);
+/// The date's words: where each starts, how wide it is; the slashes are the odd ones.
+fn date_words(kit: &Kit, v: &timer::Form, x: f32) -> Vec<(f32, f32, String)> {
+    let [m, d, y] = v.parts();
+    let mut x = x + 7.0;
+    [m, "/".into(), d, "/".into(), y].into_iter().map(|t| {
+        let w = kit.measure(&t, FORM);
+        let at = x;
+        x += w + 1.0;
+        (at, w, t)
+    }).collect()
+}
+
+fn timer_hit(kit: &Kit, parts: &[(Target, Rect)], r: Rect, v: &timer::View, x: f32, y: f32) -> Option<Target> {
+    if let Some((t, _)) = parts.iter().find(|(t, b)| b.has(x, y) && !(v.form.open && *t == Target::Add)) {
         return Some(*t).filter(|t| *t != Target::Reset || v.total > 0.0);
     }
     let (row, chips) = days_row(r, v);
+    if v.form.open {
+        let [name, date, add] = form_boxes(row);
+        if date.has(x, y) {
+            let words = date_words(kit, &v.form, date.x);
+            let part = 1 + (x >= words[2].0 - 2.0) as usize + (x >= words[4].0 - 2.0) as usize;
+            return Some(if x >= date.x + 102.0 { Target::FormMonth } else { Target::FormDate(part) });
+        }
+        return [(Target::FormName, name), (Target::FormAdd, add)].into_iter().find(|(_, b)| b.has(x, y)).map(|(t, _)| t);
+    }
     let (chip, _) = v.chips.iter().zip(chips).find(|(_, b)| row.has(x, y) && drop_button(*b).has(x, y))?;
     chip.own.map(Target::Drop)
 }
@@ -824,21 +864,32 @@ fn lists_hit(x0: f32, clips: bool, v: &lists::View, x: f32, y: f32) -> Option<Ta
     Some(if whole { Target::RowWhole(i) } else { Target::Row(i) })
 }
 /// The words being written: where they start (they move left when they are too long) and the caret.
-fn written(kit: &Kit, f: &lists::Field) -> (f32, f32) {
-    let w = kit.measure(&f.text, WRITTEN);
+fn written(kit: &Kit, l: &Line, f: &lists::Field) -> (f32, f32) {
+    let w = kit.measure(&f.text, l.font);
     // shortcut: in a line that mixes Arabic and Latin the caret is placed as if it were all the first one
-    let part = kit.measure(&f.text[..f.at], WRITTEN);
+    let part = kit.measure(&f.text[..f.at], l.font);
     let at = if rtl(&f.text) { w - part } else { part };
-    ((ROOM - 1.0 - at).min(0.0), at)
+    ((l.room - 1.0 - at).min(0.0), at)
 }
 const WRITTEN: Font = font(14.0, 400);
-const ROOM: f32 = 345.0;
+/// what is selected in it
+const PICKED: Rgba = Rgba(0.0, 120.0, 215.0, 0.75);
+/// A line to write in: where its words start in the island, their room, and what an empty one says.
+pub struct Line {
+    x: f32,
+    room: f32,
+    font: Font,
+    hint: &'static str,
+    faint: Rgba,
+}
+pub const WRITE: Line = Line { x: 32.0, room: 345.0, font: WRITTEN, hint: "Write a note", faint: DIM };
+pub const DAY: Line = Line { x: 179.0, room: 99.7, font: FORM, hint: "Name, like Exam", faint: Rgba(117.0, 117.0, 117.0, 1.0) };
 /// The letter of the written line at `x`.
-pub fn letter_at(kit: &Kit, f: &lists::Field, x: f32) -> usize {
-    let x = x - (WIN_W - OPEN.0) / 2.0 - 32.0 - written(kit, f).0;
-    let (w, back) = (kit.measure(&f.text, WRITTEN), rtl(&f.text));
+pub fn letter_at(kit: &Kit, l: &Line, f: &lists::Field, x: f32) -> usize {
+    let x = x - (WIN_W - OPEN.0) / 2.0 - l.x - written(kit, l, f).0;
+    let (w, back) = (kit.measure(&f.text, l.font), rtl(&f.text));
     let off = |i: usize| {
-        let p = kit.measure(&f.text[..i], WRITTEN);
+        let p = kit.measure(&f.text[..i], l.font);
         ((if back { w - p } else { p }) - x).abs()
     };
     f.text.char_indices().map(|(i, _)| i).chain([f.text.len()]).min_by(|a, b| off(*a).total_cmp(&off(*b))).unwrap_or(0)
@@ -1297,7 +1348,7 @@ impl Scene {
             return self.prayer(kit, s, r, p, f);
         }
         if f.tab == 2 {
-            return self.timer(kit, s, r, p, &f.timer, t);
+            return self.timer(kit, s, r, p, &f.timer, (f.lists.typing, f.lists.caret), t);
         }
         if f.tab == 3 {
             return self.sound(kit, s, r, f, t);
@@ -1449,7 +1500,58 @@ impl Scene {
         self.to_right(kit, s, &v.foot, font(11.5, 400), right - 10.0, top + lines * 36.0 + 2.0, 0.0, DIM)
     }
 
-    fn timer(&self, kit: &Kit, s: &Surface, r: Rect, p: &Places, v: &timer::View, t: &Touch) -> Result<()> {
+    #[allow(clippy::too_many_arguments)]
+    fn write(&self, kit: &Kit, s: &Surface, l: &Line, r: Rect, y: f32, f: &lists::Field, typing: bool, caret_on: bool) -> Result<()> {
+        let (left, font, h) = (r.x + l.x, l.font, l.font.size + 4.4);
+        s.push_box(Rect::new(left, y - 1.0, l.room, h + 2.0));
+        if f.text.is_empty() {
+            s.text(kit, l.hint, font, left, y, 0.0, 1000.0, false, l.faint)?;
+        }
+        let (from, caret) = written(kit, l, f);
+        let picked = f.selected();
+        if typing && !picked.is_empty() {
+            let w = kit.measure(&f.text, font);
+            let [a, b] = [picked.start, picked.end].map(|i| kit.measure(&f.text[..i], font));
+            let (a, b) = if rtl(&f.text) { (w - b, w - a) } else { (a, b) };
+            s.fill(s.snap_rect(Rect::new(left + from + a, y, b - a, h)), 0.0, PICKED)?;
+        }
+        // Arabic too starts at the left here, as in the page
+        self.to_right(kit, s, &f.text, font, left + from + kit.measure(&f.text, font), y, 0.0, WHITE)?;
+        if typing && caret_on {
+            s.fill(s.snap_rect(Rect::new(left + from + caret, y, 1.0, h)), 0.0, WHITE)?;
+        }
+        s.pop_box();
+        Ok(())
+    }
+
+    fn form(&self, kit: &Kit, s: &Surface, r: Rect, row: Rect, v: &timer::Form, (typing, caret): (bool, bool)) -> Result<()> {
+        s.push_box(row);
+        panel(kit, s, s.snap_rect(row), 13.0)?;
+        s.pop_box();
+        let [name, date, add] = form_boxes(row);
+        for b in [name, date] {
+            s.fill(s.snap_rect(b), 9.0, black(0.22))?;
+        }
+        let y = name.y + 6.2;
+        self.write(kit, s, &DAY, r, y, &v.name, typing && v.at == 0, caret)?;
+        for (i, (x, w, word)) in date_words(kit, v, date.x).into_iter().enumerate() {
+            if typing && i % 2 == 0 && v.at == i / 2 + 1 {
+                s.fill(s.snap_rect(Rect::new(x - 1.0, y, w + 2.0, FORM.size + 4.4)), 0.0, PICKED)?;
+            }
+            s.text(kit, &word, FORM, x, y, 0.0, 1000.0, false, WHITE)?;
+        }
+        let b = s.snap_rect(Rect::new(date.x + 108.1, date.y + 9.4, 11.2, 11.2));
+        s.ring(kit, b, 1.6, b.inset(0.8), 0.8, WHITE)?;
+        s.fill(s.snap_rect(Rect::new(b.x, b.y + 2.4, b.w, 0.8)), 0.0, WHITE)?;
+        for (x, y) in [(2.4, 4.8), (4.8, 4.8), (7.2, 4.8), (2.4, 7.2), (4.8, 7.2)] {
+            s.fill(s.snap_rect(Rect::new(b.x + x, b.y + y, 1.6, 1.6)), 0.0, WHITE)?;
+        }
+        s.fill(s.snap_rect(add), 9.0, white(0.9))?;
+        s.text(kit, "Add", font(13.0, 600), add.x + 12.0, y, 0.0, 1000.0, false, Rgba(29.0, 29.0, 31.0, 1.0))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn timer(&self, kit: &Kit, s: &Surface, r: Rect, p: &Places, v: &timer::View, keys: (bool, bool), t: &Touch) -> Result<()> {
         let middle = |text: &str, f: Font, x: f32, y: f32, c: Rgba| s.text(kit, text, f, x - kit.measure(text, f) / 2.0, y, 0.0, 1000.0, false, c);
         // the ring: 100 units drawn 128 px wide
         let (row, chips) = days_row(r, v);
@@ -1481,7 +1583,7 @@ impl Scene {
         };
         middle(&state, font(11.0, 400), at.0, row.y - 22.5, DIM)?;
 
-        for (target, b) in &p.presets {
+        for (target, b) in p.presets.iter().filter(|(t, _)| !(v.form.open && *t == Target::Add)) {
             let (h, press) = (t.hover[target.index()], t.press[target.index()]);
             let small = matches!(target, Target::Preset(_) | Target::Focus);
             let (x, y) = b.center();
@@ -1534,6 +1636,9 @@ impl Scene {
 
         // the days counted down to
         s.text(kit, "Countdowns", font(12.0, 500), row.x, row.y - 22.0, 0.0, 1000.0, false, SOFT)?;
+        if v.form.open {
+            return self.form(kit, s, r, row, &v.form, keys);
+        }
         s.push_box(row);
         for (chip, b) in v.chips.iter().zip(chips).filter(|(_, b)| b.x < row.x + row.w && b.x + b.w > row.x) {
             let box_ = s.snap_rect(b);
@@ -1780,25 +1885,7 @@ impl Scene {
             let kw = kit.measure(key, small);
             s.fill(s.snap_rect(Rect::new(x + 444.0 - kw, 64.0, kw + 16.0, 20.0)), 6.0, FILL_1)?;
             s.text(kit, key, small, x + 452.0 - kw, 66.0, 0.0, 1000.0, false, SOFT)?;
-            let (f, left, y) = (&v.write, x + 16.0, 64.8);
-            s.push_box(Rect::new(left, 63.8, ROOM, 20.4));
-            if f.text.is_empty() {
-                s.text(kit, "Write a note", WRITTEN, left, y, 0.0, 1000.0, false, DIM)?;
-            }
-            let (from, caret) = written(kit, f);
-            let picked = f.selected();
-            if v.typing && !picked.is_empty() {
-                let w = kit.measure(&f.text, WRITTEN);
-                let [a, b] = [picked.start, picked.end].map(|i| kit.measure(&f.text[..i], WRITTEN));
-                let (a, b) = if rtl(&f.text) { (w - b, w - a) } else { (a, b) };
-                s.fill(s.snap_rect(Rect::new(left + from + a, y, b - a, 18.4)), 0.0, Rgba(0.0, 120.0, 215.0, 0.75))?;
-            }
-            // Arabic too starts at the left here, as in the page
-            self.to_right(kit, s, &f.text, WRITTEN, left + from + kit.measure(&f.text, WRITTEN), y, 0.0, WHITE)?;
-            if v.typing && v.caret {
-                s.fill(s.snap_rect(Rect::new(left + from + caret, y, 1.0, 18.4)), 0.0, WHITE)?;
-            }
-            s.pop_box();
+            self.write(kit, s, &WRITE, r, 64.8, &v.write, v.typing, v.caret)?;
         }
         let rows = Rows::new(x, clips, v);
         if rows.n == 0 {
