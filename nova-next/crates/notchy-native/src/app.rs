@@ -530,6 +530,8 @@ struct App {
 
     start: Instant,
     dirty: bool,
+    /// the picture before was drawn on the move
+    moved: bool,
     /// the still picture under the wave, and where the wave is (device pixels)
     under: Option<(RECT, Vec<u8>)>,
     drawn_bar: (u32, i32),
@@ -720,7 +722,7 @@ pub fn run(trial: Trial) -> Result<()> {
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None,
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
-            start: now, dirty: true, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
+            start: now, dirty: true, moved: false, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
         };
         app.m.side = app.place.pose.side();
         app.show_side();
@@ -2729,6 +2731,9 @@ impl App {
             (self.shaken, self.dirty) = (None, true);
         }
         let moving = self.m.moving(now) || self.fade > 0 || self.shaken.is_some();
+        // Landing is a frame of its own: the last one drawn on the move was still on its way, far from
+        // the end after a stall, and would stay on the screen.
+        self.dirty |= std::mem::replace(&mut self.moved, moving) && !moving;
         // where in the window it is drawn
         let (x, y) = self.spot().anchor();
         let at = spot_in_window(&self.s, &self.frame(now, None), x, y);
@@ -2836,7 +2841,8 @@ impl App {
         }
         (self.dirty, self.drawn_bar, self.drawn_at) = (false, bar, now);
         // the island and its shadow, now and in the picture before: the rest is empty in both
-        let (r, k, m) = (fr.rect(), self.place.k, 32.0);
+        // (a card's shadow goes further than the island's: what it leaves unpainted stays on the screen)
+        let (r, k, m) = (fr.rect(), self.place.k, 32.0 + 80.0 * fr.carded);
         let now_at = RECT { left: (at.0 + ((r.x - m) * k) as i32).max(0), top: 0, right: (at.0 + ((r.x + r.w + m) * k) as i32).min(self.s.w), bottom: (at.1 + ((r.h + m) * k) as i32).min(self.s.h) };
         let was = std::mem::replace(&mut self.reach, now_at);
         let t_draw = now.elapsed();
