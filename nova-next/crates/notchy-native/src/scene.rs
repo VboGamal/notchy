@@ -356,7 +356,7 @@ impl Default for Touch {
         Self { hover: [0.0; TARGETS], press: [0.0; TARGETS] }
     }
 }
-pub const TARGETS: usize = 76;
+pub const TARGETS: usize = 84;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
     Tab(usize), // 0 Media .. 6 Clipboard, 7 Matches
@@ -404,6 +404,8 @@ pub enum Target {
     FormDate(usize),
     FormMonth,
     FormAdd,
+    /// the Matches tab's buttons, as matches.rs numbers them
+    Table(usize),
 }
 impl Target {
     pub fn index(self) -> usize {
@@ -447,6 +449,7 @@ impl Target {
             Target::FormDate(_) => 72,
             Target::FormMonth => 73,
             Target::FormAdd => 74,
+            Target::Table(i) => 76 + i.min(7),
         }
     }
 }
@@ -576,6 +579,32 @@ const CREST_BIG: f32 = 48.0;
 /// A row of the Matches tab, and how many are in sight.
 const MATCH_ROW: f32 = 36.0;
 pub const MATCH_ROWS: usize = 2;
+/// The standings: the line of buttons over them, and a line of theirs.
+const TABLE_HEAD: f32 = 36.0;
+const TABLE_LINE: f32 = 30.0;
+
+/// The Matches tab's buttons: the standings', and over these the way back, the league's name and
+/// the leagues to choose from.
+fn table_parts(kit: &Kit, x: f32, v: &matches::View) -> Vec<(Target, Rect)> {
+    let wide = |t: &str| kit.measure(t, SWITCH) + 18.0;
+    let Some(t) = &v.table else {
+        return if v.leagues { vec![(Target::Table(1), Rect::new(x + 8.0, 62.0, wide("Table"), 22.0))] } else { vec![] };
+    };
+    let (mut l, mut at) = (vec![], x + 10.0);
+    if t.back {
+        for (i, name) in ["Matches", "Table"].into_iter().enumerate() {
+            l.push((Target::Table(i), Rect::new(at, 61.0, wide(name), 22.0)));
+            at += wide(name);
+        }
+        at += 6.0;
+    }
+    l.push((Target::Table(2), Rect::new(at, 61.0, kit.measure(t.name, LEAGUE) + if t.many { 30.0 } else { 14.0 }, 22.0)));
+    let n = t.choose.as_ref().map_or(0, |c| c.len()).min(matches::LINES);
+    l.extend((0..n).map(|i| (Target::Table(3 + i), Rect::new(x + 6.0, 54.0 + TABLE_HEAD + i as f32 * TABLE_LINE, OPEN.0 - 44.0, TABLE_LINE))));
+    l
+}
+const SWITCH: Font = font(11.5, 600);
+const LEAGUE: Font = font(12.5, 600);
 
 /// Where the open island's parts are, for drawing and for the mouse.
 pub struct Places {
@@ -698,7 +727,10 @@ impl Places {
             return Some(Target::Settings);
         }
         if f.tab == MATCHES {
-            return None;
+            let v = f.matches.as_ref()?;
+            let hit = table_parts(kit, self.art.x, v).into_iter().find(|(_, b)| b.has(x, y)).map(|(t, _)| t);
+            // one league has nothing to choose from
+            return hit.filter(|t| *t != Target::Table(2) || v.table.as_ref().is_some_and(|t| t.many));
         }
         if f.tab == 1 {
             return (f.prayer.is_some() && self.bell().has(x, y)).then_some(Target::Bell);
@@ -1537,10 +1569,15 @@ impl Scene {
     }
 
     /// Barcelona's match, on or coming, over the rest of the day's and the next ones.
-    fn matches(&self, kit: &Kit, s: &Surface, r: Rect, v: &matches::View) -> Result<()> {
+    fn matches(&self, kit: &Kit, s: &Surface, r: Rect, v: &matches::View, t: &Touch) -> Result<()> {
         let (x, w) = (r.x + 16.0, r.w - 32.0);
         let b = s.snap_rect(Rect::new(x, 54.0, w, 106.0));
         panel(kit, s, b, 16.0)?;
+        for (at, b) in table_parts(kit, x, v) {
+            let h = t.hover[at.index()];
+            s.fill(s.snap_rect(b), 9.0, black(0.24).mix(white(0.17), h))?;
+            self.middle(kit, s, b, "Table", SWITCH, b.y + (b.h - kit.line(SWITCH)) / 2.0, SOFT.mix(WHITE, h))?;
+        }
         let m = &v.big;
         let name = font(12.5, 600);
         for (i, side) in m.sides.iter().enumerate() {
@@ -1587,6 +1624,80 @@ impl Scene {
         }
         let over = v.rows.len().saturating_sub(MATCH_ROWS) as f32 * MATCH_ROW;
         scrollbar(s, Rect::new(b.x, b.y + 12.0, b.w - 4.0, b.h - 24.0), over, v.at as f32 * MATCH_ROW)
+    }
+
+    /// A league's standings, or the leagues to choose from.
+    fn standings(&self, kit: &Kit, s: &Surface, r: Rect, v: &matches::View, table: &matches::Table, t: &Touch) -> Result<()> {
+        let (x, w) = (r.x + 16.0, r.w - 32.0);
+        let b = s.snap_rect(Rect::new(x, 54.0, w, 190.0));
+        panel(kit, s, b, 16.0)?;
+        let parts = table_parts(kit, x, v);
+        let part = |i: usize| parts.iter().find(|p| p.0 == Target::Table(i)).map(|p| p.1);
+        let hover = |i: usize| t.hover[Target::Table(i).index()];
+        if let (Some(a), Some(z)) = (part(0), part(1)) {
+            s.fill(s.snap_rect(Rect { w: a.w + z.w, ..a }.inset(-2.0)), 10.0, black(0.24))?;
+            s.fill(s.snap_rect(z), 8.0, white(0.17))?;
+            for (i, (name, b)) in [("Matches", a), ("Table", z)].into_iter().enumerate() {
+                self.middle(kit, s, b, name, SWITCH, b.y + (b.h - kit.line(SWITCH)) / 2.0, if i == 1 { WHITE } else { SOFT.mix(WHITE, hover(0)) })?;
+            }
+        }
+        if let Some(l) = part(2) {
+            s.fill(s.snap_rect(l), 8.0, white(0.1 * if table.many { hover(2) } else { 0.0 }))?;
+            s.text(kit, table.name, LEAGUE, l.x + 7.0, l.y + (l.h - kit.line(LEAGUE)) / 2.0, 0.0, l.w, false, WHITE)?;
+            if table.many {
+                s.icon(kit, CHEVRON, Rect::new(l.x + l.w - 20.0, l.y + 4.5, 13.0, 13.0), S, SOFT)?;
+            }
+        }
+        let (f, top) = (font(12.5, 500), b.y + TABLE_HEAD);
+        let line = |i: usize| top + i as f32 * TABLE_LINE;
+        let text = |i: usize, f: Font| line(i) + (TABLE_LINE - kit.line(f)) / 2.0;
+        let over = table.len().saturating_sub(matches::LINES) as f32 * TABLE_LINE;
+        let bar = |s: &Surface| scrollbar(s, Rect::new(b.x, top + 6.0, b.w - 4.0, b.h - TABLE_HEAD - 16.0), over, table.at as f32 * TABLE_LINE);
+        if let Some(l) = &table.choose {
+            for (i, name) in l.iter().skip(table.at).take(matches::LINES).enumerate() {
+                let row = part(3 + i).unwrap_or_default();
+                s.fill(s.snap_rect(row), 9.0, white(0.08 * hover(3 + i)))?;
+                s.text(kit, name, f, row.x + 10.0, text(i, f), 0.0, row.w - 20.0, false, if *name == table.name { MINT } else { WHITE })?;
+            }
+            return bar(s);
+        }
+        // each number stands in the middle of its column
+        let right = b.x + b.w - 12.0;
+        let column = |i: usize| if i == 5 { Rect::new(right - 34.0, 0.0, 34.0, 0.0) } else { Rect::new(right - 34.0 - 30.0 * (5 - i) as f32, 0.0, 30.0, 0.0) };
+        let small = font(11.0, 500);
+        for (i, name) in ["P", "W", "D", "L", "GD", "Pts"].into_iter().enumerate() {
+            self.middle(kit, s, column(i), name, small, b.y + (TABLE_HEAD - kit.line(small)) / 2.0, DIM)?;
+        }
+        let lines = match &table.lines {
+            Some(l) if !l.is_empty() => &l[table.at..(table.at + matches::LINES).min(l.len())],
+            none => return self.middle(kit, s, b, if none.is_some() { "No standings yet" } else { "Loading" }, f, line(2), DIM),
+        };
+        s.push_clip(kit, b, 16.0)?;
+        for (i, l) in lines.iter().enumerate() {
+            let y = line(i);
+            s.fill(s.snap_rect(Rect::new(b.x, y, b.w, 1.0)), 0.0, white(0.08))?;
+            let p = match l {
+                matches::Line::Group(name) => {
+                    s.text(kit, name, small, b.x + 12.0, text(i, small), 0.0, 200.0, false, SOFT)?;
+                    continue;
+                }
+                matches::Line::Place(p) => p,
+            };
+            let own = p.id == table.team;
+            if own {
+                s.fill(s.snap_rect(Rect::new(b.x, y, b.w, TABLE_LINE)), 0.0, Rgba(MINT.0, MINT.1, MINT.2, 0.12))?;
+            }
+            let bold = Font { tabular: true, ..font(12.5, 700) };
+            s.text(kit, &p.rank.to_string(), Font { weight: 600, ..bold }, b.x + 12.0, text(i, bold), 0.0, 22.0, false, if own { MINT } else { DIM })?;
+            self.crest(s, &p.id, b.x + 34.0, y + (TABLE_LINE - CREST) / 2.0, false)?;
+            s.text(kit, &p.name, f, b.x + 61.0, text(i, f), 0.0, column(0).x - b.x - 66.0, false, WHITE)?;
+            for (n, v) in p.of.iter().enumerate() {
+                let (font, c) = if n == 5 { (bold, if own { MINT } else { WHITE }) } else { (Font { tabular: true, ..f }, SOFT) };
+                self.middle(kit, s, column(n), v, font, text(i, font), c)?;
+            }
+        }
+        s.pop();
+        bar(s)
     }
 
     /// Words in the middle of the island on the screen's side.
@@ -1739,7 +1850,7 @@ impl Scene {
     #[allow(clippy::too_many_arguments)]
     fn tab(&mut self, kit: &Kit, s: &Surface, r: Rect, p: &Places, fr: &Frame, f: &Facts, t: &Touch) -> Result<()> {
         if f.tab == MATCHES {
-            return f.matches.as_ref().map_or(Ok(()), |v| self.matches(kit, s, r, v));
+            return f.matches.as_ref().map_or(Ok(()), |v| if let Some(t_) = &v.table { self.standings(kit, s, r, v, t_, t) } else { self.matches(kit, s, r, v, t) });
         }
         if f.tab == 1 {
             return self.prayer(kit, s, r, p, f);

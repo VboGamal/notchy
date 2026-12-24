@@ -706,6 +706,8 @@ pub fn run(trial: Trial) -> Result<()> {
         let dir = own_folder(&trial);
         prayer::H24.store(features.bool("clock24"), std::sync::atomic::Ordering::Relaxed);
         let facts = Facts { time: clock(), temp: temperature(&dir), alerts: features.bool("prayerAlerts"), ..Default::default() };
+        let mut known = Matches::default();
+        known.follow(matches::Follow::load(&Store::new(dir.clone())));
         let mut app = App {
             hwnd, trial, times: Vec::new(), sent: Vec::new(), place, kit, s, scene: Scene::new(), m: Moves::new(), tx, system, glass, sound, sound_at: now, vol_due: None, app_due: None, vol_sent: now, slide: None,
             seen, seen_now: (false, true, false), bright_due: None, bright_sent: now, bright_until: now, hot_at: None,
@@ -713,7 +715,7 @@ pub fn run(trial: Trial) -> Result<()> {
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, take: None, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None,
-            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: Matches::default(), zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
+            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
         };
@@ -2123,6 +2125,11 @@ impl App {
                 f.scroll = (f.scroll - (m.wParam.0 >> 16) as i16 as f32 / 1.2).clamp(0.0, whole_over(&self.kit, &f.text));
                 self.dirty = true;
             }
+            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == MATCHES && self.cursor().1 >= 54.0 && self.facts.matches.as_ref().is_some_and(|v| v.table.is_some()) => {
+                let t = self.facts.matches.as_ref().and_then(|v| v.table.clone()).unwrap_or_default();
+                self.matches.scroll(&t, (m.wParam.0 >> 16) as i16 <= 0);
+                self.show_matches();
+            }
             WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == MATCHES && self.cursor().1 >= 168.0 && self.facts.matches.as_ref().is_some_and(|v| v.rows.len() > MATCH_ROWS) => {
                 let v = self.facts.matches.as_mut().unwrap();
                 v.at = if (m.wParam.0 >> 16) as i16 > 0 { v.at.saturating_sub(1) } else { (v.at + 1).min(v.rows.len() - MATCH_ROWS) };
@@ -2577,6 +2584,10 @@ impl App {
                     self.show_lists();
                 }
             }
+            Target::Table(i) => {
+                self.matches.press(i);
+                self.show_matches();
+            }
             Target::Settings => self.open_settings(),
             Target::PopOut => self.pop_out(now),
             _ => {}
@@ -2823,7 +2834,7 @@ impl App {
         }
         if let Some(dir) = &self.trial.film {
             self.times.push(((now - self.start).as_secs_f32(), t_draw.as_secs_f32() * 1000.0, now.elapsed().as_secs_f32() * 1000.0));
-            if std::env::var_os("NT_PICTURES").is_some() && (moving || self.times.len() < 4) {
+            if std::env::var_os("NT_PICTURES").is_some_and(|v| moving || v == "all" || self.times.len() < 4) {
                 let p = Pixels { w: self.s.w as usize, h: self.s.h as usize, px: self.s.pixels().to_vec() };
                 self.kit.write_png(&format!("{dir}/{:07.0}.png", (now - self.start).as_secs_f32() * 1000.0), &p)?;
             }
