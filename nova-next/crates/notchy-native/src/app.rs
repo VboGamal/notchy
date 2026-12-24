@@ -1965,14 +1965,17 @@ impl App {
             self.inside = None;
             self.set_touch(true);
         } else if !self.leave {
-            if !self.active && self.inside.is_none() && !self.is_line() {
-                self.warm(HOVER_INTENT.as_millis() as u64 + MOVE_MS);
-            }
             let since = *self.inside.get_or_insert(now);
             let resting = !clickable && self.rest.is_some_and(|t| now < t);
             let click = !self.is_line() && !self.touch && unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000 != 0;
             self.set_touch(!self.is_line());
-            if !self.active && !resting && (clickable || now - since >= if self.is_line() { LINE_INTENT } else { HOVER_INTENT } || click) {
+            let intent = if self.is_line() { LINE_INTENT } else { HOVER_INTENT };
+            // the last stretch of the wait: the line by a browser's tabs waits longer than the notch
+            let left = intent.saturating_sub(now - since);
+            if !self.active && !left.is_zero() && left <= HOVER_INTENT {
+                self.warm(left.as_millis() as u64 + MOVE_MS);
+            }
+            if !self.active && !resting && (clickable || now - since >= intent || click) {
                 self.set_active(now, true);
             }
         }
