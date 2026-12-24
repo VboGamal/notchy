@@ -495,6 +495,8 @@ struct App {
     timer: Timer,
     alarm: Option<Alarm>,
     shaken: Option<Instant>,
+    /// a goal, or an alert that matters, came to the notch
+    party: Option<Instant>,
     /// the user's own days counted down to
     days: Vec<timer::Day>,
     /// the reminders still to come before any is repeated
@@ -764,7 +766,7 @@ pub fn run(trial: Trial) -> Result<()> {
             lists: Lists::load(Store::new(dir.clone()), Store::new(theirs())), copies: None, blinked: now, half: 0, month: None, noting: false, keys_from: 0,
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, take: None, phone: None, front: 0, shown: false,
-            days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None,
+            days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None,
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, boost_until: None, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
@@ -1159,6 +1161,7 @@ impl App {
         self.show_matches();
         if let (Some(g), Some(v)) = (g, &mut self.facts.matches) {
             (v.goal, self.dirty) = (Some(g), true);
+            self.party = (self.mode == Mode::Peek).then_some(now);
             self.peek_until = Some(now + Duration::from_secs(7));
             if !self.glass_asked && !self.solid() {
                 self.ask_glass(now);
@@ -1192,6 +1195,7 @@ impl App {
         if self.trial.hidden {
             self.sent.push(format!("toast {} / {}", t.label, t.value));
         }
+        self.party = t.matters().then_some(now);
         (self.facts.toast, self.dirty) = (t, true);
         self.toast_until = Some(now + Duration::from_millis(ms));
         (self.act, self.reading) = (None, None);
@@ -2794,7 +2798,7 @@ impl App {
             Mode::Open
         } else if toast {
             Mode::Toast
-        } else if self.peek_until.is_some() && (self.goal_shown() || !self.song.front) && (self.solid() || !self.glass_asked) {
+        } else if self.peek_until.is_some() && (self.goal_shown() || !self.song.front) && (self.solid() || !self.glass_asked || self.mode == Mode::Peek) {
             Mode::Peek
         } else if self.facts.rec.is_some() || timing || self.facts.matches.as_ref().is_some_and(|m| m.live()) || (self.song.has && self.song.playing && !self.song.front && self.features.bool("mediaPill")) {
             Mode::Compact
@@ -2803,6 +2807,11 @@ impl App {
         };
         if next != self.mode {
             self.shrinking = (next as u8) < self.mode as u8;
+            if next == Mode::Peek && self.goal_shown() {
+                self.party = Some(now);
+            } else if next != Mode::Toast {
+                self.party = None;
+            }
             self.mode = next;
             self.dirty = true;
             self.show_times();
@@ -2856,7 +2865,10 @@ impl App {
         if self.shaken.is_some_and(|t| (now - t).as_secs_f32() >= SHAKE) {
             (self.shaken, self.dirty) = (None, true);
         }
-        let moving = self.m.moving(now) || self.fade > 0 || self.shaken.is_some();
+        if self.party.is_some_and(|t| (now - t).as_secs_f32() >= if self.mode == Mode::Peek { CONFETTI } else { RINGS }) {
+            self.party = None;
+        }
+        let moving = self.m.moving(now) || self.fade > 0 || self.shaken.is_some() || self.party.is_some();
         // Landing is a frame of its own: the last one drawn on the move was still on its way, far from
         // the end after a stall, and would stay on the screen.
         self.dirty |= std::mem::replace(&mut self.moved, moving) && !moving;
@@ -2969,7 +2981,10 @@ impl App {
         // the island and its shadow, now and in the picture before: the rest is empty in both
         // (a card's shadow goes further than the island's: what it leaves unpainted stays on the screen)
         let (r, k, m) = (fr.rect(), self.place.k, 32.0 + 80.0 * fr.carded);
-        let now_at = RECT { left: (at.0 + ((r.x - m) * k) as i32).max(0), top: 0, right: (at.0 + ((r.x + r.w + m) * k) as i32).min(self.s.w), bottom: (at.1 + ((r.h + m) * k) as i32).min(self.s.h) };
+        let mut now_at = RECT { left: (at.0 + ((r.x - m) * k) as i32).max(0), top: 0, right: (at.0 + ((r.x + r.w + m) * k) as i32).min(self.s.w), bottom: (at.1 + ((r.h + m) * k) as i32).min(self.s.h) };
+        if self.party.is_some() && self.mode == Mode::Peek {
+            now_at = RECT { left: 0, top: 0, right: self.s.w, bottom: self.s.h };
+        }
         let was = std::mem::replace(&mut self.reach, now_at);
         let t_draw = now.elapsed();
         self.put(self.shown.then(|| RECT { left: was.left.min(now_at.left), top: 0, right: was.right.max(now_at.right), bottom: was.bottom.max(now_at.bottom) }));
@@ -3058,6 +3073,7 @@ impl App {
                 _ => Dots::Closed,
             },
             dot: m.dot.get(now),
+            party: self.party.map(|t| (now - t).as_secs_f32()),
             mark: self.facts.mic_off && self.mode < Mode::Toast && !self.is_line() && !self.m.side,
         }
     }

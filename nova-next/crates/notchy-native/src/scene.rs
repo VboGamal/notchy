@@ -302,6 +302,10 @@ pub struct Toast {
     /// what came from the phone
     pub kind: Kind,
 }
+/// How far an alert's icon is turned as it rings, `t` seconds after it came.
+fn bell(t: Option<f32>) -> f32 {
+    t.map(|t| t - 0.35).filter(|t| *t > 0.0).map_or(0.0, |t| (t * 26.0).sin() * 0.3 * (-3.0 * t).exp())
+}
 /// The code for the phone, and what came from it.
 const CODE_CARD: (f32, f32, f32) = (400.0, 146.0, 30.0);
 const CAME: (f32, f32, f32) = (400.0, 66.0, 26.0);
@@ -317,6 +321,10 @@ impl Toast {
             Note::Phone | Note::Update => CAME,
             _ => TOAST,
         }
+    }
+    /// Rings go out from the notch with it.
+    pub fn matters(&self) -> bool {
+        matches!(self.note, Note::App | Note::Low | Note::Hot | Note::MeetNow)
     }
     /// The internet is gone: a red light with it.
     pub fn lost(&self) -> bool {
@@ -575,7 +583,12 @@ pub struct Frame {
     pub dots: Dots,
     /// the dots growing in, 0..1 (they spring)
     pub dot: f32,
+    /// seconds since a goal, or since an alert that matters
+    pub party: Option<f32>,
 }
+/// How long they last: a goal's confetti, an alert's rings.
+pub const CONFETTI: f32 = 3.4;
+pub const RINGS: f32 = 1.5;
 
 impl Frame {
     pub fn rect(&self) -> Rect {
@@ -1344,6 +1357,9 @@ impl Scene {
             None => s.begin(),
         }
         self.shadows(kit, s, sr, shape, fr)?;
+        if let Some(t) = fr.party {
+            self.party(kit, s, sr, shape, fr, f, t)?;
+        }
         if fr.pose == Pose::Low && !fr.is_line && look.is_some_and(|t| t.ears) {
             for x in [sr.x + sr.w * 0.16, sr.x + sr.w * 0.84 - 16.0] {
                 s.icon(kit, &["M0 24 12 0 24 24Z"], Rect::new(x, sr.y - 9.0, 16.0, 11.0), None, Rgba(43.0, 43.0, 51.0, 1.0))?;
@@ -1429,6 +1445,43 @@ impl Scene {
             s.pop_box();
         }
         s.end()
+    }
+
+    /// Behind the island: confetti in the team's colours after a goal, rings in the app's after an alert.
+    #[allow(clippy::too_many_arguments)]
+    fn party(&self, kit: &Kit, s: &Surface, r: Rect, shape: Rect, fr: &Frame, f: &Facts, t: f32) -> Result<()> {
+        let goal = f.matches.as_ref().and_then(|m| Some(&m.big.sides[m.goal.as_ref()?.side]));
+        let Some(team) = goal.filter(|_| fr.peek.opacity > 0.0) else {
+            let c = f.toast.color.unwrap_or(if f.toast.note == Note::Hot { ORANGE } else { note_look(f).1 });
+            for p in [t - 0.3, t - 0.7].map(|t| t / 0.8).into_iter().filter(|p| *p > 0.0 && *p < 1.0) {
+                let (far, wide) = (18.0 * p, 0.5 + 2.5 * (1.0 - p));
+                s.ring(kit, shape.inset(-far - wide), fr.r + far + wide, shape.inset(-far), fr.r + far, c.alpha(0.75 * (1.0 - p)))?;
+            }
+            return Ok(());
+        };
+        let colors: Vec<Rgba> = team.colors.iter().copied().chain([GOLD, MINT]).collect();
+        for i in 0..110 {
+            // the same bits every time, each on a way of its own
+            let any = |n: u32| {
+                let v = (i as u32 * 16 + n + 1).wrapping_mul(2_654_435_769);
+                let v = (v ^ v >> 15).wrapping_mul(2_246_822_519);
+                (v ^ v >> 13).wrapping_mul(3_266_489_917) as f32 / u32::MAX as f32
+            };
+            let t = t - 0.35 - 0.6 * any(0);
+            let y = r.y + r.h - 10.0 + (any(1) * 60.0 - 40.0) * t + 80.0 * t * t;
+            if t <= 0.0 || y > WIN_H {
+                continue;
+            }
+            let x = r.x + r.w * (0.06 + 0.88 * any(2)) + (any(3) - 0.5) * 110.0 * t;
+            let (w, h) = (4.0 + 4.0 * any(4), 3.0 + 2.0 * any(5));
+            // it flutters: its height comes and goes
+            let h = h * (0.25 + 0.75 * (t * (5.0 + 5.0 * any(6))).cos().abs());
+            let was = s.turn_about(x, y, any(7) * 6.0 + t * (any(8) - 0.5) * 9.0);
+            let done = s.fill(Rect::new(x - w / 2.0, y - h / 2.0, w, h), 0.0, colors[i % colors.len()].alpha(((2.4 - t) / 0.5).clamp(0.0, 1.0)));
+            s.back(&was);
+            done?;
+        }
+        Ok(())
     }
 
     fn shadows(&self, kit: &Kit, s: &Surface, r: Rect, shape: Rect, fr: &Frame) -> Result<()> {
@@ -1552,12 +1605,12 @@ impl Scene {
                 s.text(kit, &f.time, font, r.x + (r.w - w) / 2.0, r.y + (r.h - kit.line(font)) / 2.0, 0.0, 1000.0, false, WHITE)
             }
             1 => self.compact(kit, s, r, fr, f),
-            2 if f.toast.note == Note::App => self.notification(kit, s, r, fr.r, &f.toast, !f.toast.moves || fr.wave.is_some(), fr.pose),
+            2 if f.toast.note == Note::App => self.notification(kit, s, r, fr.r, &f.toast, !f.toast.moves || fr.wave.is_some(), fr.pose, bell(fr.party)),
             2 => {
                 if f.toast.note == Note::MeetNow {
                     s.radial(fr.pose.body(s.snap_rect(r)), fr.r, (r.x + r.w, r.y + r.h / 2.0), (r.w * 1.2, r.h * 1.4), &[(0.0, GREEN.alpha(0.32)), (0.65, GREEN.alpha(0.0))], 1.0)?;
                 }
-                self.toast(kit, s, r, f)
+                self.toast(kit, s, r, f, bell(fr.party))
             }
             5 => self.peek(kit, s, r, fr, f),
             3 => self.reminder(kit, s, r, fr, f, t),
@@ -2548,12 +2601,14 @@ impl Scene {
     }
 
     /// An alert in the notch.
-    fn toast(&self, kit: &Kit, s: &Surface, r: Rect, f: &Facts) -> Result<()> {
+    fn toast(&self, kit: &Kit, s: &Surface, r: Rect, f: &Facts, ring: f32) -> Result<()> {
         let (t, face) = (&f.toast, Font { size: 13.0, ..TIME });
         let y = r.y + (r.h - kit.line(face)) / 2.0;
         let (icon, tint, ink) = note_look(f);
 
+        let was = s.turn_about(r.x + 22.5, r.y + r.h / 2.0, ring);
         s.icon(kit, icon, Rect::new(r.x + 14.0, r.y + r.h / 2.0 - 8.5, 17.0, 17.0), S, tint)?;
+        s.back(&was);
         if matches!(t.note, Note::Volume | Note::Bright) {
             // the page squeezes the volume's: its class has a meaning of its own there
             let gap = if t.note == Note::Volume { 4.0 } else { 12.0 };
@@ -2679,7 +2734,7 @@ impl Scene {
     }
 
     /// Another app's notification, lit in its colour.
-    fn notification(&self, kit: &Kit, s: &Surface, r: Rect, round: f32, t: &Toast, words: bool, pose: Pose) -> Result<()> {
+    fn notification(&self, kit: &Kit, s: &Surface, r: Rect, round: f32, t: &Toast, words: bool, pose: Pose, ring: f32) -> Result<()> {
         let c = t.color.unwrap_or(MINT);
         let (b, mid) = (s.snap_rect(r), r.y + r.h / 2.0);
         let shape = pose.body(b);
@@ -2688,11 +2743,13 @@ impl Scene {
         if pose == Pose::Top {
             s.fill(Rect::new(b.x + 1.0, b.y, b.w - 2.0, 1.0), 0.0, c.alpha(0.35))?;
         }
+        let was = s.turn_about(r.x + 29.0, mid, ring);
         if t.plain {
             s.icon(kit, BELL, Rect::new(r.x + 14.0, mid - 8.5, 17.0, 17.0), S, c)?;
         } else if let Some(p) = &self.pic {
             s.image_rounded(&s.bitmap(p)?, s.snap_rect(Rect::new(r.x + 14.0, mid - 15.0, 30.0, 30.0)), 8.0)?;
         }
+        s.back(&was);
         let w = kit.measure(&t.value, PILL) + 32.0;
         let pill = Rect::new(r.x + r.w - 12.0 - w, mid - 15.0, w, 30.0);
         s.fill(s.snap_rect(pill), 15.0, c.alpha(0.9))?;
@@ -2723,11 +2780,18 @@ impl Scene {
             let (x, total) = (r.x + 79.0, Font { size: 25.0, weight: 700, ..TIME });
             let (said, side) = (score(m), &m.sides[g.side]);
             let left = r.x + r.w - 20.0 - kit.measure(&said, total);
+            let jump = |from: f32, by: f32| 1.0 + by * (fr.party.map_or(0.0, |t| (t - from) / 0.4).clamp(0.0, 1.0) * std::f32::consts::PI).sin();
+            let was = s.scale_about(r.x + 40.0, 38.0, jump(0.45, 0.15));
             self.crest(s, &side.id, r.x + 16.0, 14.0, true)?;
+            s.back(&was);
             s.text(kit, &format!("GOAL · {}", g.at), Font { spacing: 0.63, ..font(10.5, 600) }, x, 11.387, 13.6, left - x, false, MINT)?;
             s.text(kit, &side.name, Font { spacing: -0.15, ..font(15.0, 600) }, x, 26.988, 18.75, left - x - 8.0, false, WHITE)?;
             s.text(kit, &g.by, font(12.5, 400), x, 47.737, 16.875, left - x - 8.0, false, SOFT)?;
-            return s.text(kit, &said, total, left, (r.h - kit.line(total)) / 2.0, 0.0, 1000.0, false, WHITE);
+            let by = jump(0.8, 0.4);
+            let was = s.scale_about((left + r.x + r.w - 20.0) / 2.0, r.h / 2.0, by);
+            let done = s.text(kit, &said, total, left, (r.h - kit.line(total)) / 2.0, 0.0, 1000.0, false, WHITE.mix(MINT, ((by - 1.0) / 0.4).clamp(0.0, 1.0)));
+            s.back(&was);
+            return done;
         }
         let a = s.snap_rect(Rect::new(r.x + 12.0, 11.0, 54.0, 54.0));
         s.shadow(kit, a, 16.0, false, Shadow { y: 6.0, blur: 18.0, spread: 0.0, color: black(0.45) })?;

@@ -6,7 +6,7 @@ use std::{collections::HashMap, sync::Arc};
 use nova_core::{http::{encode_component, get_json, request}, settings::Store};
 use serde_json::{json, Value};
 
-use crate::{prayer::hour, timer::days};
+use crate::{paint::Rgba, prayer::hour, scene::css_color, timer::days};
 
 const FILE: &str = "matches.json";
 /// The feed's name for each league offered in Settings, its name there and its picture's number.
@@ -108,6 +108,8 @@ pub struct Side {
     pub name: String,
     pub short: String,
     pub score: u32,
+    /// its shirt's
+    pub colors: Vec<Rgba>,
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -154,7 +156,7 @@ fn one(e: &Value, league: &Value) -> Option<Match> {
         // the scoreboard says "2", the team's own list { displayValue: "2" }
         let score = t["score"].as_str().or(t["score"]["displayValue"].as_str());
         let t = &t["team"];
-        Some(Side { id: s(&t["id"]), name: s(&t["displayName"]), short: s(&t["abbreviation"]), score: score.and_then(|v| v.parse().ok()).unwrap_or(0) })
+        Some(Side { id: s(&t["id"]), name: s(&t["displayName"]), short: s(&t["abbreviation"]), score: score.and_then(|v| v.parse().ok()).unwrap_or(0), colors: ["color", "alternateColor"].iter().filter_map(|c| css_color(&format!("#{}", t[*c].as_str()?))).collect() })
     };
     let status = &c["status"];
     let stage = match status["type"]["state"].as_str()? {
@@ -544,7 +546,7 @@ impl Matches {
 
     /// A made-up match, to look at the drawing.
     pub fn made_up(&mut self, now: f64, score: u32) -> Option<Goal> {
-        let side = |id: &str, name: &str, short: &str, score| Side { id: id.into(), name: name.into(), short: short.into(), score };
+        let side = |id: &str, name: &str, short: &str, score| Side { id: id.into(), name: name.into(), short: short.into(), score, colors: vec![Rgba(43.0, 98.0, 217.0, 1.0), Rgba(200.0, 25.0, 79.0, 1.0)] };
         let m = Match { id: "1".into(), league: "LALIGA".into(), start: now, stage: Stage::Live, clock: "67'".into(), sides: [side("83", "Barcelona", "BAR", score), side("86", "Real Madrid", "RMA", 1)], goal: Some(("83".into(), "A Scorer".into(), "67'".into())), ..Default::default() };
         let names = ["Barcelona", "Real Madrid", "Atlético Madrid", "Real Betis", "Sevilla", "Villarreal", "Athletic Club"];
         let place = |(i, n): (usize, &&str)| Line::Place(Place { id: if i == 0 { "83".into() } else { i.to_string() }, name: n.to_string(), rank: i as u32 + 1, of: { let (i, won) = (i as i32, 14 - i as i32); [18, won, 1, 3 + i, 33 - 7 * i, 3 * won + 1].map(|v| v.to_string()) } });

@@ -684,6 +684,21 @@ impl Surface {
         was
     }
 
+    /// Turns what follows about a point by `a` radians, as scale_about does.
+    pub fn turn_about(&self, x: f32, y: f32, a: f32) -> Matrix3x2 {
+        let mut was = Matrix3x2::identity();
+        let (sin, cos) = a.sin_cos();
+        unsafe {
+            self.rt.GetTransform(&mut was);
+            self.rt.SetTransform(&(Matrix3x2 { M11: cos, M12: sin, M21: -sin, M22: cos, M31: x - x * cos + y * sin, M32: y - x * sin - y * cos } * was));
+        }
+        was
+    }
+    /// What scale_about and turn_about gave back.
+    pub fn back(&self, was: &Matrix3x2) {
+        unsafe { self.rt.SetTransform(was) }
+    }
+
     /// A part of a circle's line, clockwise from its top, with round ends.
     pub fn arc(&self, kit: &Kit, (cx, cy): (f32, f32), r: f32, width: f32, part: f32, c: Rgba) -> Result<()> {
         unsafe {
