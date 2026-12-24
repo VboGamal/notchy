@@ -18,7 +18,7 @@ use windows::{
 };
 
 pub const CLASS: PCWSTR = w!("NotchyNativeSettings");
-/// To the island: 0 read the settings again, 1 show a reminder now.
+/// To the island: 0 read the settings again, 1 show a reminder now, 2 show it, 3 hide it, 4 back to its own place.
 pub const TELL: u32 = WM_APP + 4;
 const ANSWER: u32 = WM_APP + 1;
 /// The switches the island follows; the page's others are left out until it does.
@@ -60,7 +60,16 @@ impl Settings {
                 self.features.reset();
                 self.changed();
             }
-            "general-get" => return Some(json!({ "shown": true, "vertical": false, "startWithWindows": false, "version": env!("CARGO_PKG_VERSION"), "store": false, "battery": -1, "saver": false })),
+            "general-get" => return Some(json!({ "shown": true, "vertical": false, "startWithWindows": crate::startup::on(), "version": env!("CARGO_PKG_VERSION"), "store": false, "battery": -1, "saver": false })),
+            "general-set" => {
+                let on = args.get(1).is_some_and(|v| v == true);
+                match arg.as_str() {
+                    Some("startWithWindows") => crate::startup::set(on),
+                    Some("shown") => self.tell(if on { 2 } else { 3 }),
+                    Some("resetPosition") => self.tell(4),
+                    _ => {}
+                }
+            }
             "prefs-window" => unsafe {
                 if arg == "close" {
                     let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));

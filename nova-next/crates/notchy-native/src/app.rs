@@ -20,7 +20,7 @@ use windows::{
     },
 };
 
-use crate::{blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, mini, motion::*, paint::*, prayer, prayer::Prayer, scene::*, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
+use crate::{banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, mini, motion::*, paint::*, prayer, prayer::Prayer, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
 
 mod alerts;
 mod month;
@@ -598,6 +598,7 @@ pub fn run(trial: Trial) -> Result<()> {
         };
         app.show_lists();
         app.listen();
+        app.pop_ups(true);
         if !app.trial.hidden {
             app.lists.known(nova_sys::clip::read_text());
             tray::add(app.hwnd, &app.dir);
@@ -618,6 +619,7 @@ impl App {
         loop {
             while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
                 if msg.message == WM_QUIT {
+                    self.pop_ups(false);
                     if !self.trial.hidden {
                         for class in [settings::CLASS, mini::CLASS] {
                             if let Ok(h) = unsafe { FindWindowW(class, None) } {
@@ -733,6 +735,19 @@ impl App {
         }
     }
 
+    /// Windows' own pop-ups for the notifications the island shows: off while it runs, and as they were
+    /// after. Only for the main version (a file "main" in its folder): it is a setting of Windows'.
+    fn pop_ups(&self, running: bool) {
+        if self.trial.hidden || !self.dir.join("main").exists() {
+            return;
+        }
+        if running && self.features.bool("appNotify") {
+            banners::hide(&banners::home());
+        } else {
+            banners::restore(&banners::home());
+        }
+    }
+
     /// Settings changed something.
     fn settle(&mut self, now: Instant) {
         self.features = Features::load(Store::new(self.dir.clone()));
@@ -749,6 +764,7 @@ impl App {
         }
         self.load_prayer();
         self.listen();
+        self.pop_ups(true);
         self.show_times();
         self.schedule(false);
         (self.sound_at, self.dirty) = (now - LOOK_EVERY, true);
@@ -1757,6 +1773,8 @@ impl App {
                 self.hover &= self.pinned;
             }
             settings::TELL if m.wParam.0 == 0 => self.settle(now),
+            settings::TELL if m.wParam.0 == 2 || m.wParam.0 == 3 => self.away = m.wParam.0 == 3,
+            settings::TELL if m.wParam.0 == 4 => self.go_home(),
             settings::TELL => {
                 self.ask_glass(now);
                 self.show_card(now)?;
@@ -1876,6 +1894,15 @@ impl App {
             (self.hover, self.out_at, self.inside, self.leave) = (false, None, None, true);
         }
         dragged
+    }
+
+    fn go_home(&mut self) {
+        let was = std::mem::replace(&mut self.place, Place::at(POINT::default(), 0.0));
+        self.keep_place();
+        self.come();
+        if was.k != self.place.k {
+            let _ = self.rescale();
+        }
     }
 
     fn keep_place(&self) {
@@ -2080,14 +2107,8 @@ impl App {
     fn menu(&mut self) {
         match tray::menu(self.hwnd, !self.away) {
             Some(Pick::Show) => self.away = !self.away,
-            Some(Pick::Reset) => {
-                let was = std::mem::replace(&mut self.place, Place::at(POINT::default(), 0.0));
-                self.keep_place();
-                self.come();
-                if was.k != self.place.k {
-                    let _ = self.rescale();
-                }
-            }
+            Some(Pick::Reset) => self.go_home(),
+            Some(Pick::Startup) => startup::set(!startup::on()),
             Some(Pick::Toggle) => {
                 let _ = unsafe { PostMessageW(Some(self.hwnd), WM_HOTKEY, WPARAM(1), LPARAM(0)) };
             }

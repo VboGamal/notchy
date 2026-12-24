@@ -5,6 +5,8 @@
 //!   --hidden [<film dir>]     runs without showing itself; each moving frame is saved there
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod app;
+#[path = "../../nova-app/src/banners.rs"]
+mod banners;
 mod blur;
 mod card;
 mod grab;
@@ -19,6 +21,7 @@ mod settings;
 mod shots;
 mod song;
 mod sound;
+mod startup;
 mod system;
 mod text;
 mod timer;

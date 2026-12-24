@@ -1,7 +1,6 @@
 //! The app's icon by the clock and its menu, also under the right button on the island (the current
 //! Notchy's tray.rs).
-//! shortcut: "Vertical" and "Start with Windows" are left out: the first until the island can stand on
-//! a side, the second until this is the main version
+//! shortcut: "Vertical" is left out until the island can stand on a side
 use windows::{
     core::{w, HSTRING},
     Win32::{
@@ -16,6 +15,7 @@ pub const TRAY: u32 = WM_APP + 5;
 pub enum Pick {
     Show = 1,
     Reset,
+    Startup,
     Toggle,
     Settings,
     Quit,
@@ -60,8 +60,11 @@ pub fn menu(hwnd: HWND, shown: bool) -> Option<Pick> {
         let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("Notchy"));
         line();
         item(Pick::Show, w!("Show island"));
-        CheckMenuItem(menu, Pick::Show as u32, if shown { MF_CHECKED } else { MF_UNCHECKED }.0);
+        let check = |id: Pick, on: bool| CheckMenuItem(menu, id as u32, if on { MF_CHECKED } else { MF_UNCHECKED }.0);
+        check(Pick::Show, shown);
         item(Pick::Reset, w!("Reset position"));
+        item(Pick::Startup, w!("Start with Windows"));
+        check(Pick::Startup, crate::startup::on());
         item(Pick::Toggle, w!("Expand / collapse\tCtrl+Alt+I"));
         item(Pick::Settings, w!("Settings\u{2026}"));
         line();
@@ -73,6 +76,6 @@ pub fn menu(hwnd: HWND, shown: bool) -> Option<Pick> {
         let id = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON).0, p.x, p.y, hwnd, None).0;
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(menu);
-        [Pick::Show, Pick::Reset, Pick::Toggle, Pick::Settings, Pick::Quit].into_iter().find(|x| *x as i32 == id)
+        [Pick::Show, Pick::Reset, Pick::Startup, Pick::Toggle, Pick::Settings, Pick::Quit].into_iter().find(|x| *x as i32 == id)
     }
 }
