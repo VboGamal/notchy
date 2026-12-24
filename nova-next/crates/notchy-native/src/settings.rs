@@ -3,7 +3,8 @@
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::{mpsc::{channel, Sender}, Arc, Mutex}};
 
 use nova_core::{features::Features, settings::Store};
-use nova_services::{ctx::Ctx, system::System};
+use nova_render::desktop;
+use nova_services::{calendar::service::Calendar, ctx::Ctx, system::System};
 use nova_web::{Bridge, Msg, Page};
 use serde_json::{json, Value};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -18,11 +19,15 @@ use windows::{
 };
 
 pub const CLASS: PCWSTR = w!("NotchyNativeSettings");
-/// To the island: 0 read the settings again, 1 show a reminder now, 2 show it, 3 hide it, 4 back to its own place, 5 on the side, 6 off it.
+/// To the island: 0 read the settings again, 1 show a reminder now, 2 show it, 3 hide it, 4 back to its own place, 5 on the side, 6 off it, 7 the widgets changed.
 pub const TELL: u32 = WM_APP + 4;
 const ANSWER: u32 = WM_APP + 1;
+/// From the island: a widget was taken off with its own menu.
+pub const WIDGETS: u32 = WM_APP + 2;
+/// An answer that no question waits for: the calendar's news.
+const CALENDAR: u64 = u64::MAX;
 /// The switches the island follows; the page's others are left out until it does.
-const CAN: &str = "['browserLine','hideFullscreen','mediaPill','trackPeek','netToasts','slowNetToast','smartClipboard','prayerAlerts','asrHanafi','reminders','remindAyah','remindDhikr','remindDua','quietHours','hudVolume','hudBrightness','battery','kbdToast','capsToast','screenshotToast','privacyDots','clipboardHistory','appNotify','slideStats','slidePrayer','theme','adhanSound']";
+const CAN: &str = "['browserLine','hideFullscreen','mediaPill','trackPeek','netToasts','slowNetToast','smartClipboard','prayerAlerts','asrHanafi','reminders','remindAyah','remindDhikr','remindDua','quietHours','hudVolume','hudBrightness','battery','kbdToast','capsToast','screenshotToast','privacyDots','clipboardHistory','appNotify','slideStats','slidePrayer','theme','adhanSound','meetings']";
 
 thread_local! {
     static PAGE: RefCell<Option<Rc<Page>>> = const { RefCell::new(None) };
@@ -34,6 +39,7 @@ struct Settings {
     dir: PathBuf,
     features: Features,
     place: Arc<System>,
+    calendar: Arc<Calendar>,
     later: Sender<(u64, Value)>,
 }
 
@@ -79,6 +85,22 @@ impl Settings {
                     let _ = ShowWindow(self.hwnd, SW_MINIMIZE);
                 }
             },
+            "cal-get" => return Some(self.calendar.snapshot()),
+            "cal-set" => {
+                let v = self.calendar.set_url(arg.as_str().unwrap_or(""));
+                self.tell(0);
+                return Some(v);
+            }
+            "widgets-get" => {
+                let mut v = desktop::panel(&self.dir);
+                v["previews"] = desktop::previews(&self.dir);
+                return Some(v);
+            }
+            "widgets-do" => {
+                desktop::apply(&self.dir, &arg);
+                self.tell(7);
+                return Some(desktop::panel(&self.dir));
+            }
             "adhan-get" => return Some(crate::adhan::info()),
             "adhan-pick" => {
                 let fajr = arg == "fajr";
@@ -165,6 +187,10 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
             return LRESULT(0);
         }
+        WIDGETS => {
+            say("widgets", desktop::panel(&crate::data_dir()));
+            return LRESULT(0);
+        }
         WM_DESTROY => {
             if let Some(p) = PAGE.with(|p| p.borrow_mut().take()) {
                 let _ = p.controller.Close();
@@ -203,7 +229,17 @@ pub fn run(island: isize, dir: PathBuf) -> Result<(), String> {
     let lang = if features.get()["prefsLang"] == "ar" { "?lang=ar" } else { "" };
     let (later, answers) = channel();
     let ctx = Ctx { emit: Arc::new(|_, _| {}), dir: dir.clone(), features: Arc::new(Mutex::new(features.get())) };
-    let mut me = Settings { hwnd, island: HWND(island as *mut _), dir, features, place: System::new(ctx), later };
+    let calendar = Calendar::new(ctx.clone());
+    let (news, to) = (later.clone(), hwnd.0 as isize);
+    calendar.on_change(move |v| {
+        // with no link there is nothing to say
+        if v["updated"] != 0 || v["error"] != "" {
+            let _ = news.send((CALENDAR, v));
+            let _ = unsafe { PostMessageW(Some(HWND(to as *mut _)), ANSWER, WPARAM(0), LPARAM(0)) };
+        }
+    });
+    calendar.start();
+    let mut me = Settings { hwnd, island: HWND(island as *mut _), dir, features, place: System::new(ctx), calendar, later };
 
     let env = nova_web::environment(&web_folder(), WEB_ARGS)?;
     let mut r = RECT::default();
@@ -237,7 +273,9 @@ pub fn run(island: isize, dir: PathBuf) -> Result<(), String> {
         let _ = SetForegroundWindow(hwnd);
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             while let Ok((id, v)) = answers.try_recv() {
-                if let Some(p) = PAGE.with(|p| p.borrow().clone()) {
+                if id == CALENDAR {
+                    say("calendar", v);
+                } else if let Some(p) = PAGE.with(|p| p.borrow().clone()) {
                     p.resolve(id, v);
                 }
             }

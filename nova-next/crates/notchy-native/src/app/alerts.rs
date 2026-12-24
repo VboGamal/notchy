@@ -38,6 +38,27 @@ pub struct Heard {
     pinged: Option<Instant>,
 }
 
+/// The calendar's meetings, and what was said of them (views/calendar.js).
+#[derive(Default)]
+pub struct Meetings {
+    events: Vec<Value>,
+    said: std::collections::HashSet<String>,
+}
+impl Meetings {
+    pub fn new(v: &Value, was: &mut Meetings) -> Meetings {
+        Meetings { events: v["events"].as_array().cloned().unwrap_or_default(), said: std::mem::take(&mut was.said) }
+    }
+    /// What is to be said at `ms`: the meeting, and the minutes left (0: it starts).
+    fn due(&mut self, ms: f64) -> Option<(Value, u32)> {
+        let Meetings { events, said } = self;
+        events.iter().find_map(|e| {
+            let left = e["start"].as_f64()? - ms;
+            let min = [10, 1].into_iter().find(|m| left <= *m as f64 * 60e3 && left > (*m - 1) as f64 * 60e3).or((left <= 0.0 && left > -60e3).then_some(0))?;
+            said.insert(format!("{}|{min}", e["id"])).then(|| (e.clone(), min))
+        })
+    }
+}
+
 /// A keyboard's language and its short name.
 fn language(kl: i64) -> (String, String) {
     let (name, badge) = match kl & 0x3ff {
@@ -187,6 +208,7 @@ impl App {
         match what {
             "network" => self.network(now, v),
             "app-notify" => self.notified(now, v),
+            "calendar" => self.meetings = Meetings::new(v, &mut self.meetings),
             "mini" => {
                 self.popping = false;
                 if *v == true {
@@ -196,6 +218,24 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Once a second: a meeting that is near, or starts.
+    pub(super) fn meet(&mut self, now: Instant, ms: f64) {
+        if !self.features.bool("meetings") {
+            return;
+        }
+        let Some((e, min)) = self.meetings.due(ms) else { return };
+        let label = e["title"].as_str().unwrap_or("").to_string();
+        if min > 0 {
+            return self.toast(now, Toast { note: Note::Meet, label, value: format!("in {min} min"), ..Default::default() }, 5000);
+        }
+        let link = e["link"].as_str().filter(|l| nova_services::calendar::service::is_join_link(l)).map(str::to_string);
+        self.toast(now, Toast { note: Note::MeetNow, stays: true, label, value: if link.is_some() { "Join" } else { "Now" }.into(), ..Default::default() }, 12000);
+        self.act = link.map(Act::Link);
+        if !self.trial.hidden {
+            prayer::play(&[(0.0, 660.0), (0.18, 880.0)], 0.16, 0.02, 0.5);
         }
     }
 
@@ -352,6 +392,21 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_meeting_is_said_three_times() {
+        let list = json!({ "events": [{ "id": "a", "title": "Review", "start": 3600e3, "end": 5400e3, "link": null }] });
+        let mut m = Meetings::new(&list, &mut Meetings::default());
+        let mut said = vec![];
+        for s in 0..5400 {
+            // the calendar is read again in between: nothing is said twice
+            if s % 300 == 0 {
+                m = Meetings::new(&list, &mut m);
+            }
+            said.extend(m.due(s as f64 * 1000.0).map(|(_, min)| (s, min)));
+        }
+        assert_eq!(said, [(3000, 10), (3540, 1), (3600, 0)]);
+    }
 
     #[test]
     fn words_and_pictures() {

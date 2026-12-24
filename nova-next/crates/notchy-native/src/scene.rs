@@ -71,6 +71,7 @@ const LOCK: &[&str] = &["M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v
 const NET: &[&str] = &["M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M2 9a15 15 0 0 1 20 0", NET_DOT];
 const NET_OFF: &[&str] = &["M2 2l20 20M8.5 16a5 5 0 0 1 7 0M5 12.5a10 10 0 0 1 4.2-2.4M19 12.5a10 10 0 0 0-2.6-1.8M2 9a15 15 0 0 1 4.6-2.9M22 9A15 15 0 0 0 11 5", NET_DOT];
 const NET_DOT: &str = "M12.9 19.5a.9.9 0 1 1-1.8 0a.9.9 0 1 1 1.8 0Z";
+const CALENDAR: &[&str] = &["M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z", "M16 2v4M8 2v4M3 10h18"];
 const LINK: &[&str] = &["M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7", "M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"];
 const CALC: &[&str] = &["M6 2h12a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z", "M8 6h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01M8 19h8"];
 const WORDS: &[&str] = &["M4 6h16M4 12h16M4 18h10"];
@@ -231,6 +232,9 @@ pub enum Note {
     CapsOff,
     NetOn,
     NetOff,
+    /// a meeting soon, and one that starts
+    Meet,
+    MeetNow,
     /// a copied address, colour, sum, long text, picture
     Link,
     Color,
@@ -833,6 +837,7 @@ fn note_look(f: &Facts) -> (&'static [&'static str], Rgba, Rgba) {
         Note::NetOn => (NET, GREEN, WHITE),
         Note::NetOff => (NET_OFF, ALARM, Rgba(255.0, 138.0, 128.0, 1.0)),
         Note::Link => (LINK, SKY, WHITE),
+        Note::Meet | Note::MeetNow => (CALENDAR, SKY, WHITE),
         Note::Math => (CALC, AMBER, WHITE),
         Note::Words => (WORDS, SOFT, WHITE),
         Note::Volume => (if f.muted || f.vol <= 0.0 { SPEAKER_MUTE } else if f.vol < 0.4 { SPEAKER_LOW } else { SPEAKER }, WHITE, WHITE),
@@ -1367,7 +1372,12 @@ impl Scene {
             }
             1 => self.compact(kit, s, r, fr, f),
             2 if f.toast.note == Note::App => self.notification(kit, s, r, fr.r, &f.toast, !f.toast.moves || fr.wave.is_some(), fr.pose),
-            2 => self.toast(kit, s, r, f),
+            2 => {
+                if f.toast.note == Note::MeetNow {
+                    s.radial(fr.pose.body(s.snap_rect(r)), fr.r, (r.x + r.w, r.y + r.h / 2.0), (r.w * 1.2, r.h * 1.4), &[(0.0, GREEN.alpha(0.32)), (0.65, GREEN.alpha(0.0))], 1.0)?;
+                }
+                self.toast(kit, s, r, f)
+            }
             5 => self.peek(kit, s, r, fr, f),
             3 => self.reminder(kit, s, r, fr, f, t),
             _ => self.open(kit, s, r, fr, f, t),
@@ -2196,13 +2206,22 @@ impl Scene {
             }
             return s.text(kit, &t.label, face, r.x + 21.0 + w, y, 0.0, 1000.0, false, WHITE);
         }
-        if matches!(t.note, Note::Link | Note::Math) {
-            let (back, c) = if t.note == Note::Link { (SKY, Rgba(7.0, 18.0, 38.0, 1.0)) } else { (AMBER, Rgba(42.0, 26.0, 0.0, 1.0)) };
+        if matches!(t.note, Note::Link | Note::Math | Note::MeetNow) {
+            let (back, c) = match t.note {
+                Note::Link => (SKY, Rgba(7.0, 18.0, 38.0, 1.0)),
+                Note::MeetNow => (GREEN, Rgba(4.0, 33.0, 13.0, 1.0)),
+                _ => (AMBER, Rgba(42.0, 26.0, 0.0, 1.0)),
+            };
             let w = (kit.measure(&t.value, PILL) + 24.0).max(34.0);
             let b = Rect::new(r.x + r.w - 14.0 - w, mid - 12.0, w, 24.0);
             s.fill(s.snap_rect(b), 12.0, back)?;
             s.text(kit, &t.value, PILL, b.x + 12.0, y, 0.0, 1000.0, false, c)?;
             return s.text(kit, &t.label, Font { weight: 500, ..face }, r.x + 38.0, y, 0.0, b.x - 12.0 - r.x - 38.0, false, WHITE);
+        }
+        if t.note == Note::Meet {
+            let w = kit.measure(&t.value, face);
+            self.to_right(kit, s, &t.value, face, r.x + r.w - 14.0, y, 0.0, SKY)?;
+            return s.text(kit, &t.label, Font { weight: 500, ..face }, r.x + 38.0, y, 0.0, r.w - 14.0 - w - 12.0 - 38.0, false, WHITE);
         }
         if t.note == Note::Keys {
             let w = kit.measure(&t.value, PILL);

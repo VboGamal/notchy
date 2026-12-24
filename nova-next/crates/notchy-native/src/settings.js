@@ -11,7 +11,7 @@ document.addEventListener('DOMContentLoaded', () => {
     p.querySelectorAll('.group').forEach((g) => g.querySelector('.row, .chip') && [...g.querySelectorAll('.row, .chip')].every((r) => r.style.display === 'none') && hide(g));
     const none = [...p.querySelectorAll('.group')].every((g) => g.style.display === 'none');
     p.classList.remove('on');
-    if (none || ['widgets', 'plugins', 'support', 'more'].includes(p.id)) {
+    if (none || ['plugins', 'support', 'more'].includes(p.id)) {
       hide(p);
       hide(document.querySelector(`.side a[data-page="${p.id}"]`));
     }

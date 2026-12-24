@@ -258,6 +258,34 @@ pub fn time_format(clock24: bool) {
     }
 }
 
+fn slot_name(s: layout::Slot) -> &'static str {
+    match s {
+        layout::Slot::Wide => "wide",
+        layout::Slot::Small => "small",
+    }
+}
+
+/// The widgets and ready groups there are, and what's on the desktop.
+pub fn panel(dir: &Path) -> Value {
+    let widgets: Vec<Value> = WIDGETS.iter().map(|(id, ar, en, s)| json!({ "id": id, "ar": ar, "en": en, "slot": slot_name(*s), "soon": !ready(id) })).collect();
+    let groups: Vec<Value> = GROUPS
+        .iter()
+        .map(|(id, ar, en, preset, slots)| {
+            let rows = layout::preset(preset).map(|p| p.rows.iter().map(|r| r.iter().map(|s| slot_name(*s)).collect::<Vec<_>>()).collect::<Vec<_>>()).unwrap_or_default();
+            json!({ "id": id, "ar": ar, "en": en, "rows": rows, "slots": slots, "soon": !GROUPS_READY })
+        })
+        .collect();
+    let presets: Vec<Value> = layout::PRESETS
+        .iter()
+        .map(|p| json!({ "id": p.id, "rows": p.rows.iter().map(|r| r.iter().map(|s| slot_name(*s)).collect::<Vec<_>>()).collect::<Vec<_>>() }))
+        .collect();
+    let mut cfg = read(dir);
+    if let Some(o) = cfg.as_object_mut() {
+        o.remove("places");
+    }
+    json!({ "widgets": widgets, "groups": groups, "presets": presets, "config": cfg })
+}
+
 /// Closes the widgets and opens them again as `widgets.json` says (nothing if they're off).
 pub fn show(dir: &Path) {
     widget::close_all();

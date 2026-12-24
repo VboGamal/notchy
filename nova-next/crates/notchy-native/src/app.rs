@@ -8,7 +8,8 @@ use std::{
 };
 
 use nova_core::{features::Features, settings::Store};
-use nova_services::{appnotify::AppNotify, ctx::Ctx, network::Network, system::System};
+use nova_render::desktop;
+use nova_services::{appnotify::AppNotify, calendar::service::Calendar, ctx::Ctx, network::Network, system::System};
 use serde_json::{json, Value};
 use windows::{
     core::{w, Result},
@@ -434,6 +435,12 @@ struct App {
     toast_until: Option<Instant>,
     /// the adhan that plays, and its alert
     adhan: Option<(call::Playing, Toast)>,
+    /// the calendar's link, its reader (once there is a link) and its meetings
+    cal_url: String,
+    calendar: Option<std::sync::Arc<Calendar>>,
+    meetings: Meetings,
+    /// keeps prayer-cache.json, which the desktop's widgets read
+    times_file: Option<std::sync::Arc<nova_services::prayer::Prayer>>,
     /// what a click on the alert does
     act: Option<Act>,
     reading: Option<Reading>,
@@ -656,7 +663,7 @@ pub fn run(trial: Trial) -> Result<()> {
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None,
-            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, grab: (0.0, 0.0), leave: false,
+            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
         };
@@ -670,6 +677,24 @@ pub fn run(trial: Trial) -> Result<()> {
             tray::add(app.hwnd, &app.dir);
         }
         app.schedule(false);
+        app.read_calendar();
+        if !app.trial.hidden {
+            let h = hwnd.0 as isize;
+            desktop::hooks(
+                Box::new(move || {
+                    let _ = PostMessageW(Some(HWND(h as *mut _)), settings::TELL, WPARAM(8), LPARAM(0));
+                }),
+                Box::new(|| {
+                    if let Ok(w) = FindWindowW(settings::CLASS, None) {
+                        let _ = PostMessageW(Some(w), settings::WIDGETS, WPARAM(0), LPARAM(0));
+                    }
+                }),
+            );
+            let times = nova_services::prayer::Prayer::new(app.ctx.clone(), app.weather.clone());
+            times.start();
+            app.times_file = Some(times);
+            app.show_widgets();
+        }
         app.live(rx)
     }
 }
@@ -839,9 +864,37 @@ impl App {
         self.load_prayer();
         self.listen();
         self.pop_ups(true);
+        self.read_calendar();
+        if let Some(t) = &self.times_file {
+            t.refresh();
+        }
+        desktop::time_format(self.features.bool("clock24"));
         self.show_times();
         self.schedule(false);
         (self.sound_at, self.dirty) = (now - LOOK_EVERY, true);
+    }
+
+    /// The desktop's widgets, the current Notchy's own; with none there, nothing of theirs is made.
+    fn show_widgets(&self) {
+        desktop::show(&self.dir);
+    }
+    /// The calendar's link as Settings saved it: read from then on, and never before there is one.
+    fn read_calendar(&mut self) {
+        let url = Store::new(self.dir.clone()).load("calendar.json").and_then(|c| c["url"].as_str().map(str::to_string)).unwrap_or_default();
+        if url == self.cal_url || self.trial.hidden {
+            return;
+        }
+        match &self.calendar {
+            Some(c) => {
+                c.set_url(&url);
+            }
+            None => {
+                let c = Calendar::new(self.ctx.clone());
+                c.start();
+                self.calendar = Some(c);
+            }
+        }
+        self.cal_url = url;
     }
 
     /// The Settings window, a process of its own; the one that is open comes to the front.
@@ -888,6 +941,7 @@ impl App {
             }
         }
         self.hear(now);
+        self.meet(now, ms);
         if ms >= self.remind_at && self.card.is_none() && self.features.bool("reminders") && !self.timer.focusing() && !self.quiet() && self.shown && self.mode < Mode::Toast {
             // the glass first, so the card doesn't come up without it
             if self.solid() || self.glass_at.is_some_and(|t| !self.glass_asked && now - t < Duration::from_millis(1500)) {
@@ -1907,6 +1961,8 @@ impl App {
             settings::TELL if m.wParam.0 == 0 => self.settle(now),
             settings::TELL if m.wParam.0 == 2 || m.wParam.0 == 3 => self.away = m.wParam.0 == 3,
             settings::TELL if m.wParam.0 == 4 => self.go_home(),
+            settings::TELL if m.wParam.0 == 7 => self.show_widgets(),
+            settings::TELL if m.wParam.0 == 8 => self.open_settings(),
             settings::TELL if m.wParam.0 >= 5 => self.stand(m.wParam.0 == 5),
             settings::TELL => {
                 self.ask_glass(now);

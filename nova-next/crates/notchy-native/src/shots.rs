@@ -133,6 +133,8 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
         ("toast-net-on", alert(Note::NetOn, "Back online", "after 3 min")),
         ("toast-url", alert(Note::Link, "example.com", "Open")),
         ("toast-color", Toast { color: css_color("#ff7a59"), ..alert(Note::Color, "#ff7a59", "") }),
+        ("toast-meet", alert(Note::Meet, "Design review", "in 10 min")),
+        ("toast-meet-now", alert(Note::MeetNow, "Design review", "Join")),
         ("toast-math", alert(Note::Math, "12*4+1 =", "49")),
         ("toast-text", alert(Note::Words, "1,250 words", "7,400 chars")),
         ("toast-shot", alert(Note::Shot, "Screenshot copied", "")),

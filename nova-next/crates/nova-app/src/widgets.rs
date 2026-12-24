@@ -2,36 +2,13 @@
 //! widgets.json and draws them). The page shows every widget and ready group as pictures; a
 //! click adds one to the desktop or takes it off. A widget's own right-click menu does the same
 //! from the desktop, and an open Settings hears about it.
-use serde_json::{json, Value};
+use serde_json::Value;
 
-use nova_render::{desktop, layout};
-
-fn slot_name(s: layout::Slot) -> &'static str {
-    match s {
-        layout::Slot::Wide => "wide",
-        layout::Slot::Small => "small",
-    }
-}
+use nova_render::desktop;
 
 /// The widgets and ready groups there are, and what's on the desktop.
 pub fn get() -> Value {
-    let widgets: Vec<Value> = desktop::WIDGETS.iter().map(|(id, ar, en, s)| json!({ "id": id, "ar": ar, "en": en, "slot": slot_name(*s), "soon": !desktop::ready(id) })).collect();
-    let groups: Vec<Value> = desktop::GROUPS
-        .iter()
-        .map(|(id, ar, en, preset, slots)| {
-            let rows = layout::preset(preset).map(|p| p.rows.iter().map(|r| r.iter().map(|s| slot_name(*s)).collect::<Vec<_>>()).collect::<Vec<_>>()).unwrap_or_default();
-            json!({ "id": id, "ar": ar, "en": en, "rows": rows, "slots": slots, "soon": !desktop::GROUPS_READY })
-        })
-        .collect();
-    let presets: Vec<Value> = layout::PRESETS
-        .iter()
-        .map(|p| json!({ "id": p.id, "rows": p.rows.iter().map(|r| r.iter().map(|s| slot_name(*s)).collect::<Vec<_>>()).collect::<Vec<_>>() }))
-        .collect();
-    let mut cfg = desktop::read(&crate::data_dir());
-    if let Some(o) = cfg.as_object_mut() {
-        o.remove("places");
-    }
-    json!({ "widgets": widgets, "groups": groups, "presets": presets, "config": cfg })
+    desktop::panel(&crate::data_dir())
 }
 
 /// The same, with every widget drawn as a picture (when the page opens).

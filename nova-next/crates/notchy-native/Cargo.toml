@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 nova-core = { path = "../nova-core" }
 nova-prayer = { path = "../nova-prayer" }
+nova-render = { path = "../nova-render" }
 nova-services = { path = "../nova-services" }
 nova-sys = { path = "../nova-sys" }
 # Settings only, a process of its own

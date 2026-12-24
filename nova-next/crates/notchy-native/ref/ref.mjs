@@ -346,6 +346,13 @@ async function places() {
   await js(`showToast('prayer', 'حان الآن موعد صلاة العشاء', '6:24 PM', 0, 30000)`); await shot('side-prayer');
   await fresh(); await at('left'); await js(`setTimer(120); Object.assign(state.timer, { remaining: 5400, endAt: Date.now() + 5400000, running: true }); drawTimer(); render();`); await shot('side-timer');
 }
+if (only === 'meet') {
+  await fresh();
+  await js(`showToast('meet', 'Design review', 'in 10 min', 0, 30000)`); await shot('toast-meet');
+  await js(`showToast('meet-now', 'Design review', 'Join', 0, 30000); document.getElementById('island').classList.add('meet-flash')`); await shot('toast-meet-now');
+  ws.close(); edge.kill(); server.close();
+  process.exit(0);
+}
 if (only === 'themes') {
   await fresh();
   await js(`window.__art = ${ART}; void 0`); await js(song({})); await js(`fire('onHover', true)`);

@@ -191,6 +191,7 @@ version = "0.1.0"
 dependencies = [
  "nova-core",
  "nova-prayer",
+ "nova-render",
  "nova-services",
  "nova-sys",
  "nova-web",
