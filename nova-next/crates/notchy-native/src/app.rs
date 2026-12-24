@@ -21,7 +21,7 @@ use windows::{
     },
 };
 
-use crate::{call, theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, mini, motion::*, paint::*, prayer, prayer::Prayer, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
+use crate::{call, theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, matches::{self, Matches}, mini, motion::*, paint::*, prayer, prayer::Prayer, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
 
 mod alerts;
 mod month;
@@ -48,6 +48,7 @@ enum Event {
     Sound(Told),
     /// the network's and the notifications' threads: what, and the news
     Service(String, Value),
+    Matches(matches::News),
     /// a copied picture, and that it is taller than wide
     Shot(Pixels, bool),
     Numbers(system::Told),
@@ -183,7 +184,7 @@ struct Moves {
     peek: Fade,
     carded: Anim,
     /// each tab's gap, name's room, name's opacity and colour
-    tabs: [[Anim; 4]; 7],
+    tabs: [[Anim; 4]; TABS],
     thumb: [Anim; 2],
     view: Anim,
     art: Anim,
@@ -243,7 +244,7 @@ impl Moves {
         self.open.show(now, mode == Mode::Open);
         self.peek.show(now, mode == Mode::Peek);
     }
-    fn looks(&self, now: Instant) -> [TabLook; 7] {
+    fn looks(&self, now: Instant) -> [TabLook; TABS] {
         self.tabs.map(|t| TabLook { gap: t[0].get(now), room: t[1].get(now).max(0.0), name: t[2].get(now), ink: t[3].get(now) })
     }
     fn tab(&mut self, now: Instant, open: usize) {
@@ -461,6 +462,8 @@ struct App {
     cal_url: String,
     calendar: Option<std::sync::Arc<Calendar>>,
     meetings: Meetings,
+    matches: Matches,
+    zone: String,
     /// keeps prayer-cache.json, which the desktop's widgets read
     times_file: Option<std::sync::Arc<nova_services::prayer::Prayer>>,
     /// what a click on the alert does
@@ -706,7 +709,7 @@ pub fn run(trial: Trial) -> Result<()> {
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None,
-            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
+            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: Matches::default(), zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
         };
@@ -983,6 +986,7 @@ impl App {
             self.load_prayer();
         }
         self.show_times();
+        self.show_matches();
         self.slow_net(now);
         if self.facts.alerts {
             match self.prayer.as_ref().and_then(|p| p.call(first, ms)) {
@@ -1052,6 +1056,53 @@ impl App {
                 (self.facts.prayer, self.dirty) = (v, true);
             }
         }
+    }
+
+    /// Asks for the matches when they are due (not over a full screen: a game has the connection to
+    /// itself), and shows them as they are at this minute.
+    fn show_matches(&mut self) {
+        let seen = self.facts.tab == MATCHES && self.mode == Mode::Open;
+        if !self.trial.hidden && !self.full {
+            if let Some(o) = self.matches.order(now_ms(), seen) {
+                let (tx, hwnd) = (self.tx.clone(), self.hwnd.0 as isize);
+                std::thread::spawn(move || {
+                    let _ = tx.send(Event::Matches(o.run()));
+                    let _ = unsafe { PostMessageW(Some(HWND(hwnd as *mut _)), WAKE, WPARAM(0), LPARAM(0)) };
+                });
+            }
+        }
+        let mut v = self.matches.view(now_ms(), &self.zone);
+        if let (Some(v), Some(was)) = (&mut v, &self.facts.matches) {
+            v.at = if seen { was.at.min(v.rows.len().saturating_sub(MATCH_ROWS)) } else { 0 };
+            v.goal = was.goal.clone();
+        }
+        if v != self.facts.matches {
+            (self.facts.matches, self.dirty) = (v, true);
+        }
+        for (id, b) in &self.matches.crests {
+            if !self.scene.has_crest(id) {
+                self.scene.set_crest(&self.kit, id, b, self.place.k);
+                self.dirty = true;
+            }
+        }
+        if self.facts.matches.is_none() && self.facts.tab == MATCHES {
+            self.select(Instant::now(), 0);
+        }
+    }
+
+    /// The next song's banner is not shown over a goal's.
+    fn show_goal(&mut self, now: Instant, g: Option<matches::Goal>) {
+        self.show_matches();
+        if let (Some(g), Some(v)) = (g, &mut self.facts.matches) {
+            (v.goal, self.dirty) = (Some(g), true);
+            self.peek_until = Some(now + Duration::from_secs(7));
+            if !self.glass_asked && !self.solid() {
+                self.ask_glass(now);
+            }
+        }
+    }
+    fn goal_shown(&self) -> bool {
+        self.facts.matches.as_ref().is_some_and(|m| m.goal.is_some())
     }
 
     /// The closed island's words on the screen's side.
@@ -1563,6 +1614,10 @@ impl App {
             }
             Event::Numbers(n) => self.number(Instant::now(), n),
             Event::Sound(t) => self.told(Instant::now(), t),
+            Event::Matches(n) => {
+                let g = self.matches.news(n, now_ms());
+                self.show_goal(Instant::now(), g);
+            }
             Event::Service(what, v) => self.service(Instant::now(), &what, &v),
             Event::Shot(p, tall) => self.shot(Instant::now(), p, tall),
             Event::Glass(g) => {
@@ -1602,7 +1657,10 @@ impl App {
         (self.song, self.song_at) = (m, now);
         if changed {
             self.lines.clear();
-            if !first && self.song.has && !self.song.title.is_empty() && !self.song.front && self.features.bool("trackPeek") {
+            if !first && self.song.has && !self.song.title.is_empty() && !self.song.front && self.features.bool("trackPeek") && !(self.goal_shown() && self.peek_until.is_some()) {
+                if let Some(m) = &mut self.facts.matches {
+                    m.goal = None;
+                }
                 // it comes with its glass
                 self.peek_until = Some(now + Duration::from_millis(3200));
                 if !self.glass_asked && !self.solid() {
@@ -1991,7 +2049,12 @@ impl App {
                 f.scroll = (f.scroll - (m.wParam.0 >> 16) as i16 as f32 / 1.2).clamp(0.0, whole_over(&self.kit, &f.text));
                 self.dirty = true;
             }
-            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab >= 5 && rows_over(self.facts.tab == 6, &self.facts.lists, self.cursor().0, self.cursor().1) > 0 => {
+            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == MATCHES && self.cursor().1 >= 168.0 && self.facts.matches.as_ref().is_some_and(|v| v.rows.len() > MATCH_ROWS) => {
+                let v = self.facts.matches.as_mut().unwrap();
+                v.at = if (m.wParam.0 >> 16) as i16 > 0 { v.at.saturating_sub(1) } else { (v.at + 1).min(v.rows.len() - MATCH_ROWS) };
+                self.dirty = true;
+            }
+            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && matches!(self.facts.tab, 5 | 6) && rows_over(self.facts.tab == 6, &self.facts.lists, self.cursor().0, self.cursor().1) > 0 => {
                 // the page's 100 px a notch settle on the second row on
                 let clips = self.facts.tab == 6;
                 let most = rows_over(clips, &self.facts.lists, self.cursor().0, self.cursor().1);
@@ -2106,6 +2169,12 @@ impl App {
                     }
                 }
                 22 => self.call_to_prayer(now, "العشاء", "6:24 PM".into()),
+                // a made-up match, Barcelona with lParam goals
+                23 => {
+                    let g = self.matches.made_up(now_ms(), m.lParam.0 as u32);
+                    self.show_goal(now, g);
+                }
+                24 => self.select(now, MATCHES),
                 n => self.select(now, n - 3),
             },
             MOVED => {
@@ -2487,9 +2556,9 @@ impl App {
             Mode::Open
         } else if toast {
             Mode::Toast
-        } else if self.peek_until.is_some() && !self.song.front && (self.solid() || !self.glass_asked) {
+        } else if self.peek_until.is_some() && (self.goal_shown() || !self.song.front) && (self.solid() || !self.glass_asked) {
             Mode::Peek
-        } else if timing || (self.song.has && self.song.playing && !self.song.front && self.features.bool("mediaPill")) {
+        } else if timing || self.facts.matches.as_ref().is_some_and(|m| m.live()) || (self.song.has && self.song.playing && !self.song.front && self.features.bool("mediaPill")) {
             Mode::Compact
         } else {
             Mode::Idle
@@ -2516,7 +2585,7 @@ impl App {
             (self.facts.timer.notch, self.dirty) = (timing, true);
         }
         let own = if next == Mode::Card { (card::WIDTH, self.card_h, CARD_R) } else { self.facts.toast.room() };
-        self.m.shape(now, next, self.shrinking, self.is_line(), self.song.has, own, self.facts.toast.note == Note::Prayer || self.facts.toast.lost(), (self.facts.mic_off, self.facts.sys.used.iter().any(|u| !u.is_empty())));
+        self.m.shape(now, next, self.shrinking, self.is_line(), self.song.has || (next == Mode::Peek && self.goal_shown()), own, self.facts.toast.note == Note::Prayer || self.facts.toast.lost(), (self.facts.mic_off, self.facts.sys.used.iter().any(|u| !u.is_empty())));
     }
 
     fn ask_glass(&mut self, now: Instant) {
@@ -2576,9 +2645,9 @@ impl App {
         } else { (0, 0) };
         let wave = match self.mode {
             Mode::Card => !self.facts.paused,
-            Mode::Peek => self.song.playing,
+            Mode::Peek => self.song.playing && !self.goal_shown(),
             Mode::Toast => self.facts.toast.moves && !self.m.side,
-            Mode::Compact => !self.is_line() && !self.facts.timer.notch,
+            Mode::Compact => !self.is_line() && !self.facts.timer.notch && !self.facts.playing_now(),
             Mode::Open => self.song.playing && self.facts.tab == 0,
             _ => false,
         };
@@ -2860,7 +2929,9 @@ mod tests {
                 m.shape(from, Mode::Compact, true, false, true, TOAST, false, (false, false));
             }
             for row in rows.iter().filter(|r| r[0] == name) {
-                let n: Vec<f32> = row[1..].iter().map(|v| v.parse().unwrap()).collect();
+                let mut n: Vec<f32> = row[1..].iter().map(|v| v.parse().unwrap()).collect();
+                // the page's closed notch is 170 wide, and goes to the same open card
+                n[1] = OPEN.0 - (OPEN.0 - n[1]) * (OPEN.0 - COMPACT.0) / (OPEN.0 - 170.0);
                 let at = from + Duration::from_millis(n[0] as u64);
                 let (c, o) = (m.compact.get(at), m.open.get(at));
                 let tint = TINT_CLOSED.mix(TINT_OPEN, m.tint.get(at).clamp(0.0, 1.0)).3;

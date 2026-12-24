@@ -4,7 +4,7 @@
 use windows::{core::Result, Win32::Graphics::Direct2D::ID2D1Bitmap};
 use windows_numerics::{Matrix3x2, Vector2};
 
-use crate::{theme, blur, card, card::Card, paint::*, lists, prayer, sound, system, timer::{self, Phase}};
+use crate::{theme, blur, card, card::Card, paint::*, lists, matches::{self, Stage}, prayer, sound, system, timer::{self, Phase}};
 
 pub const WIN_W: f32 = 640.0;
 pub const WIN_H: f32 = 360.0;
@@ -76,6 +76,7 @@ const CALENDAR: &[&str] = &["M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-
 const LINK: &[&str] = &["M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7", "M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"];
 const CALC: &[&str] = &["M6 2h12a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z", "M8 6h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01M8 19h8"];
 const WORDS: &[&str] = &["M4 6h16M4 12h16M4 18h10"];
+const BALL: &[&str] = &["M21.5 12a9.5 9.5 0 1 1-19 0a9.5 9.5 0 1 1 19 0Z", "M12 7.5l4.3 3.1-1.6 5H9.3l-1.6-5ZM12 7.5V2.6M16.3 10.6l4.8-1.5M14.7 15.6l2.9 4M9.3 15.6l-2.9 4M7.7 10.6 2.9 9.1"];
 const MOON: &[&str] = &["M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"];
 const CLOCK: &[&str] = &["M20 13a8 8 0 1 1-16 0a8 8 0 1 1 16 0Z", "M12 9v4l2 2M10 2h4"];
 const SPEAKER: &[&str] = &["M11 5 6 9H2v6h4l5 4z", "M15.5 8.5a5 5 0 0 1 0 7", "M19 5a10 10 0 0 1 0 14"];
@@ -102,7 +103,11 @@ const CROSS: &[&str] = &["M18 6 6 18M6 6l12 12"];
 // the prayer card's moon: a 90 px circle less the same circle 14 px up and to the left (104 px box)
 const CRESCENT: &[&str] = &["M19.1633 4.8367A10.3846 10.3846 0 1 1 4.8367 19.1633A10.3846 10.3846 0 0 0 19.1633 4.8367Z"];
 const S: Option<f32> = Some(1.9);
-pub const TAB_NAMES: [&str; 7] = ["Media", "Prayer", "Timer", "Sound", "System", "Notes", "Clipboard"];
+pub const TABS: usize = 8;
+pub const TAB_NAMES: [&str; TABS] = ["Media", "Prayer", "Timer", "Sound", "System", "Notes", "Clipboard", "Matches"];
+/// The Matches tab: second in the row, once the matches are known.
+pub const MATCHES: usize = 7;
+const ROW: [usize; TABS] = [0, MATCHES, 1, 2, 3, 4, 5, 6];
 /// A tab's name: one that is closing is smaller at once.
 pub fn tab_font(open: bool) -> Font {
     font(if open { 14.0 } else { 12.0 }, 600)
@@ -192,7 +197,9 @@ pub struct Facts {
     pub sound: sound::View,
     pub sys: system::View,
     pub lists: lists::View,
-    /// the open tab, 0 Media .. 6 Clipboard
+    /// None: not known yet, and no tab for them
+    pub matches: Option<matches::View>,
+    /// the open tab, 0 Media .. 6 Clipboard, 7 Matches
     pub tab: usize,
     /// None: the times are not known yet
     pub prayer: Option<prayer::View>,
@@ -203,6 +210,12 @@ pub struct Facts {
     pub copied: bool,
     /// it is being read: its time stands
     pub paused: bool,
+}
+impl Facts {
+    /// Barcelona plays now: the closed island is the match's (a running timer comes first).
+    pub fn playing_now(&self) -> bool {
+        !self.timer.notch && self.matches.as_ref().is_some_and(|m| m.live())
+    }
 }
 
 /// What an alert in the notch is about.
@@ -313,7 +326,7 @@ pub struct TabLook {
     pub name: f32,
     pub ink: f32,
 }
-pub fn tab_looks(open: usize) -> [TabLook; 7] {
+pub fn tab_looks(open: usize) -> [TabLook; TABS] {
     std::array::from_fn(|i| if i == open { TabLook { gap: 7.0, room: 90.0, name: 1.0, ink: 1.0 } } else { TabLook::default() })
 }
 
@@ -339,10 +352,10 @@ impl Default for Touch {
         Self { hover: [0.0; TARGETS], press: [0.0; TARGETS] }
     }
 }
-pub const TARGETS: usize = 75;
+pub const TARGETS: usize = 76;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
-    Tab(usize), // 0 Media .. 6 Clipboard
+    Tab(usize), // 0 Media .. 6 Clipboard, 7 Matches
     Settings,
     PopOut,
     Prev,
@@ -391,6 +404,7 @@ pub enum Target {
 impl Target {
     pub fn index(self) -> usize {
         match self {
+            Target::Tab(MATCHES) => 75,
             Target::Tab(i) => i,
             Target::Settings => 7,
             Target::PopOut => 8,
@@ -506,7 +520,7 @@ pub struct Frame {
     pub open: Layer,
     /// the next song's banner
     pub peek: Layer,
-    pub tabs: [TabLook; 7],
+    pub tabs: [TabLook; TABS],
     /// the light box behind the open tab: from the row's left, and how wide
     pub thumb: (f32, f32),
     /// the open tab arriving: 0..1 (it springs)
@@ -546,17 +560,27 @@ pub struct Scene {
     pic: Option<Pixels>,
     /// a long notification's words, drawn once
     strip: Option<Pixels>,
+    /// the clubs' pictures, in the notch and larger
+    crests: std::collections::HashMap<String, [Pixels; 2]>,
     /// where a layer on its way in or out is drawn first
     aside: Option<Surface>,
 }
 
+/// A club's picture in the notch and in a row, and the larger one, CSS px.
+const CREST: f32 = 19.0;
+const CREST_BIG: f32 = 48.0;
+/// A row of the Matches tab, and how many are in sight.
+const MATCH_ROW: f32 = 36.0;
+pub const MATCH_ROWS: usize = 2;
+
 /// Where the open island's parts are, for drawing and for the mouse.
 pub struct Places {
-    pub tabs: [Rect; 7],
+    pub tabs: [Rect; TABS],
     seg: Rect,
     gear: Rect,
     clock: f32,
-    temp: f32,
+    /// None: no room for it
+    temp: Option<f32>,
     art: Rect,
     title: (f32, f32),
     text_w: f32,
@@ -594,22 +618,26 @@ fn wrap(kit: &Kit, t: &str, f: Font, width: f32) -> Vec<String> {
 }
 
 impl Places {
-    pub fn new(kit: &Kit, r: Rect, f: &Facts, looks: &[TabLook; 7]) -> Places {
+    pub fn new(kit: &Kit, r: Rect, f: &Facts, looks: &[TabLook; TABS]) -> Places {
         let (left, right) = (r.x + 16.0, r.x + r.w - 16.0);
         // the tabs: icons, the open one with its name
         let mut x = left + 3.0;
-        let tabs = std::array::from_fn(|i| {
+        let mut tabs = [Rect::new(0.0, 0.0, 0.0, 0.0); TABS];
+        // eight stand closer than seven
+        let (more, pad) = (f.matches.is_some(), 2.0 * tab_pad(f));
+        for i in ROW.into_iter().filter(|i| more || *i != MATCHES) {
             let l = looks[i];
             let name = if l.room > 0.0 { l.room.min(kit.measure(TAB_NAMES[i], tab_font(i == f.tab))) } else { 0.0 };
-            let w = if i == f.tab { 24.0 } else { 18.0 } + 16.0 + l.gap + name;
-            let t = Rect::new(x, 13.0, w, 30.0);
+            let w = if i == f.tab { 24.0 } else { pad } + 16.0 + l.gap + name;
+            tabs[i] = Rect::new(x, 13.0, w, 30.0);
             x += w + 2.0;
-            t
-        });
+        }
         let seg = Rect::new(left, 10.0, x - 2.0 + 3.0 - left, 36.0);
         let gear = Rect::new(right - 2.0 - 26.0, 15.0, 26.0, 26.0);
         let clock_x = gear.x - 12.0 - kit.measure(&f.time, TIME);
         let temp_x = clock_x - 12.0 - f.temp.as_deref().map_or(0.0, |t| kit.measure(t, font(13.0, 600)));
+        // where the row ends once the open tab has its whole name
+        let end = left + 3.0 + (TABS - 1) as f32 * (pad + 18.0) + 47.0 + kit.measure(TAB_NAMES[f.tab], tab_font(true)) + 3.0;
         // Media, centred in what the top row leaves
         let mid = 54.0 + (r.h - 54.0 - 16.0).max(0.0) / 2.0;
         let art = Rect::new(left, mid - 66.0, 132.0, 132.0);
@@ -629,7 +657,7 @@ impl Places {
             seg,
             gear,
             clock: clock_x,
-            temp: temp_x,
+            temp: (!more || temp_x >= end + 10.0).then_some(temp_x),
             art,
             title: (bx, top),
             text_w: eq_x - 12.0 - bx,
@@ -665,6 +693,9 @@ impl Places {
         if self.gear.has(x, y) {
             return Some(Target::Settings);
         }
+        if f.tab == MATCHES {
+            return None;
+        }
         if f.tab == 1 {
             return (f.prayer.is_some() && self.bell().has(x, y)).then_some(Target::Bell);
         }
@@ -693,6 +724,11 @@ impl Places {
         }
         [Target::Prev, Target::Toggle, Target::Next].into_iter().zip(self.ctl).find(|(_, r)| r.has(x, y)).map(|(t, _)| t)
     }
+}
+
+/// How far a closed tab's icon is from its edges.
+fn tab_pad(f: &Facts) -> f32 {
+    if f.matches.is_some() { 7.0 } else { 9.0 }
 }
 
 pub const PRESETS: [u32; 4] = [1, 5, 10, 25];
@@ -848,6 +884,9 @@ fn note_look(f: &Facts) -> (&'static [&'static str], Rgba, Rgba) {
 fn between(r: Rect, f: &Facts) -> Rect {
     let (left, right) = (if f.mic_off { 24.0 } else { 0.0 }, if f.sys.used.iter().any(|u| !u.is_empty()) { 22.0 } else { 0.0 });
     Rect { x: r.x + left, w: r.w - left - right, ..r }
+}
+fn score(m: &matches::Match) -> String {
+    format!("{} - {}", m.sides[0].score, m.sides[1].score)
 }
 /// How high the System tab's two rows are.
 fn system_row(r: Rect) -> f32 {
@@ -1081,7 +1120,7 @@ fn about(x: f32, y: f32, sx: f32, sy: f32) -> Matrix3x2 {
 
 impl Scene {
     pub fn new() -> Scene {
-        Scene { glass: None, glass_bmp: None, art: Art::default(), card: None, art_bmp: [None, None], pic: None, strip: None, aside: None }
+        Scene { crests: Default::default(), glass: None, glass_bmp: None, art: Art::default(), card: None, art_bmp: [None, None], pic: None, strip: None, aside: None }
     }
     /// What belongs to a surface that is gone is made again.
     pub fn renew(&mut self) {
@@ -1114,6 +1153,24 @@ impl Scene {
             s.lay(p, px(at), (px(x), px(y), px(x + room)));
         }
         Rect::new(x, y, room, kit.line(NOTE_TEXT))
+    }
+    pub fn has_crest(&self, id: &str) -> bool {
+        self.crests.contains_key(id)
+    }
+    /// A club's picture; one that can't be read is left out.
+    pub fn set_crest(&mut self, kit: &Kit, id: &str, bytes: &[u8], k: f32) {
+        let at = |side: f32| kit.decode_square(bytes, (side * k).round() as u32).unwrap_or_default();
+        self.crests.insert(id.into(), [at(CREST), at(CREST_BIG)]);
+    }
+    fn crest(&self, s: &Surface, id: &str, x: f32, y: f32, big: bool) -> Result<()> {
+        let side = if big { CREST_BIG } else { CREST };
+        match self.crests.get(id).map(|c| &c[big as usize]).filter(|p| !p.px.is_empty()) {
+            Some(p) => {
+                s.image(&s.bitmap(p)?, s.snap_rect(Rect::new(x, y, side, side)), 1.0);
+                Ok(())
+            }
+            None => Ok(()),
+        }
     }
     pub fn set_pic(&mut self, p: Option<Pixels>) {
         self.pic = p;
@@ -1390,6 +1447,9 @@ impl Scene {
     /// and for five bars 60 times a second that was most of a core.
     pub fn wave(&self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: Option<f32>) -> Rect {
         let r = Rect { x: s.snap(fr.rect().x), ..fr.rect() };
+        if f.playing_now() && fr.compact == Layer::IN {
+            return Rect::new(r.x, r.y, 0.0, 0.0);
+        }
         let n = if fr.pose.side() && fr.open != Layer::IN && fr.peek != Layer::IN { 4 } else { 5 };
         let ((x, y), size) = if n == 4 { (side_eq(r), SMALL) } else if fr.open == Layer::IN { (Places::new(kit, r, f, &fr.tabs).eq, BIG) } else if fr.peek == Layer::IN { ((r.x + r.w - 49.0, 29.0), BIG) } else { let r = between(r, f); ((r.x + r.w - 14.0 - 20.5, r.y + r.h / 2.0 - 6.5), SMALL) };
         if t.is_some() {
@@ -1427,6 +1487,18 @@ impl Scene {
             s.icon(kit, CLOCK, Rect::new(r.x + 4.0, r.y + r.h / 2.0 - 9.0, 18.0, 18.0), S, c)?;
             return s.text(kit, &t, font, r.x + r.w - 14.0 - kit.measure(&t, font), r.y + (r.h - kit.line(font)) / 2.0, 0.0, 1000.0, false, c);
         }
+        if let Some(m) = f.matches.as_ref().filter(|m| m.live()).map(|m| &m.big) {
+            // the crests around the score, and the minute
+            let (mid, big, small) = (r.y + r.h / 2.0, Font { size: 15.0, ..TIME }, Font { size: 13.0, ..TIME });
+            let (score, y) = (score(m), mid - CREST / 2.0);
+            let (x, w) = (r.x + 11.0, kit.measure(&score, big));
+            self.crest(s, &m.sides[0].id, x, y, false)?;
+            s.text(kit, &score, big, x + CREST + 7.0, mid - kit.line(big) / 2.0, 0.0, 1000.0, false, WHITE)?;
+            self.crest(s, &m.sides[1].id, x + CREST + 14.0 + w, y, false)?;
+            let end = r.x + r.w - 12.0;
+            s.fill(Rect::new(end - kit.measure(&m.clock, small) - 13.0, mid - 3.0, 6.0, 6.0), 3.0, MINT)?;
+            return self.to_right(kit, s, &m.clock, small, end, mid - kit.line(small) / 2.0, 0.0, MINT);
+        }
         let a = s.snap_rect(Rect::new(r.x + 10.0, r.y + r.h / 2.0 - 10.0, 20.0, 20.0));
         if !self.art.small.px.is_empty() {
             let [_, small, ..] = self.arts(s, fr.compact != Layer::IN)?;
@@ -1437,6 +1509,59 @@ impl Scene {
             (None, true) => Ok(()),
             (t, p) => self.eq(s, r.x + r.w - 14.0 - 20.5, r.y + r.h / 2.0 - 6.5, SMALL, t.filter(|_| p), 5),
         }
+    }
+
+    /// Barcelona's match, on or coming, over the rest of the day's and the next ones.
+    fn matches(&self, kit: &Kit, s: &Surface, r: Rect, v: &matches::View) -> Result<()> {
+        let (x, w) = (r.x + 16.0, r.w - 32.0);
+        let b = s.snap_rect(Rect::new(x, 54.0, w, 106.0));
+        panel(kit, s, b, 16.0)?;
+        let m = &v.big;
+        let name = font(12.5, 600);
+        for (i, side) in m.sides.iter().enumerate() {
+            let c = Rect::new(if i == 0 { b.x } else { b.x + b.w - 156.0 }, b.y, 156.0, b.h);
+            self.crest(s, &side.id, c.x + (c.w - CREST_BIG) / 2.0, b.y + 16.0, true)?;
+            let room = kit.measure(&side.name, name).min(c.w - 16.0);
+            s.text(kit, &side.name, name, c.x + (c.w - room) / 2.0, b.y + 72.0, 0.0, room + 0.5, false, WHITE)?;
+        }
+        let (small, big) = (font(12.5, 600), Font { size: if m.stage == Stage::Soon { 22.0 } else { 36.0 }, weight: 700, ..TIME });
+        // before it, the hour stands where the score will be
+        let (said, under, c) = match m.stage {
+            Stage::Soon if v.when.1.is_empty() => (v.when.0.clone(), "", SOFT),
+            Stage::Soon => (v.when.1.clone(), v.when.0.as_str(), SOFT),
+            Stage::Live => (score(m), m.clock.as_str(), MINT),
+            Stage::Over => (score(m), "Full time", SOFT),
+        };
+        self.middle(kit, s, b, &m.league, font(10.5, 500), b.y + 14.0, DIM)?;
+        self.middle(kit, s, b, &said, big, b.y + 50.0 - kit.line(big) / 2.0, WHITE)?;
+        self.middle(kit, s, b, under, small, b.y + 74.0, c)?;
+        if v.rows.is_empty() {
+            return Ok(());
+        }
+        let rows = &v.rows[v.at..(v.at + MATCH_ROWS).min(v.rows.len())];
+        let b = s.snap_rect(Rect::new(x, 168.0, w, 76.0));
+        panel(kit, s, b, 16.0)?;
+        let f = font(13.0, 500);
+        for (i, (m, when)) in rows.iter().enumerate() {
+            let y = b.y + 2.0 + i as f32 * MATCH_ROW;
+            if i > 0 {
+                s.fill(s.snap_rect(Rect::new(b.x + 14.0, y, b.w - 28.0, 1.0)), 0.0, white(0.08))?;
+            }
+            let (top, line) = (y + (MATCH_ROW - CREST) / 2.0, y + (MATCH_ROW - kit.line(f)) / 2.0);
+            let names = format!("{} - {}", m.sides[0].name, m.sides[1].name);
+            let room = kit.measure(&names, f).min(b.w - 200.0);
+            self.crest(s, &m.sides[0].id, b.x + 14.0, top, false)?;
+            s.text(kit, &names, f, b.x + 41.0, line, 0.0, room + 0.5, false, WHITE)?;
+            self.crest(s, &m.sides[1].id, b.x + 49.0 + room, top, false)?;
+            let (said, c) = match m.stage {
+                Stage::Soon => (when.clone(), SOFT),
+                Stage::Live => (format!("{}   {}", score(m), m.clock), MINT),
+                Stage::Over => (format!("{}   FT", score(m)), SOFT),
+            };
+            self.to_right(kit, s, &said, Font { tabular: true, ..f }, b.x + b.w - 14.0, line, 0.0, c)?;
+        }
+        let over = v.rows.len().saturating_sub(MATCH_ROWS) as f32 * MATCH_ROW;
+        scrollbar(s, Rect::new(b.x, b.y + 12.0, b.w - 4.0, b.h - 24.0), over, v.at as f32 * MATCH_ROW)
     }
 
     /// Words in the middle of the island on the screen's side.
@@ -1478,6 +1603,14 @@ impl Scene {
             let c = phase_color(f.timer.phase);
             s.icon(kit, CLOCK, Rect::new(r.x + 15.0, mid - 26.0, 18.0, 18.0), S, c)?;
             return self.middle(kit, s, r, &fmt(f.timer.left.ceil()), Font { size: 11.5, ..TIME }, mid + 10.0, c);
+        }
+        if let Some(m) = f.matches.as_ref().filter(|m| m.live()).map(|m| &m.big) {
+            let (big, small) = (Font { size: 13.0, ..TIME }, Font { size: 11.0, ..TIME });
+            let x = r.x + (r.w - CREST) / 2.0;
+            self.crest(s, &m.sides[0].id, x, mid - 47.0, false)?;
+            self.middle(kit, s, r, &score(m), big, mid - 19.0 - kit.line(big) / 2.0 + 4.0, WHITE)?;
+            self.crest(s, &m.sides[1].id, x, mid - 2.0, false)?;
+            return self.middle(kit, s, r, &m.clock, small, mid + 26.0, MINT);
         }
         let a = s.snap_rect(Rect::new(r.x + 12.0, mid - 20.5, 20.0, 20.0));
         if !self.art.small.px.is_empty() {
@@ -1531,11 +1664,11 @@ impl Scene {
         let th = Rect { x: th.x + fr.thumb.0, ..th };
         s.shadow(kit, th, 11.0, false, Shadow { y: 2.0, blur: 8.0, spread: 0.0, color: black(0.25) })?;
         s.fill(th, 11.0, white(0.92))?;
-        for (i, icon) in [NOTE, MOON, CLOCK, SPEAKER, PULSE, PAGE, CLIP].into_iter().enumerate() {
+        for (i, icon) in [NOTE, MOON, CLOCK, SPEAKER, PULSE, PAGE, CLIP, BALL].into_iter().enumerate().filter(|(i, _)| p.tabs[*i].w > 0.0) {
             let b = p.tabs[i];
             let l = fr.tabs[i];
-            let c = SOFT.mix(WHITE, t.hover[i] * (1.0 - l.ink)).mix(INK, l.ink);
-            let x = b.x + if i == f.tab { 11.0 } else { 9.0 };
+            let c = SOFT.mix(WHITE, t.hover[Target::Tab(i).index()] * (1.0 - l.ink)).mix(INK, l.ink);
+            let x = b.x + if i == f.tab { 11.0 } else { tab_pad(f) };
             s.icon(kit, icon, Rect::new(x, 20.0, 16.0, 16.0), S, c)?;
             if l.name > 0.0 && l.room > 0.0 {
                 let f = tab_font(i == f.tab);
@@ -1546,8 +1679,8 @@ impl Scene {
             }
         }
         let f13 = font(13.0, 600);
-        if let Some(d) = &f.temp {
-            s.text(kit, d, f13, p.temp, 28.0 - kit.line(f13) / 2.0, 0.0, 1000.0, false, WHITE)?;
+        if let Some((d, x)) = f.temp.as_ref().zip(p.temp) {
+            s.text(kit, d, f13, x, 28.0 - kit.line(f13) / 2.0, 0.0, 1000.0, false, WHITE)?;
         }
         s.text(kit, &f.time, TIME, p.clock, 20.3, 15.4, 1000.0, false, WHITE)?;
         let g = t.hover[Target::Settings.index()];
@@ -1574,6 +1707,9 @@ impl Scene {
 
     #[allow(clippy::too_many_arguments)]
     fn tab(&mut self, kit: &Kit, s: &Surface, r: Rect, p: &Places, fr: &Frame, f: &Facts, t: &Touch) -> Result<()> {
+        if f.tab == MATCHES {
+            return f.matches.as_ref().map_or(Ok(()), |v| self.matches(kit, s, r, v));
+        }
         if f.tab == 1 {
             return self.prayer(kit, s, r, p, f);
         }
@@ -2292,6 +2428,16 @@ impl Scene {
 
     /// The next song's banner.
     fn peek(&mut self, kit: &Kit, s: &Surface, r: Rect, fr: &Frame, f: &Facts) -> Result<()> {
+        if let Some((m, g)) = f.matches.as_ref().and_then(|m| Some((&m.big, m.goal.as_ref()?))) {
+            let (x, total) = (r.x + 79.0, Font { size: 25.0, weight: 700, ..TIME });
+            let (said, side) = (score(m), &m.sides[g.side]);
+            let left = r.x + r.w - 20.0 - kit.measure(&said, total);
+            self.crest(s, &side.id, r.x + 16.0, 14.0, true)?;
+            s.text(kit, &format!("GOAL · {}", g.at), Font { spacing: 0.63, ..font(10.5, 600) }, x, 11.387, 13.6, left - x, false, MINT)?;
+            s.text(kit, &side.name, Font { spacing: -0.15, ..font(15.0, 600) }, x, 26.988, 18.75, left - x - 8.0, false, WHITE)?;
+            s.text(kit, &g.by, font(12.5, 400), x, 47.737, 16.875, left - x - 8.0, false, SOFT)?;
+            return s.text(kit, &said, total, left, (r.h - kit.line(total)) / 2.0, 0.0, 1000.0, false, WHITE);
+        }
         let a = s.snap_rect(Rect::new(r.x + 12.0, 11.0, 54.0, 54.0));
         s.shadow(kit, a, 16.0, false, Shadow { y: 6.0, blur: 18.0, spread: 0.0, color: black(0.45) })?;
         s.ring(kit, a.inset(-0.5), 16.5, a, 16.0, white(0.15))?;

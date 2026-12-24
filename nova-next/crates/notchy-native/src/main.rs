@@ -18,6 +18,7 @@ mod files;
 mod grab;
 mod leveldb;
 mod lists;
+mod matches;
 mod mini;
 mod motion;
 mod paint;
