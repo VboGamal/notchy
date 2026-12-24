@@ -171,6 +171,8 @@ pub struct Facts {
     pub has: bool,
     pub title: String,
     pub artist: String,
+    /// said in the artist's place for a moment, in red
+    pub oops: Option<&'static str>,
     pub playing: bool,
     pub pos: f32,
     pub dur: f32,
@@ -1379,7 +1381,7 @@ impl Scene {
         // the song
         let (bx, top) = p.title;
         s.text(kit, &f.title, TITLE, bx, top, 20.0, p.text_w, false, WHITE)?;
-        s.text(kit, &f.artist, font(12.5, 400), bx, top + 22.0, 16.875, p.text_w, false, SOFT)?;
+        s.text(kit, f.oops.unwrap_or(&f.artist), font(12.5, 400), bx, top + 22.0, 16.875, p.text_w, false, if f.oops.is_some() { Rgba(255.0, 69.0, 58.0, 1.0) } else { SOFT })?;
         if fr.wave.is_some() || !f.playing {
             self.eq(s, p.eq.0, p.eq.1, BIG, fr.wave.filter(|_| f.playing))?;
         }

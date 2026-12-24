@@ -187,6 +187,14 @@ impl App {
         match what {
             "network" => self.network(now, v),
             "app-notify" => self.notified(now, v),
+            "mini" => {
+                self.popping = false;
+                if *v == true {
+                    (self.hover, self.pinned) = (false, false);
+                } else {
+                    self.oops(now, "Couldn't find this video's YouTube link");
+                }
+            }
             _ => {}
         }
     }

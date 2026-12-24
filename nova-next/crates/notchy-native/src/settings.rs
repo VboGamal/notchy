@@ -152,6 +152,13 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
     DefWindowProcW(h, m, wp, lp)
 }
 
+/// Settings and the mini player share one browser profile, so both ask for it the same way.
+/// HardwareMediaKeyHandling off: the mini player isn't a song playing in Windows.
+pub const WEB_ARGS: &str = "--autoplay-policy=no-user-gesture-required --disable-features=HardwareMediaKeyHandling";
+pub fn web_folder() -> String {
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("notchy-native").join("EBWebView").to_string_lossy().into()
+}
+
 pub fn run(island: isize, dir: PathBuf) -> Result<(), String> {
     let e = |e: windows::core::Error| e.to_string();
     let hwnd = unsafe {
@@ -172,8 +179,7 @@ pub fn run(island: isize, dir: PathBuf) -> Result<(), String> {
     let ctx = Ctx { emit: Arc::new(|_, _| {}), dir, features: Arc::new(Mutex::new(features.get())) };
     let mut me = Settings { hwnd, island: HWND(island as *mut _), features, place: System::new(ctx), later };
 
-    let web = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("notchy-native").join("EBWebView");
-    let env = nova_web::environment(&web.to_string_lossy(), "")?;
+    let env = nova_web::environment(&web_folder(), WEB_ARGS)?;
     let mut r = RECT::default();
     unsafe {
         let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);

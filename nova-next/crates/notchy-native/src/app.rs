@@ -20,7 +20,7 @@ use windows::{
     },
 };
 
-use crate::{blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, motion::*, paint::*, prayer, prayer::Prayer, scene::*, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}};
+use crate::{blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, mini, motion::*, paint::*, prayer, prayer::Prayer, scene::*, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
 
 mod alerts;
 mod month;
@@ -36,6 +36,7 @@ const WAVE_STEP: Duration = Duration::from_millis(16);
 const WAKE: u32 = WM_APP; // something is waiting in the channel
 const MOVED: u32 = WM_APP + 1; // the displays changed
 const PICKED: u32 = WM_APP + 3; // a day in the calendar, year << 16 | month << 8 | day
+const MENU: u32 = WM_APP + 6; // the icon by the clock was pressed
 const TRY: u32 = WM_APP + 2; // hidden runs only: 1 a card now, 2 a prayer's alert now, 3 to 9 a tab, 10 the timer ends in lParam ms, 11 the microphone, 12 the volume, 13 made-up apps, 14 the microphone (1) and camera (2) in use, 15 the graphics card at lParam °C, 16 five made-up copies, 17 a notification (long when lParam is 1), 18 song lParam plays, 19 the internet goes (0) or is back (1), 20 the keyboard is lParam, 21 a copied address (0), sum (1), colour (2)
 
 enum Event {
@@ -250,22 +251,34 @@ struct Place {
     top: i32,
     width: i32,
     k: f32,
+    /// how far from the display's middle it was dragged
+    mid: f32,
 }
 impl Place {
-    /// shortcut: always the middle of the main display's top edge, until dragging it is brought over
-    fn main_display() -> Place {
+    /// Where it was dragged to, or the middle of the main display's top edge.
+    fn load(dir: &Path) -> Place {
+        let v = Store::new(dir.into()).load("place.json").unwrap_or(Value::Null);
+        let n = |k: &str| v[k].as_f64().unwrap_or(0.0);
+        Place::at(POINT { x: n("x") as i32, y: n("y") as i32 }, n("mid") as f32)
+    }
+
+    /// On the display at `p`, that far from its middle.
+    /// shortcut: always on the top edge and with its whole window on the display; the current Notchy also floats lower and stands on the sides
+    fn at(p: POINT, mid: f32) -> Place {
         unsafe {
-            let m = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+            let m = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
             let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
             let _ = GetMonitorInfoW(m, &mut mi);
             let (mut dx, mut dy) = (96, 96);
             let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-            Place { left: mi.rcMonitor.left, top: mi.rcMonitor.top, width: (mi.rcMonitor.right - mi.rcMonitor.left).max(1), k: dx as f32 / 96.0 }
+            let (width, k) = ((mi.rcMonitor.right - mi.rcMonitor.left).max(1), dx as f32 / 96.0);
+            let room = ((width as f32 / k - WIN_W) / 2.0).max(0.0);
+            Place { left: mi.rcMonitor.left, top: mi.rcMonitor.top, width, k, mid: if mid.abs() < 40.0 { 0.0 } else { mid.clamp(-room, room) } }
         }
     }
     /// the window's left, in device pixels
     fn x(&self) -> i32 {
-        let left = ((self.width as f32 / self.k - WIN_W) / 2.0).round();
+        let left = ((self.width as f32 / self.k - WIN_W) / 2.0 + self.mid).round();
         self.left + (left * self.k).round() as i32
     }
     fn size(&self) -> (i32, i32) {
@@ -391,6 +404,17 @@ struct App {
     card_cursor: (f32, f32),
     counted: Instant,
     copied_until: Option<Instant>,
+    oops_until: Option<Instant>,
+    /// a video is being taken out of its tab
+    popping: bool,
+    /// hidden from the menu
+    away: bool,
+    /// pressed on an empty part: where, and that it is dragged now
+    press: Option<(POINT, bool)>,
+    /// how far from its middle the island is held
+    grab: f32,
+    /// stays shut until the cursor leaves
+    leave: bool,
 
     glass_asked: bool,
     glass_at: Option<Instant>,
@@ -421,7 +445,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             LRESULT(0)
         }
+        tray::TRAY => {
+            if matches!(lp.0 as u32, WM_LBUTTONUP | WM_RBUTTONUP) {
+                let _ = PostMessageW(Some(h), MENU, WPARAM(0), LPARAM(0));
+            }
+            LRESULT(0)
+        }
         WM_DESTROY => {
+            tray::remove(h);
             PostQuitMessage(0);
             LRESULT(0)
         }
@@ -546,7 +577,7 @@ pub fn run(trial: Trial) -> Result<()> {
             weather.start_weather();
         }
 
-        let place = Place::main_display();
+        let place = Place::load(&own_folder(&trial));
         let kit = Kit::new(place.k)?;
         let s = Surface::new(&kit, place.size().0, place.size().1, place.k)?;
         let now = Instant::now();
@@ -561,7 +592,7 @@ pub fn run(trial: Trial) -> Result<()> {
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None,
-            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None,
+            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, grab: 0.0, leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
         };
@@ -569,6 +600,7 @@ pub fn run(trial: Trial) -> Result<()> {
         app.listen();
         if !app.trial.hidden {
             app.lists.known(nova_sys::clip::read_text());
+            tray::add(app.hwnd, &app.dir);
         }
         app.schedule(false);
         app.live(rx)
@@ -587,8 +619,10 @@ impl App {
             while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
                 if msg.message == WM_QUIT {
                     if !self.trial.hidden {
-                        if let Ok(h) = unsafe { FindWindowW(settings::CLASS, None) } {
-                            let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+                        for class in [settings::CLASS, mini::CLASS] {
+                            if let Ok(h) = unsafe { FindWindowW(class, None) } {
+                                let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+                            }
                         }
                     }
                     return self.report();
@@ -647,7 +681,7 @@ impl App {
                 continue;
             }
             let mut until = poll.min(second);
-            for t in [self.toast_until, self.copied_until, self.peek_until, self.next_read(now)].into_iter().flatten() {
+            for t in [self.toast_until, self.copied_until, self.oops_until, self.peek_until, self.next_read(now)].into_iter().flatten() {
                 until = until.min(t);
             }
             if let Some(t) = self.out_at {
@@ -1252,6 +1286,9 @@ impl App {
         if self.peek_until.is_some_and(|t| now >= t) {
             self.peek_until = None;
         }
+        if self.oops_until.is_some_and(|t| now >= t) {
+            (self.oops_until, self.facts.oops, self.dirty) = (None, None, true);
+        }
         if self.copied_until.is_some_and(|t| now >= t) {
             (self.copied_until, self.facts.copied, self.dirty) = (None, false, true);
         }
@@ -1447,6 +1484,13 @@ impl App {
 
     /// core.rs poll_cursor and update_line
     fn poll(&mut self, now: Instant) {
+        if self.press.is_some() {
+            // let go of where this window didn't hear it
+            if unsafe { GetCapture() } == self.hwnd {
+                return;
+            }
+            self.drop(now);
+        }
         self.update_line(now);
         if !self.shown {
             return;
@@ -1465,9 +1509,9 @@ impl App {
         let clickable = self.mode == Mode::Card || (self.mode == Mode::Toast && self.facts.toast.stays);
         let pad = if self.active { 8.0 } else if self.is_line() { 6.0 } else { 2.0 };
         if fx > pad || fy > pad || self.trial.hidden {
-            self.inside = None;
+            (self.inside, self.leave) = (None, false);
             self.set_active(now, false);
-        } else {
+        } else if !self.leave {
             let since = *self.inside.get_or_insert(now);
             let click = !self.is_line() && unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000 != 0;
             if !self.active && (clickable || now - since >= if self.is_line() { LINE_INTENT } else { HOVER_INTENT } || click) {
@@ -1549,7 +1593,21 @@ impl App {
                 self.change(now, |t, len| t.begin(now, timer::Phase::Focus, len));
             }
         }
-        let at = || ((m.lParam.0 & 0xffff) as i16 as f32 / self.place.k, (m.lParam.0 >> 16 & 0xffff) as i16 as f32 / self.place.k);
+        let k = self.place.k;
+        let at = || ((m.lParam.0 & 0xffff) as i16 as f32 / k, (m.lParam.0 >> 16 & 0xffff) as i16 as f32 / k);
+        match m.message {
+            WM_LBUTTONDOWN if self.active && self.hit(at().0, at().1).is_none() => {
+                let mut p = POINT::default();
+                unsafe {
+                    let _ = GetCursorPos(&mut p);
+                    SetCapture(self.hwnd);
+                }
+                self.press = Some((p, false));
+            }
+            WM_MOUSEMOVE if self.drag()? => return Ok(()),
+            WM_LBUTTONUP if self.drop(now) => return Ok(()),
+            _ => {}
+        }
         match m.message {
             WM_MOUSEMOVE if self.active || self.slide.is_some() => {
                 let (x, y) = at();
@@ -1750,20 +1808,131 @@ impl App {
                 n => self.select(now, n - 3),
             },
             MOVED => {
-                self.place = Place::main_display();
-                self.kit = Kit::new(self.place.k)?;
-                self.s = Surface::new(&self.kit, self.place.size().0, self.place.size().1, self.place.k)?;
-                self.scene = Scene::new();
-                if !self.front_glass.is_empty() {
-                    self.scene.set_glass(Some(self.front_glass.clone()));
-                }
-                // the cover at the new scale comes with the song, asked for as new
-                self.song = Song::default();
-                (self.dirty, self.shown) = (true, false);
+                self.place = Place::load(&self.dir);
+                self.rescale()?;
             }
+            MENU => self.menu(),
             _ => {}
         }
         Ok(())
+    }
+
+    /// Everything again at the display's scale.
+    fn rescale(&mut self) -> Result<()> {
+        self.kit = Kit::new(self.place.k)?;
+        self.s = Surface::new(&self.kit, self.place.size().0, self.place.size().1, self.place.k)?;
+        self.scene = Scene::new();
+        if !self.front_glass.is_empty() {
+            self.scene.set_glass(Some(self.front_glass.clone()));
+        }
+        // the cover at the new scale comes with the song, asked for as new
+        self.song = Song::default();
+        (self.dirty, self.shown) = (true, false);
+        Ok(())
+    }
+
+    // ---- dragging it along the screen's top edge ----
+    /// The cursor moved with the island pressed; true once it is a drag.
+    fn drag(&mut self) -> Result<bool> {
+        let Some((from, dragging)) = self.press else { return Ok(false) };
+        let mut p = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut p) };
+        if !dragging {
+            if ((p.x - from.x) as f32).hypot((p.y - from.y) as f32) < 5.0 * self.place.k {
+                return Ok(false);
+            }
+            // held near where it was pressed, on the closed island it becomes
+            self.grab = ((from.x - self.place.x()) as f32 / self.place.k - WIN_W / 2.0).clamp(16.0 - IDLE.0 / 2.0, IDLE.0 / 2.0 - 16.0);
+            self.press = Some((from, true));
+            (self.hover, self.pinned, self.out_at) = (false, false, None);
+        }
+        let on = Place::at(p, 0.0);
+        let to = Place::at(p, (p.x - on.left) as f32 / on.k - on.width as f32 / on.k / 2.0 - self.grab);
+        let was = std::mem::replace(&mut self.place, to);
+        if was.k != to.k {
+            self.rescale()?;
+        }
+        self.come();
+        Ok(true)
+    }
+
+    /// The window to the island's place.
+    fn come(&self) {
+        unsafe {
+            let _ = SetWindowPos(self.hwnd, None, self.place.x(), self.place.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+
+    /// Let go of; true when it was dragged.
+    fn drop(&mut self, now: Instant) -> bool {
+        let Some((_, dragged)) = self.press.take() else { return false };
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+        if dragged {
+            self.keep_place();
+            // it doesn't open under the cursor that brought it, until that leaves
+            self.set_active(now, false);
+            (self.hover, self.out_at, self.inside, self.leave) = (false, None, None, true);
+        }
+        dragged
+    }
+
+    fn keep_place(&self) {
+        let p = &self.place;
+        let _ = Store::new(self.dir.clone()).save("place.json", &json!({ "x": p.left + p.width / 2, "y": p.top, "mid": p.mid }));
+    }
+
+    // ---- the mini player ----
+    /// The video out of its browser tab, into the mini player; the tab goes on from there when it closes.
+    fn pop_out(&mut self, now: Instant) {
+        let app = self.song.app.clone();
+        let Some(proc) = mini::browser(&app) else { return self.oops(now, "Works with YouTube in Chrome, Edge or Brave") };
+        if std::mem::replace(&mut self.popping, true) {
+            return;
+        }
+        let (at, playing, title) = (self.song.now(self.song_at).max(0.0), self.song.playing, self.song.title.clone());
+        // paused first, so the tab stops where the mini player goes on
+        self.command(format!("pauseapp {app}"));
+        if self.trial.hidden {
+            return;
+        }
+        let (tx, system, dir, window) = (self.tx.clone(), self.system.clone(), self.dir.clone(), self.hwnd.0 as isize);
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            let short: String = title.chars().take(200).collect();
+            let found: Value = serde_json::from_str(&nova_sys::yturl::yt_url(proc, &short)).unwrap_or_default();
+            let child = mini::youtube_id(found["url"].as_str().unwrap_or("")).and_then(|id| {
+                // one video at a time
+                if let Ok(h) = unsafe { FindWindowW(mini::CLASS, None) } {
+                    let _ = unsafe { PostMessageW(Some(h), mini::REPLACED, WPARAM(0), LPARAM(0)) };
+                }
+                let exe = std::env::current_exe().ok()?;
+                std::process::Command::new(exe).args(["--mini", id, &at.to_string(), &title]).arg(&dir).stdout(std::process::Stdio::piped()).spawn().ok()
+            });
+            let _ = tx.send(Event::Service("mini".into(), json!(child.is_some())));
+            let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), WAKE, WPARAM(0), LPARAM(0)) };
+            // it says where it is every second; gone without a last word, the tab goes on from there
+            let (mut t, mut go_on) = (at as f64, child.is_some() || playing);
+            if let Some(mut c) = child {
+                for line in std::io::BufReader::new(c.stdout.take().unwrap()).lines().map_while(|l| l.ok()) {
+                    let mut w = line.split(' ');
+                    t = w.next().and_then(|s| s.parse().ok()).unwrap_or(t);
+                    go_on = w.next() != Some("stop");
+                }
+                let _ = c.wait();
+                let _ = system.send(format!("seekapp {app} {t:.2}"));
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            if go_on {
+                let _ = system.send(format!("playapp {app}"));
+            }
+        });
+    }
+
+    /// Red words in the artist's place for a moment.
+    fn oops(&mut self, now: Instant, what: &'static str) {
+        (self.facts.oops, self.oops_until, self.dirty) = (Some(what), Some(now + Duration::from_millis(3500)), true);
     }
 
     fn along(&self, x: f32) -> f32 {
@@ -1889,7 +2058,7 @@ impl App {
                 }
             }
             Target::Settings => self.open_settings(),
-            // the mini player is the next piece
+            Target::PopOut => self.pop_out(now),
             _ => {}
         }
     }
@@ -1908,22 +2077,25 @@ impl App {
         }
     }
 
-    /// shortcut: only "Settings" and "Quit", until the app's own menu is brought over
     fn menu(&mut self) {
-        unsafe {
-            let Ok(menu) = CreatePopupMenu() else { return };
-            let _ = AppendMenuW(menu, MF_STRING, 2, w!("Settings"));
-            let _ = AppendMenuW(menu, MF_STRING, 1, w!("Quit"));
-            let mut p = POINT::default();
-            let _ = GetCursorPos(&mut p);
-            let _ = SetForegroundWindow(self.hwnd);
-            let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, p.x, p.y, None, self.hwnd, None);
-            let _ = DestroyMenu(menu);
-            if picked.0 == 1 {
-                let _ = DestroyWindow(self.hwnd);
-            } else if picked.0 == 2 {
-                self.open_settings();
+        match tray::menu(self.hwnd, !self.away) {
+            Some(Pick::Show) => self.away = !self.away,
+            Some(Pick::Reset) => {
+                let was = std::mem::replace(&mut self.place, Place::at(POINT::default(), 0.0));
+                self.keep_place();
+                self.come();
+                if was.k != self.place.k {
+                    let _ = self.rescale();
+                }
             }
+            Some(Pick::Toggle) => {
+                let _ = unsafe { PostMessageW(Some(self.hwnd), WM_HOTKEY, WPARAM(1), LPARAM(0)) };
+            }
+            Some(Pick::Settings) => self.open_settings(),
+            Some(Pick::Quit) => {
+                let _ = unsafe { DestroyWindow(self.hwnd) };
+            }
+            None => {}
         }
     }
 
@@ -1989,7 +2161,7 @@ impl App {
     // ---- drawing ----
     /// Draws what is due.
     fn step(&mut self, now: Instant) -> Result<Due> {
-        if self.full {
+        if self.full || self.away {
             if std::mem::take(&mut self.shown) {
                 self.set_active(now, false);
                 (self.hover, self.pinned, self.out_at) = (false, false, None);
