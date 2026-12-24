@@ -3,7 +3,7 @@
 //! Nothing runs between events: still, the thread sleeps until the next look at the cursor.
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc::{channel, Receiver, Sender},
+    sync::{atomic::{AtomicU64, Ordering::Relaxed}, mpsc::{channel, Receiver, Sender}},
     time::{Duration, Instant},
 };
 
@@ -16,7 +16,7 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::{Dwm::DwmFlush, Gdi::*},
-        System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetLocalTime, Threading::*},
+        System::{LibraryLoader::GetModuleHandleW, SystemInformation::{GetLocalTime, GetTickCount64}, Threading::*},
         UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
@@ -34,6 +34,8 @@ const HOVER_INTENT: Duration = Duration::from_millis(280);
 const LINE_INTENT: Duration = Duration::from_millis(2000);
 const LINE_KEEP: Duration = Duration::from_millis(1500);
 const HOVER_OUT: Duration = Duration::from_millis(160);
+/// How long the island is on its way open or closed.
+const MOVE_MS: u64 = 500;
 const GLASS_EVERY: Duration = Duration::from_millis(700);
 const TAB_BAND: f32 = 56.0;
 const WAVE_STEP: Duration = Duration::from_millis(16);
@@ -1952,6 +1954,9 @@ impl App {
         let clickable = self.mode == Mode::Card || (self.mode == Mode::Toast && self.facts.toast.stays);
         let pad = if self.active { 8.0 } else if self.is_line() { 6.0 } else { 2.0 };
         if fx > pad || fy > pad || self.trial.hidden {
+            if !self.active && self.inside.is_some() {
+                self.warm(0);
+            }
             (self.inside, self.leave, self.rest) = (None, false, None);
             self.set_touch(false);
             self.set_active(now, false);
@@ -1960,6 +1965,9 @@ impl App {
             self.inside = None;
             self.set_touch(true);
         } else if !self.leave {
+            if !self.active && self.inside.is_none() && !self.is_line() {
+                self.warm(HOVER_INTENT.as_millis() as u64 + MOVE_MS);
+            }
             let since = *self.inside.get_or_insert(now);
             let resting = !clickable && self.rest.is_some_and(|t| now < t);
             let click = !self.is_line() && !self.touch && unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000 != 0;
@@ -1978,6 +1986,25 @@ impl App {
         }
     }
 
+    /// On battery the processor has slowed down by the time the island is to open or close, and its
+    /// frames took 30 to 60 ms instead of 4. One core kept busy for the way brings it back to speed.
+    /// 0 lets it rest at once.
+    fn warm(&self, ms: u64) {
+        static UNTIL: AtomicU64 = AtomicU64::new(0);
+        let now = unsafe { GetTickCount64() };
+        let to = if ms == 0 { 0 } else { now + ms };
+        let was = UNTIL.swap(to, Relaxed);
+        if was > now || to == 0 || !self.facts.sys.bat.is_some_and(|b| !b.1) {
+            return;
+        }
+        // at normal priority: below it Windows keeps the core slow, as for work that can wait
+        std::thread::spawn(|| {
+            while unsafe { GetTickCount64() } < UNTIL.load(Relaxed) {
+                std::hint::spin_loop();
+            }
+        });
+    }
+
     fn hit(&self, x: f32, y: f32) -> Option<Target> {
         let r = Rect::new((WIN_W - OPEN.0) / 2.0, 0.0, OPEN.0, OPEN.1);
         match self.mode {
@@ -1992,6 +2019,7 @@ impl App {
             return;
         }
         self.active = on;
+        self.warm(if on { MOVE_MS } else { HOVER_OUT.as_millis() as u64 + MOVE_MS });
         self.take_mouse();
         if on {
             (self.hover, self.out_at) = (true, None);
@@ -2265,6 +2293,7 @@ impl App {
                 self.type_here(now, true);
             }
             WM_HOTKEY => {
+                self.warm(MOVE_MS);
                 self.pinned = !self.pinned;
                 self.hover &= self.pinned;
             }

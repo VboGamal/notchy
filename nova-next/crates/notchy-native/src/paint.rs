@@ -115,7 +115,7 @@ pub struct Kit {
     wic: IWICImagingFactory,
     round: ID2D1StrokeStyle,
     pub masks: RefCell<HashMap<TextKey, Rc<Mask>>>,
-    shadows: RefCell<HashMap<[u32; 8], Rc<Mask>>>,
+    shadows: RefCell<HashMap<[u32; 13], Rc<Mask>>>,
     formats: RefCell<HashMap<(u32, i32, bool), (IDWriteTextFormat, f32, f32)>>,
     icons: RefCell<HashMap<(usize, usize), ID2D1PathGeometry>>,
     tabular: IDWriteTypography,
@@ -784,10 +784,6 @@ impl Surface {
         if s.color.3 <= 0.0 {
             return Ok(());
         }
-        let key = [r.x, r.y, r.w, r.h, radius, s.y, s.blur, s.spread].map(f32::to_bits);
-        if let Some(m) = kit.shadows.borrow().get(&key) {
-            return self.stamp(&m.a, m.w, m.h, (m.x as f32, m.y as f32), s.color);
-        }
         let k = self.k;
         let sigma = s.blur / 2.0 * k;
         let m = (sigma * 3.0).ceil() + 1.0;
@@ -803,6 +799,18 @@ impl Surface {
         let y1 = ((b.y + b.h) * k + m).ceil().min(self.h as f32 + m);
         if x1 <= x0 || y1 <= y0 {
             return Ok(());
+        }
+        // The same box on the same part of a pixel has the same shadow wherever it stands, and the
+        // open island's cards move with it: without this each was blurred again on every frame.
+        let at = |v: f32| (v * k * 64.0).round() as i64;
+        let (ax, ay) = (at(r.x), at(r.y));
+        let (fx, fy) = (ax.div_euclid(64) as f32, ay.div_euclid(64) as f32);
+        let mut key = [ax.rem_euclid(64) as u32, ay.rem_euclid(64) as u32, square as u32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        for (to, v) in key[3..].iter_mut().zip([r.w, r.h, radius, s.y, s.blur, s.spread, x0 - fx, y0 - fy, x1 - fx, y1 - fy]) {
+            *to = v.to_bits();
+        }
+        if let Some(m) = kit.shadows.borrow().get(&key) {
+            return self.stamp(&m.a, m.w, m.h, (x0, y0), s.color);
         }
         let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
         // past the corners and the blur every column (and row) of the middle is the same one: the
@@ -838,7 +846,8 @@ impl Surface {
         let (w, h) = full;
         self.stamp(&mask, w, h, (x0, y0), s.color)?;
         let mut all = kit.shadows.borrow_mut();
-        if all.len() >= 8 {
+        // the island's own change size on the way and pile up: all go, and the cards' are made once more
+        if all.len() >= 32 {
             all.clear();
         }
         all.insert(key, Rc::new(Mask { x: x0 as i32, y: y0 as i32, w, h, a: mask }));

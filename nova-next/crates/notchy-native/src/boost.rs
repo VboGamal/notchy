@@ -76,6 +76,16 @@ fn size(bytes: u64) -> String {
     if bytes >= 1 << 30 { format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64) } else { format!("{} MB", bytes >> 20) }
 }
 
+/// Memory and files are named apart: a second press frees memory again, with no file left to delete.
+fn words(memory: u64, files: u64) -> String {
+    match (memory >> 20, files >> 20) {
+        (0, 0) => "Nothing to free".into(),
+        (0, _) => format!("{} of old files deleted", size(files)),
+        (_, 0) => format!("RAM +{} · no old files", size(memory)),
+        _ => format!("RAM +{} · {} of files deleted", size(memory), size(files)),
+    }
+}
+
 /// What a press did: the memory in use before and after, 0..1, and the words for it.
 pub struct Done {
     pub was: f32,
@@ -92,12 +102,7 @@ pub fn run(folder: Option<PathBuf>, programs: bool) -> Done {
     let after = memory().1;
     let freed = folder.map_or(0, |f| sweep(&f));
     let gained = after.saturating_sub(before);
-    let said = match (gained >> 20, freed >> 20) {
-        (0, 0) => "Nothing to free".into(),
-        (0, _) => format!("{} freed", size(freed)),
-        (_, 0) => format!("+{} freed", size(gained)),
-        _ => format!("+{}, {} freed", size(gained), size(freed)),
-    };
+    let said = words(gained, freed);
     let used = |free: u64| total.saturating_sub(free) as f32 / total as f32;
     Done { was: used(before), ram: used(after), said }
 }
@@ -140,6 +145,14 @@ mod tests {
         let then = SystemTime::now() - KEEP - KEEP;
         let f = fs::File::options().write(true).open(p).unwrap();
         f.set_times(FileTimes::new().set_modified(then).set_created(then)).unwrap();
+    }
+
+    #[test]
+    fn says_which_was_freed() {
+        assert_eq!(words(3 << 30, 0), "RAM +3.0 GB · no old files");
+        assert_eq!(words(200 << 20, 300 << 20), "RAM +200 MB · 300 MB of files deleted");
+        assert_eq!(words(1000, 5 << 20), "5 MB of old files deleted");
+        assert_eq!(words(0, 1000), "Nothing to free");
     }
 
     #[test]
