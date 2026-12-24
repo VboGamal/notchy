@@ -2865,7 +2865,7 @@ impl App {
         if self.shaken.is_some_and(|t| (now - t).as_secs_f32() >= SHAKE) {
             (self.shaken, self.dirty) = (None, true);
         }
-        if self.party.is_some_and(|t| (now - t).as_secs_f32() >= if self.mode == Mode::Peek { CONFETTI } else { RINGS }) {
+        if self.party.is_some_and(|t| (now - t).as_secs_f32() >= if self.mode == Mode::Peek { CHEER } else { RINGS }) {
             self.party = None;
         }
         let moving = self.m.moving(now) || self.fade > 0 || self.shaken.is_some() || self.party.is_some();
@@ -2981,10 +2981,7 @@ impl App {
         // the island and its shadow, now and in the picture before: the rest is empty in both
         // (a card's shadow goes further than the island's: what it leaves unpainted stays on the screen)
         let (r, k, m) = (fr.rect(), self.place.k, 32.0 + 80.0 * fr.carded);
-        let mut now_at = RECT { left: (at.0 + ((r.x - m) * k) as i32).max(0), top: 0, right: (at.0 + ((r.x + r.w + m) * k) as i32).min(self.s.w), bottom: (at.1 + ((r.h + m) * k) as i32).min(self.s.h) };
-        if self.party.is_some() && self.mode == Mode::Peek {
-            now_at = RECT { left: 0, top: 0, right: self.s.w, bottom: self.s.h };
-        }
+        let now_at = RECT { left: (at.0 + ((r.x - m) * k) as i32).max(0), top: 0, right: (at.0 + ((r.x + r.w + m) * k) as i32).min(self.s.w), bottom: (at.1 + ((r.h + m) * k) as i32).min(self.s.h) };
         let was = std::mem::replace(&mut self.reach, now_at);
         let t_draw = now.elapsed();
         self.put(self.shown.then(|| RECT { left: was.left.min(now_at.left), top: 0, right: was.right.max(now_at.right), bottom: was.bottom.max(now_at.bottom) }));

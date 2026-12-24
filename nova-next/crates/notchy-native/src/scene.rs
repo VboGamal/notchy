@@ -586,8 +586,8 @@ pub struct Frame {
     /// seconds since a goal, or since an alert that matters
     pub party: Option<f32>,
 }
-/// How long they last: a goal's confetti, an alert's rings.
-pub const CONFETTI: f32 = 3.4;
+/// How long they last: a goal's band and its score, an alert's rings.
+pub const CHEER: f32 = 2.6;
 pub const RINGS: f32 = 1.5;
 
 impl Frame {
@@ -1357,8 +1357,8 @@ impl Scene {
             None => s.begin(),
         }
         self.shadows(kit, s, sr, shape, fr)?;
-        if let Some(t) = fr.party {
-            self.party(kit, s, sr, shape, fr, f, t)?;
+        if let Some(t) = fr.party.filter(|_| fr.peek.opacity <= 0.0) {
+            self.rings(kit, s, shape, fr.r, f, t)?;
         }
         if fr.pose == Pose::Low && !fr.is_line && look.is_some_and(|t| t.ears) {
             for x in [sr.x + sr.w * 0.16, sr.x + sr.w * 0.84 - 16.0] {
@@ -1447,41 +1447,26 @@ impl Scene {
         s.end()
     }
 
-    /// Behind the island: confetti in the team's colours after a goal, rings in the app's after an alert.
-    #[allow(clippy::too_many_arguments)]
-    fn party(&self, kit: &Kit, s: &Surface, r: Rect, shape: Rect, fr: &Frame, f: &Facts, t: f32) -> Result<()> {
-        let goal = f.matches.as_ref().and_then(|m| Some(&m.big.sides[m.goal.as_ref()?.side]));
-        let Some(team) = goal.filter(|_| fr.peek.opacity > 0.0) else {
-            let c = f.toast.color.unwrap_or(if f.toast.note == Note::Hot { ORANGE } else { note_look(f).1 });
-            for p in [t - 0.3, t - 0.7].map(|t| t / 0.8).into_iter().filter(|p| *p > 0.0 && *p < 1.0) {
-                let (far, wide) = (18.0 * p, 0.5 + 2.5 * (1.0 - p));
-                s.ring(kit, shape.inset(-far - wide), fr.r + far + wide, shape.inset(-far), fr.r + far, c.alpha(0.75 * (1.0 - p)))?;
-            }
-            return Ok(());
-        };
-        let colors: Vec<Rgba> = team.colors.iter().copied().chain([GOLD, MINT]).collect();
-        for i in 0..110 {
-            // the same bits every time, each on a way of its own
-            let any = |n: u32| {
-                let v = (i as u32 * 16 + n + 1).wrapping_mul(2_654_435_769);
-                let v = (v ^ v >> 15).wrapping_mul(2_246_822_519);
-                (v ^ v >> 13).wrapping_mul(3_266_489_917) as f32 / u32::MAX as f32
-            };
-            let t = t - 0.35 - 0.6 * any(0);
-            let y = r.y + r.h - 10.0 + (any(1) * 60.0 - 40.0) * t + 80.0 * t * t;
-            if t <= 0.0 || y > WIN_H {
-                continue;
-            }
-            let x = r.x + r.w * (0.06 + 0.88 * any(2)) + (any(3) - 0.5) * 110.0 * t;
-            let (w, h) = (4.0 + 4.0 * any(4), 3.0 + 2.0 * any(5));
-            // it flutters: its height comes and goes
-            let h = h * (0.25 + 0.75 * (t * (5.0 + 5.0 * any(6))).cos().abs());
-            let was = s.turn_about(x, y, any(7) * 6.0 + t * (any(8) - 0.5) * 9.0);
-            let done = s.fill(Rect::new(x - w / 2.0, y - h / 2.0, w, h), 0.0, colors[i % colors.len()].alpha(((2.4 - t) / 0.5).clamp(0.0, 1.0)));
-            s.back(&was);
-            done?;
+    /// Behind the island: rings in the app's colour, after an alert that matters.
+    fn rings(&self, kit: &Kit, s: &Surface, shape: Rect, round: f32, f: &Facts, t: f32) -> Result<()> {
+        let c = f.toast.color.unwrap_or(if f.toast.note == Note::Hot { ORANGE } else { note_look(f).1 });
+        for p in [t - 0.3, t - 0.7].map(|t| t / 0.8).into_iter().filter(|p| *p > 0.0 && *p < 1.0) {
+            let (far, wide) = (18.0 * p, 0.5 + 2.5 * (1.0 - p));
+            s.ring(kit, shape.inset(-far - wide), round + far + wide, shape.inset(-far), round + far, c.alpha(0.75 * (1.0 - p)))?;
         }
         Ok(())
+    }
+
+    /// The team's colours go across the banner; the score comes after them, and its new number turns over.
+    fn cheer(&self, kit: &Kit, s: &Surface, r: Rect, team: &matches::Side, t: f32) -> Result<()> {
+        let colors = if team.colors.len() == 2 { [team.colors[0], team.colors[1]] } else { [MINT, WHITE] };
+        let x = r.x - 260.0 + (r.w + 300.0) * ((t - 0.3) / 1.3).clamp(0.0, 1.0);
+        for i in 0..6 {
+            s.icon(kit, &["M10.4 0H24L13.6 24H0Z"], Rect::new(x + i as f32 * 34.0, r.y - 1.0, 60.0, r.h + 2.0), None, colors[i % 2])?;
+        }
+        let shown = ((t - 0.55) / 0.2).clamp(0.0, 1.0) * ((1.8 - t) / 0.25).clamp(0.0, 1.0);
+        let big = Font { size: 38.0, weight: 800, ..TIME };
+        s.text(kit, "GOOOAL!", big, r.x + (r.w - kit.measure("GOOOAL!", big)) / 2.0, r.y + (r.h - kit.line(big)) / 2.0, 0.0, 1000.0, false, WHITE.alpha(shown))
     }
 
     fn shadows(&self, kit: &Kit, s: &Surface, r: Rect, shape: Rect, fr: &Frame) -> Result<()> {
@@ -2778,20 +2763,39 @@ impl Scene {
     fn peek(&mut self, kit: &Kit, s: &Surface, r: Rect, fr: &Frame, f: &Facts) -> Result<()> {
         if let Some((m, g)) = f.matches.as_ref().and_then(|m| Some((&m.big, m.goal.as_ref()?))) {
             let (x, total) = (r.x + 79.0, Font { size: 25.0, weight: 700, ..TIME });
-            let (said, side) = (score(m), &m.sides[g.side]);
-            let left = r.x + r.w - 20.0 - kit.measure(&said, total);
-            let jump = |from: f32, by: f32| 1.0 + by * (fr.party.map_or(0.0, |t| (t - from) / 0.4).clamp(0.0, 1.0) * std::f32::consts::PI).sin();
-            let was = s.scale_about(r.x + 40.0, 38.0, jump(0.45, 0.15));
+            let side = &m.sides[g.side];
+            // the score: home, the line between, away
+            let said = [m.sides[0].score.to_string(), " - ".into(), m.sides[1].score.to_string()];
+            let wide = [0, 1, 2].map(|i| kit.measure(&said[i], total));
+            let left = r.x + r.w - 20.0 - wide.iter().sum::<f32>();
+            if let Some(t) = fr.party {
+                self.cheer(kit, s, r, side, t)?;
+            }
+            let come = fr.party.map_or(1.0, |t| (t - 1.6) / 0.3).clamp(0.0, 1.0);
+            if come <= 0.0 {
+                return Ok(());
+            }
+            s.push_opacity(r, come);
             self.crest(s, &side.id, r.x + 16.0, 14.0, true)?;
-            s.back(&was);
             s.text(kit, &format!("GOAL · {}", g.at), Font { spacing: 0.63, ..font(10.5, 600) }, x, 11.387, 13.6, left - x, false, MINT)?;
             s.text(kit, &side.name, Font { spacing: -0.15, ..font(15.0, 600) }, x, 26.988, 18.75, left - x - 8.0, false, WHITE)?;
             s.text(kit, &g.by, font(12.5, 400), x, 47.737, 16.875, left - x - 8.0, false, SOFT)?;
-            let by = jump(0.8, 0.4);
-            let was = s.scale_about((left + r.x + r.w - 20.0) / 2.0, r.h / 2.0, by);
-            let done = s.text(kit, &said, total, left, (r.h - kit.line(total)) / 2.0, 0.0, 1000.0, false, WHITE.mix(MINT, ((by - 1.0) / 0.4).clamp(0.0, 1.0)));
-            s.back(&was);
-            return done;
+            let (high, turn) = (kit.line(total), fr.party.map_or(1.0, |t| ((t - 1.95) / 0.45).clamp(0.0, 1.0)));
+            let (y, turn) = ((r.h - high) / 2.0, 1.0 - (1.0 - turn).powi(3));
+            let mut at = left;
+            for i in 0..3 {
+                if i == g.side * 2 && turn < 1.0 {
+                    s.push_box(Rect::new(at, y, wide[i], high));
+                    s.text(kit, &(side.score.max(1) - 1).to_string(), total, at, y - high * turn, 0.0, 1000.0, false, WHITE)?;
+                    s.text(kit, &said[i], total, at, y + high * (1.0 - turn), 0.0, 1000.0, false, MINT.mix(WHITE, turn))?;
+                    s.pop_box();
+                } else {
+                    s.text(kit, &said[i], total, at, y, 0.0, 1000.0, false, WHITE)?;
+                }
+                at += wide[i];
+            }
+            s.pop();
+            return Ok(());
         }
         let a = s.snap_rect(Rect::new(r.x + 12.0, 11.0, 54.0, 54.0));
         s.shadow(kit, a, 16.0, false, Shadow { y: 6.0, blur: 18.0, spread: 0.0, color: black(0.45) })?;
