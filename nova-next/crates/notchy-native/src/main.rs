@@ -4,11 +4,17 @@
 //!   --mini <id> <s> <title> <dir> the mini player with that video
 //!   --hidden [<film dir>]     runs without showing itself; each moving frame is saved there
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#[path = "../../nova-app/src/adhan.rs"]
+mod adhan;
 mod app;
 #[path = "../../nova-app/src/banners.rs"]
 mod banners;
 mod blur;
+mod call;
 mod card;
+#[path = "../../nova-app/src/files.rs"]
+#[allow(dead_code)]
+mod files;
 mod grab;
 mod leveldb;
 mod lists;
@@ -27,6 +33,12 @@ mod text;
 mod theme;
 mod timer;
 mod tray;
+
+/// The app's own folder, once the island or Settings has started in it.
+static FOLDER: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+fn data_dir() -> std::path::PathBuf {
+    FOLDER.get().cloned().unwrap_or_default()
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

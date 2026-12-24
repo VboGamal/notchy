@@ -22,7 +22,7 @@ pub const CLASS: PCWSTR = w!("NotchyNativeSettings");
 pub const TELL: u32 = WM_APP + 4;
 const ANSWER: u32 = WM_APP + 1;
 /// The switches the island follows; the page's others are left out until it does.
-const CAN: &str = "['browserLine','hideFullscreen','mediaPill','trackPeek','netToasts','slowNetToast','smartClipboard','prayerAlerts','asrHanafi','reminders','remindAyah','remindDhikr','remindDua','quietHours','hudVolume','hudBrightness','battery','kbdToast','capsToast','screenshotToast','privacyDots','clipboardHistory','appNotify','slideStats','slidePrayer','theme']";
+const CAN: &str = "['browserLine','hideFullscreen','mediaPill','trackPeek','netToasts','slowNetToast','smartClipboard','prayerAlerts','asrHanafi','reminders','remindAyah','remindDhikr','remindDua','quietHours','hudVolume','hudBrightness','battery','kbdToast','capsToast','screenshotToast','privacyDots','clipboardHistory','appNotify','slideStats','slidePrayer','theme','adhanSound']";
 
 thread_local! {
     static PAGE: RefCell<Option<Rc<Page>>> = const { RefCell::new(None) };
@@ -79,6 +79,19 @@ impl Settings {
                     let _ = ShowWindow(self.hwnd, SW_MINIMIZE);
                 }
             },
+            "adhan-get" => return Some(crate::adhan::info()),
+            "adhan-pick" => {
+                let fajr = arg == "fajr";
+                let title = if fajr { "Choose the Fajr adhan" } else { "Choose the adhan" };
+                return Some(match crate::files::pick(Some(self.hwnd), title, false, Some(("Audio", "*.mp3;*.m4a;*.ogg;*.opus;*.wav;*.aac"))) {
+                    Some(p) => crate::adhan::set_file(fajr, &p),
+                    None => json!({ "cancel": true }),
+                });
+            }
+            "adhan-reset" => {
+                crate::adhan::reset(arg == "fajr");
+                return Some(crate::adhan::info());
+            }
             "reminder-preview" => self.tell(1),
             "bridge-status" => return Some(json!({ "state": "ok", "detail": "", "engine": "built-in" })),
             "loc-get" => return Some(self.place.location_info()),
@@ -183,6 +196,8 @@ pub fn run(island: isize, dir: PathBuf) -> Result<(), String> {
         let (w, h) = ((760.0 * k) as i32, (560.0 * k) as i32);
         CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, w!("Notchy Settings"), WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_SYSMENU | WS_CAPTION, (work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2, w, h, None, None, Some(inst), None).map_err(e)?
     };
+    let _ = crate::FOLDER.set(dir.clone());
+    crate::adhan::apply();
     let store = Store::new(dir.clone());
     let features = Features::load(store);
     let lang = if features.get()["prefsLang"] == "ar" { "?lang=ar" } else { "" };

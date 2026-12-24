@@ -20,7 +20,7 @@ use windows::{
     },
 };
 
-use crate::{theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, mini, motion::*, paint::*, prayer, prayer::Prayer, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
+use crate::{call, theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, mini, motion::*, paint::*, prayer, prayer::Prayer, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
 
 mod alerts;
 mod month;
@@ -432,6 +432,8 @@ struct App {
     /// when the prayer times were last looked at, ms since 1970
     looked: f64,
     toast_until: Option<Instant>,
+    /// the adhan that plays, and its alert
+    adhan: Option<(call::Playing, Toast)>,
     /// what a click on the alert does
     act: Option<Act>,
     reading: Option<Reading>,
@@ -637,6 +639,7 @@ pub fn run(trial: Trial) -> Result<()> {
             weather.start_weather();
         }
 
+        let _ = crate::FOLDER.set(own_folder(&trial));
         let place = Place::load(&own_folder(&trial));
         let features = Features::load(Store::new(own_folder(&trial)));
         theme::set(features.get()["theme"].as_str().unwrap_or("liquid"));
@@ -653,7 +656,7 @@ pub fn run(trial: Trial) -> Result<()> {
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None,
-            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, grab: (0.0, 0.0), leave: false,
+            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
         };
@@ -878,12 +881,13 @@ impl App {
                     if !self.trial.hidden {
                         prayer::chime();
                     }
-                    self.toast(now, Toast { note: Note::Prayer, stays: true, label: format!("حان الآن موعد صلاة {name}"), value: at, ..Default::default() }, 9000);
+                    self.call_to_prayer(now, name, at);
                 }
                 Some(prayer::Call::Soon(name, at)) => self.toast(now, Toast { label: format!("{name} بعد 10 دقائق"), value: at, ..Default::default() }, 5000),
                 None => {}
             }
         }
+        self.hear(now);
         if ms >= self.remind_at && self.card.is_none() && self.features.bool("reminders") && !self.timer.focusing() && !self.quiet() && self.shown && self.mode < Mode::Toast {
             // the glass first, so the card doesn't come up without it
             if self.solid() || self.glass_at.is_some_and(|t| !self.glass_asked && now - t < Duration::from_millis(1500)) {
@@ -893,6 +897,28 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    /// The alert of a prayer's time; with the adhan's sound on, it is there as long as the adhan.
+    fn call_to_prayer(&mut self, now: Instant, name: &str, at: String) {
+        let t = Toast { note: Note::Prayer, stays: true, label: format!("حان الآن موعد صلاة {name}"), value: at, ..Default::default() };
+        let file = if self.features.bool("adhanSound") { call::file(name == "الفجر") } else { None };
+        self.adhan = file.map(|f| (call::play(&f, self.trial.hidden), t.clone()));
+        self.toast(now, t, 9000);
+    }
+    /// While the adhan plays its alert stays, and comes back after another one: a click on it is what
+    /// stops the sound. A file that can't be played leaves the alert its usual time.
+    fn hear(&mut self, now: Instant) {
+        let Some((sound, t)) = &self.adhan else { return };
+        let (over, t, shown) = (sound.over(), t.clone(), self.facts.toast.note == Note::Prayer && self.toast_until.is_some());
+        if over {
+            self.adhan = None;
+        } else if shown {
+            // no shorter than it already is
+            self.toast_until = self.toast_until.max(Some(now + Duration::from_millis(2500)));
+        } else if self.toast_until.is_none() {
+            self.toast(now, t, 2500);
+        }
     }
 
     /// The Prayer tab's words and the Timer tab's days, worked out only while they are seen.
@@ -1778,6 +1804,9 @@ impl App {
             }
             WM_LBUTTONUP if self.mode == Mode::Toast && (self.facts.toast.note == Note::Prayer || self.act.is_some()) => {
                 (self.toast_until, self.hover) = (None, false);
+                if self.facts.toast.note == Note::Prayer {
+                    self.adhan = None;
+                }
                 if let Some(a) = self.act.take() {
                     self.act(now, a);
                 }
@@ -1927,6 +1956,7 @@ impl App {
                         self.smart(now, &v);
                     }
                 }
+                22 => self.call_to_prayer(now, "العشاء", "6:24 PM".into()),
                 n => self.select(now, n - 3),
             },
             MOVED => {

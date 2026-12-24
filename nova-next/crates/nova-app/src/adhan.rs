@@ -22,7 +22,7 @@ fn stem(fajr: bool) -> &'static str {
     }
 }
 
-fn custom(fajr: bool) -> Option<PathBuf> {
+pub fn custom(fajr: bool) -> Option<PathBuf> {
     let dir = crate::data_dir();
     EXTS.iter().map(|e| dir.join(format!("{}.{e}", stem(fajr)))).find(|p| p.is_file())
 }
@@ -35,7 +35,7 @@ pub fn apply() {
 
 fn one(fajr: bool) -> Value {
     let name = custom(fajr).map(|_| std::fs::read_to_string(crate::data_dir().join(format!("{}.txt", stem(fajr)))).unwrap_or_else(|_| "adhan".into()));
-    let own = nova_assets::get(if fajr { "sounds/adhan-fajr.mp3" } else { "sounds/adhan.mp3" }).is_some();
+    let own = nova_web::asset(if fajr { "sounds/adhan-fajr.mp3" } else { "sounds/adhan.mp3" }).is_some();
     json!({ "name": name, "custom": name.is_some(), "hasDefault": own })
 }
 
