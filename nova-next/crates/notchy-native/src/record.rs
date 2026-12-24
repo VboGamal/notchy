@@ -436,10 +436,10 @@ fn new_file() -> std::io::Result<PathBuf> {
     Ok(dir.join(format!("{}-{:02}-{:02} {:02}-{:02}-{:02}.mp4", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)))
 }
 
-/// The file itself to the clipboard, to be pasted in a chat or a folder.
-pub fn copy(hwnd: HWND, file: &std::path::Path) -> Result<()> {
+/// The files themselves to the clipboard, to be pasted in a chat or a folder.
+pub fn copy(hwnd: HWND, files: &[PathBuf]) -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
-    let name: Vec<u16> = file.as_os_str().encode_wide().chain([0, 0]).collect();
+    let name: Vec<u16> = files.iter().flat_map(|f| f.as_os_str().encode_wide().chain([0])).chain([0]).collect();
     let head = DROPFILES { pFiles: std::mem::size_of::<DROPFILES>() as u32, fWide: true.into(), ..Default::default() };
     unsafe {
         OpenClipboard(Some(hwnd))?;

@@ -8,7 +8,7 @@ const K: f32 = 1.25;
 const IDLE: (f32, f32, f32) = (150.0, 30.0, 12.0);
 const COMPACT: (f32, f32, f32) = (170.0, 30.0, 12.0);
 
-fn still(size: (f32, f32, f32)) -> Frame {
+pub fn still(size: (f32, f32, f32)) -> Frame {
     Frame { pose: Pose::Top, cx: 320.0, w: size.0, h: size.1, r: size.2, is_line: false, shadow: 0.0, tint: 0.0, look: Look::Closed, carded: 0.0, edge: 0.0, glow: 0.0, info: Layer::OUT, compact: Layer::OUT, toast: Layer::OUT, card: Layer::OUT, open: Layer::OUT, peek: Layer::OUT, tabs: tab_looks(0), thumb: (3.0, 86.0), view: 1.0, left: Some(1.0), art: 1.0, art_glow: 1.0, wave: Some(0.0), gear: 0.0, solid: false, mark: false, dots: Dots::None, dot: 1.0 }
 }
 fn opened(glow: f32) -> Frame {
@@ -153,7 +153,7 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
     let song = Facts { app: "Spotify".into(), has: true, playing: true, ..none.clone() };
     states.push(("peek", Frame { shadow: 1.0, tint: 1.0, look: Look::Open, edge: 1.0, glow: 1.0, peek: Layer::IN, ..still(PEEK) }, song, true));
     let looks = tab_looks(6);
-    let clip = |text: &str, pinned: bool| lists::Clip { text: text.into(), pinned, long: false };
+    let clip = |text: &str, pinned: bool| lists::Clip { text: text.into(), pinned, ..Default::default() };
     let missed = vec![("Outlook".into(), "Weekly report: The numbers for this week are ready for you to read before the meeting".into()), ("WhatsApp".into(), "Sara: See you at seven".into())];
     for (name, open) in [("clip-missed", false), ("clip-missed-open", true)] {
         let lists = lists::View { clips: vec![clip("Pinned address, 12 Main Street", true), clip("Call the bank", false), clip("Room 12", false), clip("Milk and bread", false)], missed: missed.clone(), missed_open: open, ..Default::default() };
@@ -185,7 +185,7 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
     }
     // the Notes and Clipboard tabs
     let words = ["Buy the cable for the monitor", "اشتري هدية يوم الجمعة", "A longer note that does not fit in one line of the island, so it ends with three dots", "Call the bank", "Room 12"].map(String::from);
-    let clip = |text: &str, pinned, long| lists::Clip { text: text.into(), pinned, long };
+    let clip = |text: &str, pinned, long| lists::Clip { text: text.into(), pinned, long, phone: None };
     let clips = vec![clip("Pinned address, 12 Main Street", true, false), clip(&words[2], false, false), clip("First line Second line Third line", false, true), clip(&words[1], false, false)];
     let full = lists::Full { at: 2, text: "First line\nSecond line\nThird line".into(), chars: 33, ..Default::default() };
     for (name, tab, lists) in [

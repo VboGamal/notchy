@@ -21,11 +21,13 @@ use windows::{
     },
 };
 
-use crate::{call, theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, matches::{self, Matches}, mini, motion::*, paint::*, prayer, prayer::Prayer, record::{self, Take}, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
+use crate::{call, theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, matches::{self, Matches}, mini, motion::*, paint::*, phone, prayer, prayer::Prayer, record::{self, Take}, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
 
 mod alerts;
+mod from_phone;
 mod month;
 use alerts::*;
+use from_phone::Phone;
 
 const HOVER_INTENT: Duration = Duration::from_millis(280);
 const LINE_INTENT: Duration = Duration::from_millis(2000);
@@ -50,6 +52,7 @@ enum Event {
     Service(String, Value),
     Matches(matches::News),
     Record(record::News),
+    Phone(phone::News),
     /// a copied picture, and that it is taller than wide
     Shot(Pixels, bool),
     Numbers(system::Told),
@@ -215,7 +218,6 @@ impl Moves {
         let size = match mode {
             // (the page keeps another size here, wider and lower: this one is what its tabs were made for)
             Mode::Open => OPEN,
-            Mode::Toast if self.side => SIDE_TOAST,
             Mode::Card | Mode::Toast => own,
             Mode::Peek => PEEK,
             _ if line => LINE,
@@ -449,6 +451,7 @@ struct App {
     recording: bool,
     /// this app's own recording of the screen
     take: Option<Take>,
+    phone: Option<Phone>,
     front: isize,
     shown: bool,
 
@@ -713,7 +716,7 @@ pub fn run(trial: Trial) -> Result<()> {
             seen, seen_now: (false, true, false), bright_due: None, bright_sent: now, bright_until: now, hot_at: None,
             lists: Lists::load(Store::new(dir.clone()), Store::new(theirs())), copies: None, blinked: now, half: 0, month: None, noting: false, keys_from: 0,
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
-            mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, take: None, front: 0, shown: false,
+            mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, take: None, phone: None, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None,
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
@@ -830,7 +833,7 @@ impl App {
                 continue;
             }
             let mut until = poll.min(second);
-            for t in [self.toast_until, self.vol_shown, self.copied_until, self.oops_until, self.peek_until, self.next_read(now)].into_iter().flatten() {
+            for t in [self.toast_until, self.vol_shown, self.copied_until, self.oops_until, self.peek_until, self.phone.as_ref().map(|p| p.until), self.next_read(now)].into_iter().flatten() {
                 until = until.min(t);
             }
             if let Some(t) = self.out_at {
@@ -1643,6 +1646,7 @@ impl App {
         if self.toast_until.is_some_and(|t| now >= t) {
             self.toast_until = None;
         }
+        self.look_at_phone(now);
         if self.peek_until.is_some_and(|t| now >= t) {
             self.peek_until = None;
         }
@@ -1679,6 +1683,7 @@ impl App {
                 self.show_goal(Instant::now(), g);
             }
             Event::Record(n) => self.recorded(Instant::now(), n),
+            Event::Phone(n) => self.phoned(Instant::now(), n),
             Event::Service(what, v) => self.service(Instant::now(), &what, &v),
             Event::Shot(p, tall) => self.shot(Instant::now(), p, tall),
             Event::Glass(g) => {
@@ -2064,6 +2069,9 @@ impl App {
                     self.dirty = true;
                 }
             }
+            WM_LBUTTONUP if self.mode == Mode::Toast && self.facts.toast.note == Note::Phone => {
+                self.press_phone(now, at());
+            }
             WM_LBUTTONUP if self.mode == Mode::Toast && (self.facts.toast.note == Note::Prayer || self.act.is_some()) => {
                 (self.toast_until, self.hover) = (None, false);
                 if self.facts.toast.note == Note::Prayer {
@@ -2071,7 +2079,7 @@ impl App {
                 }
                 if let Some(Act::Video(f)) = &self.act {
                     if !self.place.pose.side() && video_buttons(&self.kit, self.island(now))[1].has(at().0, at().1) {
-                        let said = if self.trial.hidden || record::copy(self.hwnd, f).is_ok() { "Video copied" } else { "Couldn't copy it" };
+                        let said = if self.trial.hidden || record::copy(self.hwnd, std::slice::from_ref(f)).is_ok() { "Video copied" } else { "Couldn't copy it" };
                         self.toast(now, Toast { note: Note::Video, label: said.into(), ..Default::default() }, 1600);
                         return Ok(());
                     }
@@ -2262,6 +2270,13 @@ impl App {
                     self.take = Some(Take { file: PathBuf::new(), since: Some(now - Duration::from_secs(m.lParam.0 as u64)), go: None, stopped: false });
                 }
                 25 => self.recorded(now, record::News::Saved),
+                // "From phone" is pressed (0), and made-up things come: a photo (1), a text (2), a link (3)
+                26 if m.lParam.0 == 0 => self.from_phone(now),
+                26 => self.phoned(now, match m.lParam.0 {
+                    1 => phone::News::File("IMG_2041.jpg".into(), 2_400_000),
+                    2 => phone::News::Text("See you at the station at six".into()),
+                    _ => phone::News::Text("https://example.com/recipe".into()),
+                }),
                 n => self.select(now, n - 3),
             },
             MOVED => {
@@ -2549,6 +2564,8 @@ impl App {
                 self.lists.remove(i);
                 self.show_lists();
             }
+            Target::Phone => self.from_phone(now),
+            Target::Row(i) if self.lists.file(i).is_some() => self.copy_files(now, &[self.lists.file(i).unwrap()]),
             // from the full view too, the copy goes to the top of the list, which shows again as in the page
             Target::Row(_) | Target::FullCopy => {
                 let i = if let Target::Row(i) = t { i } else { self.facts.lists.full.as_ref().map_or(0, |f| f.at) };
@@ -2559,6 +2576,7 @@ impl App {
                     self.show_lists();
                 }
             }
+            Target::RowEnd(i) if self.lists.file(i).is_some() => self.act(now, Act::Video(self.lists.file(i).unwrap())),
             Target::RowEnd(i) => {
                 self.lists.pin(i);
                 self.show_lists();
@@ -2676,7 +2694,7 @@ impl App {
         if next == Mode::Compact && self.facts.timer.notch != timing {
             (self.facts.timer.notch, self.dirty) = (timing, true);
         }
-        let own = if next == Mode::Card { (card::WIDTH, self.card_h, CARD_R) } else { self.facts.toast.room() };
+        let own = if next == Mode::Card { (card::WIDTH, self.card_h, CARD_R) } else if self.m.side && self.facts.toast.note != Note::Phone { SIDE_TOAST } else { self.facts.toast.room() };
         self.m.shape(now, next, self.shrinking, self.is_line(), self.song.has || (next == Mode::Peek && self.goal_shown()), own, self.facts.toast.note == Note::Prayer || self.facts.toast.lost(), (self.facts.mic_off, self.facts.sys.used.iter().any(|u| !u.is_empty())));
     }
 

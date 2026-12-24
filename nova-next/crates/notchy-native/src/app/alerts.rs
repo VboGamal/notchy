@@ -1,4 +1,4 @@
-﻿//! Alerts about the computer and other apps, by the page's own rules (renderer.js battery,
+//! Alerts about the computer and other apps, by the page's own rules (renderer.js battery,
 //! views/keyboard.js, network.js, netspeed.js, smartclip.js, screenshot.js, focus-missed.js and
 //! nova-app's APP_NOTIFY_JS).
 use nova_services::{netspeed, smartclip};
@@ -11,6 +11,8 @@ pub enum Act {
     Copy(String),
     /// a recording
     Video(PathBuf),
+    /// what came from the phone, together
+    Phone(Vec<(PathBuf, u64)>),
     App(u32),
     Missed,
 }
@@ -367,6 +369,18 @@ impl App {
             Act::Copy(text) => {
                 if self.put_copy(&text) {
                     self.toast(now, Toast { note: Note::Done, label: "Copied".into(), value: text, ..Default::default() }, 1400);
+                }
+            }
+            Act::Phone(l) if l.len() > 1 => {
+                if self.trial.hidden {
+                    self.sent.push("open the folder".into());
+                } else {
+                    nova_services::shell::open_or_reveal(&l[0].0.to_string_lossy(), true);
+                }
+            }
+            Act::Phone(l) => {
+                if let Some((f, _)) = l.into_iter().next() {
+                    self.act(now, Act::Video(f));
                 }
             }
             Act::Video(f) => {

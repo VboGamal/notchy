@@ -4,7 +4,7 @@
 use windows::{core::Result, Win32::Graphics::Direct2D::ID2D1Bitmap};
 use windows_numerics::{Matrix3x2, Vector2};
 
-use crate::{theme, blur, card, card::Card, paint::*, lists, matches::{self, Stage}, prayer, sound, system, timer::{self, Phase}};
+use crate::{theme, blur, card, card::Card, paint::*, lists::{self, Kind}, matches::{self, Stage}, prayer, qr, sound, system, timer::{self, Phase}};
 
 pub const WIN_W: f32 = 640.0;
 pub const WIN_H: f32 = 360.0;
@@ -60,8 +60,11 @@ const NOTE: &[&str] = &["M9 18V5l12-2v13", "M9 18a3 3 0 1 1-6 0a3 3 0 1 1 6 0Z",
 const SUN: &[&str] = &["M16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0Z", "M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"];
 const CAMERA: &[&str] = &["m16 13 5.2 3.1a.5.5 0 0 0 .8-.4V8.3a.5.5 0 0 0-.8-.4L16 11", "M4 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"];
 const PIN: &[&str] = &["M12 17v5", "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"];
+const PHONE: &[&str] = &["M9 2h6a2.5 2.5 0 0 1 2.5 2.5v15A2.5 2.5 0 0 1 15 22H9a2.5 2.5 0 0 1-2.5-2.5v-15A2.5 2.5 0 0 1 9 2Z", "M11 18.5h2"];
+const PHOTO: &[&str] = &["M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Z", "M10.8 10a1.8 1.8 0 1 1-3.6 0a1.8 1.8 0 1 1 3.6 0Z", "m4 18 5.5-5 4 3.5L16 14l5 4.5"];
 const WHOLE: &[&str] = &["M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"];
 const BACK: &[&str] = &["m15 18-6-6 6-6"];
+const OPEN_IT: &[&str] = &["M7 17 17 7M8 7h9v9"];
 const COPIES: &[&str] = &["M11 9h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Z", "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"];
 const MIC: &[&str] = &["M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3Z", "M5 10a7 7 0 0 0 14 0M12 17v4"];
 const MIC_OFF: &[&str] = &["M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3Z", "M5 10a7 7 0 0 0 11.5 5.4M19 10a7 7 0 0 1-.6 2.8M12 17v4", "M3 3l18 18"];
@@ -259,6 +262,8 @@ pub enum Note {
     Shot,
     /// a recording was saved
     Video,
+    /// the code for the phone, and what came from it
+    Phone,
     /// another app's notification, or how many waited while the user focused
     App,
 }
@@ -289,14 +294,26 @@ pub struct Toast {
     pub full: bool,
     /// its words are on their way: run_words() puts them on top
     pub moves: bool,
+    /// the address for the phone's camera
+    pub code: Option<qr::Code>,
+    /// what came from the phone
+    pub kind: Kind,
 }
+/// The code for the phone, and what came from it.
+const CODE_CARD: (f32, f32, f32) = (400.0, 146.0, 30.0);
+const CAME: (f32, f32, f32) = (400.0, 66.0, 26.0);
 pub const NOTE_TEXT: Font = Font { size: 14.0, weight: 600, spacing: 0.0, tabular: true, mono: false };
 pub const NOTE_LINE: f32 = 18.65;
 const PILL: Font = Font { size: 13.0, weight: 700, spacing: 0.0, tabular: true, mono: false };
 impl Toast {
     /// Width, height, corner radius.
     pub fn room(&self) -> (f32, f32, f32) {
-        if self.note == Note::App { (self.size.0, self.size.1, 22.0) } else { TOAST }
+        match self.note {
+            Note::App => (self.size.0, self.size.1, 22.0),
+            Note::Phone if self.code.is_some() => CODE_CARD,
+            Note::Phone => CAME,
+            _ => TOAST,
+        }
     }
     /// The internet is gone: a red light with it.
     pub fn lost(&self) -> bool {
@@ -356,7 +373,7 @@ impl Default for Touch {
         Self { hover: [0.0; TARGETS], press: [0.0; TARGETS] }
     }
 }
-pub const TARGETS: usize = 84;
+pub const TARGETS: usize = 85;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
     Tab(usize), // 0 Media .. 6 Clipboard, 7 Matches
@@ -393,6 +410,8 @@ pub enum Target {
     RowEnd(usize),
     RowWhole(usize),
     Clear,
+    /// "From phone"
+    Phone,
     Back,
     FullPin,
     FullCopy,
@@ -450,6 +469,7 @@ impl Target {
             Target::FormMonth => 73,
             Target::FormAdd => 74,
             Target::Table(i) => 76 + i.min(7),
+            Target::Phone => 84,
         }
     }
 }
@@ -744,7 +764,7 @@ impl Places {
             return (f.sys.bright.is_some() && Rect::new(bx, by - 9.0, w, 18.0).has(x, y)).then_some(Target::Bright);
         }
         if f.tab >= 5 {
-            return lists_hit(self.art.x, f.tab == 6, &f.lists, x, y);
+            return lists_hit(kit, self.art.x, f.tab == 6, &f.lists, x, y);
         }
         if f.tab == 3 {
             return sound_hit(Rect::new(self.art.x - 16.0, 0.0, OPEN.0, OPEN.1), &f.sound, x, y);
@@ -913,6 +933,7 @@ fn note_look(f: &Facts) -> (&'static [&'static str], Rgba, Rgba) {
         Note::Meet | Note::MeetNow => (CALENDAR, SKY, WHITE),
         Note::Math => (CALC, AMBER, WHITE),
         Note::Words => (WORDS, SOFT, WHITE),
+        Note::Phone => (kind_icon(f.toast.kind), MINT, WHITE),
         Note::Video => (TICK, MINT, WHITE),
         Note::Volume => (if f.muted || f.vol <= 0.0 { SPEAKER_MUTE } else if f.vol < 0.4 { SPEAKER_LOW } else { SPEAKER }, WHITE, WHITE),
     }
@@ -927,6 +948,32 @@ pub fn video_buttons(kit: &Kit, r: Rect) -> [Rect; 2] {
     let x = r.x + r.w - 7.0 - copy;
     [Rect::new(x - 6.0 - open, r.y + r.h / 2.0 - 11.0, open, 22.0), Rect::new(x, r.y + r.h / 2.0 - 11.0, copy, 22.0)]
 }
+/// What came from the phone: the last button is the main one (Open, or a text's Copy).
+pub fn came_buttons(kit: &Kit, r: Rect, t: &Toast) -> Vec<(&'static str, Rect)> {
+    let said: &[&str] = if t.kind == Kind::Text && t.size.0 == 0.0 { &["Copy"] } else { &["Open", "Copy"] };
+    let mut x = r.x + r.w - 14.0;
+    let mut l: Vec<_> = said.iter().map(|b| {
+        let w = kit.measure(b, PILL) + 26.0;
+        x -= w + 8.0;
+        (*b, Rect::new(x + 8.0, r.y + r.h / 2.0 - 15.0, w, 30.0))
+    }).collect();
+    l.reverse();
+    l
+}
+fn kind_icon(k: Kind) -> &'static [&'static str] {
+    match k {
+        Kind::Text => WORDS,
+        Kind::Photo => PHOTO,
+        Kind::Video => CAMERA,
+        Kind::File => PAGE,
+    }
+}
+/// The button in the Clipboard tab.
+fn phone_pill(kit: &Kit, x: f32, missed: bool) -> Rect {
+    let w = kit.measure("From phone", PHONE_FONT) + 39.0;
+    Rect::new(x + 428.0 - w, if missed { 98.5 } else { 52.5 }, w, 25.0)
+}
+const PHONE_FONT: Font = font(12.0, 600);
 fn stop_look(s: &Surface, b: Rect) -> Result<()> {
     s.fill(b, b.w / 2.0, ALARM)?;
     s.fill(s.snap_rect(Rect::new(b.x + 6.5, b.y + 6.5, 7.0, 7.0)), 1.5, WHITE)
@@ -1007,7 +1054,7 @@ fn row_end(row: Rect, clips: bool) -> Rect {
 fn missed_cross(x: f32, open: bool) -> Rect {
     if open { Rect::new(x + 426.0, 64.0, 30.0, 30.0) } else { Rect::new(x + 432.0, 58.0, 30.0, 30.0) }
 }
-fn lists_hit(x0: f32, clips: bool, v: &lists::View, x: f32, y: f32) -> Option<Target> {
+fn lists_hit(kit: &Kit, x0: f32, clips: bool, v: &lists::View, x: f32, y: f32) -> Option<Target> {
     if clips && v.full.is_some() {
         return [(Target::Back, 10.0), (Target::FullPin, 396.0), (Target::FullCopy, 430.0)].into_iter().find(|(_, at)| Rect::new(x0 + at, 62.0, 30.0, 30.0).has(x, y)).map(|(t, _)| t);
     }
@@ -1017,6 +1064,9 @@ fn lists_hit(x0: f32, clips: bool, v: &lists::View, x: f32, y: f32) -> Option<Ta
     }
     if clips && Rect::new(x0 + 434.0, if missed { 96.0 } else { 50.0 }, 30.0, 30.0).has(x, y) {
         return Some(Target::Clear);
+    }
+    if clips && phone_pill(kit, x0, missed).has(x, y) {
+        return Some(Target::Phone);
     }
     if !clips && Rect::new(x0, 54.0, 468.0, 40.0).has(x, y) {
         return Some(Target::Write);
@@ -1473,6 +1523,7 @@ impl Scene {
         match which {
             0 if side => self.side_idle(kit, s, r, f),
             1 if side => self.side_compact(kit, s, r, fr, f),
+            2 if f.toast.note == Note::Phone => self.from_phone(kit, s, r, &f.toast),
             2 if side => self.side_toast(kit, s, r, f),
             0 => {
                 let font = Font { size: 13.0, ..TIME };
@@ -2392,6 +2443,10 @@ impl Scene {
             }
             s.text(kit, "Copied", font(12.0, 400), x + 4.0, 57.0 + down, 0.0, 1000.0, false, SOFT)?;
             button(Rect::new(x + 434.0, 50.0 + down, 30.0, 30.0), CROSS, 17.0, SOFT.mix(WHITE, hover(Target::Clear)), hover(Target::Clear))?;
+            let b = phone_pill(kit, x, down > 0.0);
+            s.fill(s.snap_rect(b), 9.0, MINT.alpha(0.15 + 0.12 * hover(Target::Phone)))?;
+            s.icon(kit, PHONE, Rect::new(b.x + 10.0, b.y + 6.0, 13.0, 13.0), S, MINT)?;
+            s.text(kit, "From phone", PHONE_FONT, b.x + 29.0, b.y + (b.h - kit.line(PHONE_FONT)) / 2.0, 0.0, 1000.0, false, MINT)?;
         } else {
             panel(kit, s, s.snap_rect(Rect::new(x, 54.0, 468.0, 40.0)), 12.0)?;
             let (key, small) = ("Ctrl + Alt + N", font(12.0, 400));
@@ -2419,12 +2474,21 @@ impl Scene {
                 if c.pinned {
                     s.icon(kit, &PIN[1..], end.inset(5.0), None, MINT)?;
                 }
-                button(end, PIN, 12.0, if c.pinned { MINT } else { SOFT.mix(WHITE, h).alpha(shown) }, h)?;
+                // a file is opened, not pinned
+                let file = c.phone.is_some_and(|k| k != Kind::Text);
+                button(end, if file { OPEN_IT } else { PIN }, 12.0, if c.pinned { MINT } else { SOFT.mix(WHITE, h).alpha(shown) }, h)?;
+                let mut from = 0.0;
+                if let Some(k) = c.phone {
+                    s.icon(kit, kind_icon(k), Rect::new(row.x + 12.0, row.y + 11.5, 15.0, 15.0), S, MINT)?;
+                    let small = font(11.0, 400);
+                    from = kit.measure("Phone", small) + 12.0;
+                    s.text(kit, "Phone", small, end.x - if c.long { 23.0 } else { 0.0 } - from + 4.0, row.y + 12.0, 0.0, 1000.0, false, DIM)?;
+                }
                 if c.long && over > 0.0 {
                     let h = hover(Target::RowWhole(i));
                     button(Rect { x: end.x - 23.0, ..end }, WHOLE, 12.0, SOFT.mix(WHITE, h).alpha(over), h)?;
                 }
-                (&c.text, row.w - 54.0 - if c.long && (!c.pinned || over > 0.0) { 23.0 } else { 0.0 })
+                (&c.text, row.w - 54.0 - if c.long && (!c.pinned || over > 0.0 || c.phone.is_some()) { 23.0 } else { 0.0 } - if c.phone.is_some() { from + 23.0 } else { 0.0 })
             } else {
                 s.fill(s.snap_rect(Rect::new(row.x, row.y + 0.8, row.w - 42.0, 36.4)), 10.0, white(0.08 * hover(Target::Row(i))))?;
                 let h = hover(Target::RowEnd(i));
@@ -2432,11 +2496,12 @@ impl Scene {
                 (&v.notes[i], row.w - 66.0)
             };
             let c = if !clips && v.copied.contains(&i) { GOOD } else { WHITE };
+            let left = row.x + if clips && v.clips[i].phone.is_some() { 35.0 } else { 12.0 };
             if clips && rtl(text) && kit.measure(text, WRITTEN) <= width {
                 // the page keeps the clips on the left
-                self.to_right(kit, s, text, WRITTEN, row.x + 12.0 + kit.measure(text, WRITTEN), row.y + 9.8, 0.0, c)?;
+                self.to_right(kit, s, text, WRITTEN, left + kit.measure(text, WRITTEN), row.y + 9.8, 0.0, c)?;
             } else {
-                s.text(kit, text, WRITTEN, row.x + 12.0, row.y + 9.8, 0.0, width, false, c)?;
+                s.text(kit, text, WRITTEN, left, row.y + 9.8, 0.0, width, false, c)?;
             }
         }
         if rows.bar() {
@@ -2535,6 +2600,45 @@ impl Scene {
             return self.to_right(kit, s, &t.value, small, r.x + r.w - 14.0, r.y + (r.h - kit.line(small)) / 2.0, 0.0, DIM);
         }
         self.to_right(kit, s, &t.value, face, r.x + r.w - 14.0, y, 0.0, if matches!(t.note, Note::Caps | Note::NetOn) { tint } else { WHITE })
+    }
+
+    /// The code for the phone's camera, or what came from the phone.
+    fn from_phone(&self, kit: &Kit, s: &Surface, r: Rect, t: &Toast) -> Result<()> {
+        if let Some(code) = &t.code {
+            let b = s.snap_rect(Rect::new(r.x + 16.0, r.y + 13.0, 118.0, 118.0));
+            s.fill(b, 13.0, WHITE)?;
+            // whole pixels a square, so a camera sees sharp ones
+            let cell = (b.w * s.k / (qr::N + 7) as f32).floor() / s.k;
+            let edge = ((b.w - cell * qr::N as f32) / 2.0 * s.k).round() / s.k;
+            for (y, row) in code.iter().enumerate() {
+                let dark = |x: usize| x < qr::N && row >> (qr::N - 1 - x) & 1 != 0;
+                for x in (0..qr::N).filter(|x| dark(*x) && (*x == 0 || !dark(x - 1))) {
+                    let run = (x..).take_while(|x| dark(*x)).count();
+                    s.fill(s.snap_rect(Rect::new(b.x + edge + x as f32 * cell, b.y + edge + y as f32 * cell, run as f32 * cell, cell)), 0.0, Rgba(11.0, 12.0, 16.0, 1.0))?;
+                }
+            }
+            let x = r.x + 152.0;
+            s.text(kit, &t.label, font(16.0, 650), x, r.y + 28.0, 0.0, 1000.0, false, WHITE)?;
+            s.text(kit, "Point the camera at the code.\nSame Wi-Fi as this PC.", font(12.5, 400), x, r.y + 54.0, 18.0, r.w - 168.0, true, SOFT)?;
+            s.fill(Rect::new(x, r.y + 105.0, 7.0, 7.0), 3.5, MINT)?;
+            return s.text(kit, &t.value, font(12.0, 600), x + 14.0, r.y + 100.0, 0.0, 1000.0, false, MINT);
+        }
+        let mid = r.y + r.h / 2.0;
+        s.icon(kit, kind_icon(t.kind), Rect::new(r.x + 16.0, mid - 11.0, 22.0, 22.0), S, MINT)?;
+        let buttons = came_buttons(kit, r, t);
+        for (i, (said, b)) in buttons.iter().enumerate() {
+            let (back, c) = if i + 1 < buttons.len() { (white(0.12), WHITE) } else { (MINT, Rgba(6.0, 38.0, 27.0, 1.0)) };
+            s.fill(s.snap_rect(*b), 10.0, back)?;
+            s.text(kit, said, PILL, b.x + 13.0, mid - kit.line(PILL) / 2.0, 0.0, 1000.0, false, c)?;
+        }
+        let (x, room) = (r.x + 50.0, buttons[0].1.x - 12.0 - r.x - 50.0);
+        s.text(kit, &t.label, font(14.0, 600), x, mid - 18.5, 0.0, room, false, WHITE)?;
+        let small = font(12.0, 400);
+        // Arabic starts beside its icon too, as in the list
+        if rtl(&t.value) && kit.measure(&t.value, small) <= room {
+            return self.to_right(kit, s, &t.value, small, x + kit.measure(&t.value, small), mid + 1.5, 0.0, SOFT);
+        }
+        s.text(kit, &t.value, small, x, mid + 1.5, 0.0, room, false, SOFT)
     }
 
     /// Another app's notification, lit in its colour.
@@ -2684,6 +2788,30 @@ mod tests {
         assert!((w[0] - 0.28).abs() < 0.001 && (w[1] - 0.9705).abs() < 0.03 && (w[4] - 0.9961).abs() < 0.02, "{w:?}");
     }
 
+    /// Every square of the code is where a camera looks for it, sharp at every scale.
+    #[test]
+    fn the_code_is_drawn_sharp() {
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
+        let code = qr::code("http://192.168.1.23:51234/0123456789abcdef").unwrap();
+        for k in [1.0, 1.25, 1.5, 2.0] {
+            let kit = Kit::new(k).unwrap();
+            let s = Surface::new(&kit, (WIN_W * k) as i32, (WIN_H * k) as i32, k).unwrap();
+            let f = Facts { toast: Toast { note: Note::Phone, code: Some(code), ..Default::default() }, ..Default::default() };
+            let fr = Frame { toast: Layer::IN, ..crate::shots::still(CODE_CARD) };
+            Scene::new().draw(&kit, &s, &fr, &f, &Touch::default()).unwrap();
+            let (w, px) = (s.w as usize, s.pixels());
+            let light = |x: usize, y: usize| px[(y * w + x) * 4 + 1];
+            let (x0, y0) = (((WIN_W - 400.0) / 2.0 + 16.0) * k, 13.0 * k);
+            // from inside the white, its first dark pixel
+            let (x0, y0, room) = ((x0 + 6.0 * k) as usize, (y0 + 6.0 * k) as usize, (40.0 * k) as usize);
+            let (fx, fy) = (y0..y0 + room).flat_map(|y| (x0..x0 + room).map(move |x| (x, y))).find(|(x, y)| light(*x, *y) < 100).unwrap();
+            let cell = (118.0 * k / 36.0).floor() as usize;
+            for (y, x) in (0..qr::N * cell).flat_map(|y| (0..qr::N * cell).map(move |x| (y, x))) {
+                let dark = code[y / cell] >> (qr::N - 1 - x / cell) & 1 != 0;
+                assert_eq!(light(fx + x, fy + y), if dark { 12 } else { 255 }, "{k}: {x} {y}");
+            }
+        }
+    }
     #[test]
     fn times() {
         assert_eq!((fmt(83.9), fmt(3723.0), fmt(-1.0)), ("1:23".into(), "1:02:03".into(), "0:00".into()));

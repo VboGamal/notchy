@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1c2029">
+<title>Notchy</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{min-height:100vh;min-height:100dvh;background:linear-gradient(170deg,#20242e,#12141a) fixed;color:#fff;font:600 17px system-ui,-apple-system,"Segoe UI",sans-serif;padding:max(34px,env(safe-area-inset-top)) 20px 30px;-webkit-text-size-adjust:100%}
+main{max-width:440px;margin:auto}
+header{text-align:center;margin-bottom:24px}
+h1{font-size:32px;font-weight:600}h1 b{color:#7ef0c8;font-weight:800}
+#state{font-size:15px;font-weight:500;color:#7ef0c8;margin-top:4px}#state.bad{color:#ff8a80}
+svg{width:28px;height:28px;flex:none;fill:none;stroke:#7ef0c8;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.pick{display:flex;align-items:center;gap:14px;height:76px;border-radius:22px;background:#ffffff14;margin-bottom:12px;padding:0 20px;font-size:19px;position:relative}
+.pick:active{background:#ffffff24}
+.pick input{position:absolute;inset:0;width:100%;height:100%;opacity:0;font-size:0}
+.pick:focus-within,button:focus-visible{outline:3px solid #7ef0c8;outline-offset:2px}
+textarea{display:block;width:100%;height:112px;border:1.5px solid #ffffff2b;border-radius:22px;background:#0000004d;color:#fff;font-family:inherit;font-size:18px;line-height:1.4;padding:15px 18px;margin-bottom:12px;resize:none}
+textarea::placeholder{color:#ffffff8c}textarea:focus{outline:0;border-color:#7ef0c8}
+button{width:100%;height:60px;border:0;border-radius:22px;background:#7ef0c8;color:#06261b;font-family:inherit;font-size:20px;font-weight:700}
+button:disabled{opacity:.4}
+ul{list-style:none;padding:0;margin-top:22px}
+li{padding:12px 2px;border-top:1px solid #ffffff1c;font-size:15px;font-weight:500}
+li p{display:flex;gap:12px}li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}li em{font-style:normal;color:#ffffffa6}
+li.ok em{color:#7ef0c8}li.bad em{color:#ff8a80}
+li i{display:block;height:4px;border-radius:2px;background:#7ef0c8;margin-top:9px;width:0}li.ok i,li.bad i{display:none}
+</style>
+<main>
+<header><h1>notch<b>y</b></h1><p id="state" role="status">Connected to your PC</p></header>
+<label class="pick"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5.5-5 4 3.5L16 14l5 4.5"/></svg>Photos and videos<input type="file" accept="image/*,video/*" multiple aria-label="Photos and videos"></label>
+<label class="pick"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h8l5 5v15H6zM14 2v5h5"/></svg>Files<input type="file" multiple aria-label="Files"></label>
+<textarea id="text" dir="auto" placeholder="Type or paste text" aria-label="Text"></textarea>
+<button id="send" disabled>Send</button>
+<ul id="list"></ul>
+</main>
+<script>
+const $ = (id) => document.getElementById(id), text = $('text'), send = $('send');
+const base = location.pathname.replace(/\/$/, '');
+const LOST = 'Your PC stopped receiving. Press From phone on it again and scan the new code.';
+// one at a time, in the order they were chosen
+let last = Promise.resolve();
+function post(to, body, moved) {
+  return new Promise((ok, no) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', base + to);
+    x.upload.onprogress = (e) => e.lengthComputable && moved(e.loaded / e.total);
+    x.onload = () => (x.status === 200 ? ok() : no(x.status));
+    x.onerror = () => no(0);
+    x.send(body);
+  });
+}
+function add(name, to, body) {
+  const li = document.createElement('li');
+  li.innerHTML = '<p><span dir="auto"></span><em>Waiting</em></p><i></i>';
+  li.querySelector('span').textContent = name;
+  $('list').prepend(li);
+  const em = li.querySelector('em');
+  return (last = last.then(async () => {
+    try {
+      await post(to, body, (p) => {
+        em.textContent = Math.round(p * 100) + '%';
+        li.querySelector('i').style.width = p * 100 + '%';
+      });
+      [li.className, em.textContent] = ['ok', 'Sent'];
+      [$('state').className, $('state').textContent] = ['', 'Connected to your PC'];
+      return true;
+    } catch (status) {
+      [li.className, em.textContent] = ['bad', 'Not sent'];
+      if (!status) [$('state').className, $('state').textContent] = ['bad', LOST];
+      return false;
+    }
+  }));
+}
+for (const input of document.querySelectorAll('input')) {
+  input.onchange = () => {
+    for (const f of input.files) add(f.name, '/file?n=' + encodeURIComponent(f.name), f);
+    input.value = '';
+  };
+}
+text.oninput = () => (send.disabled = !text.value.trim());
+send.onclick = async () => {
+  const t = text.value;
+  send.disabled = true;
+  // what was typed stays until it has arrived
+  if ((await add(t.trim(), '/text', t)) && text.value === t) text.value = '';
+  text.oninput();
+};
+</script>
+</html>

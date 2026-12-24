@@ -9,6 +9,15 @@ const MAX_NOTES: usize = 50;
 const MAX_CLIPS: usize = 8;
 const MAX_PINS: usize = 10;
 
+/// What came from the phone.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub enum Kind {
+    #[default]
+    Text,
+    Photo,
+    Video,
+    File,
+}
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Clip {
     /// on one line, its first 300 letters
@@ -16,6 +25,8 @@ pub struct Clip {
     pub pinned: bool,
     /// there is more to see in the full view
     pub long: bool,
+    /// it came from the phone
+    pub phone: Option<Kind>,
 }
 /// A clip shown whole.
 #[derive(Clone, Default, Debug, PartialEq)]
@@ -108,6 +119,8 @@ pub struct Lists {
     pins: Vec<String>,
     /// in memory only: it may hold anything
     recent: Vec<String>,
+    /// which of them came from the phone; a file is there by its whole path
+    got: Vec<(String, Kind)>,
     last: String,
 }
 impl Lists {
@@ -118,7 +131,7 @@ impl Lists {
         let notes = store.load(NOTES).or_else(found).map(list).unwrap_or_default();
         let pins = store.load(PINS).or_else(|| theirs.load(PINS)).map(list).unwrap_or_default();
         let pins = pins.iter().filter_map(|t| t.as_str().map(String::from)).take(MAX_PINS).collect();
-        let l = Lists { store, notes, pins, recent: vec![], last: String::new() };
+        let l = Lists { store, notes, pins, recent: vec![], got: vec![], last: String::new() };
         if !l.store.file(NOTES).exists() {
             l.save();
         }
@@ -148,12 +161,33 @@ impl Lists {
     }
     pub fn clips(&self) -> Vec<Clip> {
         self.all().map(|(c, pinned)| {
+            let phone = self.got.iter().find(|g| g.0 == *c).map(|g| g.1);
+            if phone.is_some_and(|k| k != Kind::Text) {
+                let name = std::path::Path::new(c).file_name().unwrap_or_default();
+                return Clip { text: name.to_string_lossy().into(), phone, ..Default::default() };
+            }
             let short: String = c.chars().take(300).collect();
-            Clip { text: short.split_whitespace().collect::<Vec<_>>().join(" "), pinned, long: short.len() < c.len() || c.contains('\n') }
+            Clip { text: short.split_whitespace().collect::<Vec<_>>().join(" "), pinned, long: short.len() < c.len() || c.contains('\n'), phone }
         }).collect()
     }
     pub fn clip(&self, i: usize) -> Option<(String, bool)> {
         self.all().nth(i).map(|(t, p)| (t.clone(), p))
+    }
+    /// From the phone, to the top.
+    pub fn arrived(&mut self, text: String, kind: Kind) {
+        self.got.retain(|g| g.0 != text);
+        self.got.push((text.clone(), kind));
+        if !self.pins.contains(&text) {
+            self.first(text);
+        }
+        let all = self.recent.iter().chain(&self.pins);
+        let kept: Vec<_> = all.collect();
+        self.got.retain(|g| kept.contains(&&g.0));
+    }
+    /// The file behind a clip.
+    pub fn file(&self, i: usize) -> Option<std::path::PathBuf> {
+        let (c, _) = self.all().nth(i)?;
+        self.got.iter().any(|g| g.0 == *c && g.1 != Kind::Text).then(|| c.into())
     }
     /// What is on the clipboard when the app starts, or was put there by it, is no new copy.
     pub fn known(&mut self, text: String) {
@@ -228,6 +262,8 @@ mod tests {
         assert_eq!([l.copied("before".into()), l.copied("  ".into()), l.copied("a\nb".into()), l.copied("c".into())], [false, false, true, true]);
         l.pin(1);
         assert_eq!(l.clips().iter().map(|c| (c.text.as_str(), c.pinned, c.long)).collect::<Vec<_>>(), [("a b", true, true), ("c", false, false)]);
+        l.arrived("C:\\x\\a.jpg".into(), Kind::Photo);
+        assert_eq!((l.clips()[1].text.as_str(), l.clips()[1].phone, l.file(1), l.file(0)), ("a.jpg", Some(Kind::Photo), Some("C:\\x\\a.jpg".into()), None));
         l.clear();
         assert_eq!((open().notes(), open().clip(0)), (vec!["new".to_string(), "old".into()], Some(("a\nb".into(), true))));
         let _ = std::fs::remove_dir_all(dir);
