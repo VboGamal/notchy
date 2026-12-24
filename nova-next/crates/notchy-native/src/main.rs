@@ -39,6 +39,7 @@ mod text;
 mod theme;
 mod timer;
 mod tray;
+mod update;
 
 /// The app's own folder, once the island or Settings has started in it.
 static FOLDER: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
@@ -62,6 +63,15 @@ fn main() {
         }
         Some("--settings") => settings::run(args[2].parse().expect("a window"), args[3].clone().into()).expect("settings"),
         Some("--mini") => mini::run(&args[2], args[3].parse().unwrap_or(0.0), &args[4], args[5].clone().into()).expect("the mini player"),
+        // the version before made way: once it is gone, this one is the notch
+        Some("--updated") => {
+            app::wait_for(args[2].parse().unwrap_or(0));
+            if args.get(3).is_some_and(|a| a == "1") {
+                startup::set(true);
+            }
+            app::run(app::Trial { hidden: args.len() > 4, film: args.get(4).cloned() }).expect("the island");
+            end();
+        }
         a => {
             app::run(app::Trial { hidden: a == Some("--hidden"), film: args.get(2).cloned() }).expect("the island");
             // all is saved and put back by now; at once, because what the desktop's widgets drew with

@@ -69,6 +69,10 @@ Allow it for the kind of network you are on (Windows calls most home Wi-Fi publi
 
 Settings are kept in `%APPDATA%\notchy-native`.
 
+From 2.0.1 on, Notchy tells you on the notch when a new version is out. It is downloaded and installed only
+when you press **Update**; **Later** asks again the next day. The version before stays beside it as `.old`.
+To stop being asked, turn off **Tell me about new versions** in Settings.
+
 ## Privacy
 
 Notchy has no account, no server of its own, and sends nothing about you anywhere. It reaches only what its
@@ -79,6 +83,7 @@ features need:
 - lyrics: lrclib.net, with the song's title and artist
 - the mini player: YouTube, when you open it
 - whether the internet works: Microsoft's own check
+- whether there is a newer version, once a day: this repository's releases on GitHub
 
 The page for your phone exists only while you use it, at a new random address each time, and answers the first
 phone that opens it and no other. It is plain http inside your own network, so use it on a Wi-Fi you trust.
@@ -93,7 +98,9 @@ cargo build --release -p notchy-native    # target\release\notchy-native.exe
 cargo test --release -p notchy-native
 ```
 
-`nova-next\release.ps1` makes the exe of a release, without the paths of the computer it was made on. The
+`nova-next\release.ps1` makes the exe of a release, without the paths of the computer it was made on, and
+signs it for the updates. The signing key isn't in the repository: in a fork, put your own public key and
+address in `crates/notchy-native/src/update.rs`. The
 Settings window and the mini player use WebView2, which is part of Windows 11.
 
 ## Licence

@@ -15,4 +15,11 @@ foreach ($text in [Text.Encoding]::ASCII.GetString($bytes), [Text.Encoding]::Uni
         if ($text.IndexOf($path, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "the exe still holds $path" }
     }
 }
+# update.txt beside it, signed: what an app already out there asks for. Both go on the release.
+$env:NOTCHY_KEY = if ($env:NOTCHY_KEY) { $env:NOTCHY_KEY } else { "$(Split-Path $root)\notchy-key\update.key" }
+if (-not (Test-Path $env:NOTCHY_KEY)) { throw "no signing key at $env:NOTCHY_KEY" }
+$env:NOTCHY_SIGN = "$PSScriptRoot\target\public\Notchy.exe"
+Remove-Item target\public\update.txt -ErrorAction SilentlyContinue
+cargo test --release -p notchy-native sign_release -- --ignored
+if ($LASTEXITCODE -or -not (Test-Path target\public\update.txt)) { throw 'not signed' }
 (Get-FileHash target\public\Notchy.exe -Algorithm SHA256).Hash

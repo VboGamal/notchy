@@ -25,6 +25,7 @@ use crate::{call, theme, banners, blur, settings, card, card::Card, grab, lists:
 
 mod alerts;
 mod from_phone;
+mod new_version;
 mod month;
 use alerts::*;
 use from_phone::Phone;
@@ -53,6 +54,7 @@ enum Event {
     Matches(matches::News),
     Record(record::News),
     Phone(phone::News),
+    Update(new_version::News),
     /// a copied picture, and that it is taller than wide
     Shot(Pixels, bool),
     Numbers(system::Told),
@@ -532,6 +534,11 @@ struct App {
     dirty: bool,
     /// the picture before was drawn on the move
     moved: bool,
+    /// a newer version there is, when to look and when to ask next
+    update: Option<new_version::Release>,
+    update_at: Instant,
+    ask_at: Instant,
+    updating: bool,
     /// the still picture under the wave, and where the wave is (device pixels)
     under: Option<(RECT, Vec<u8>)>,
     drawn_bar: (u32, i32),
@@ -633,6 +640,17 @@ fn copy_text(hwnd: HWND, s: &str) -> Result<()> {
     }
 }
 
+/// Until that process has ended (10 seconds at most).
+pub fn wait_for(pid: u32) {
+    use windows::Win32::{Foundation::CloseHandle, System::Threading::*};
+    unsafe {
+        if let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            let _ = WaitForSingleObject(p, 10_000);
+            let _ = CloseHandle(p);
+        }
+    }
+}
+
 pub fn run(trial: Trial) -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -713,6 +731,8 @@ pub fn run(trial: Trial) -> Result<()> {
         let facts = Facts { time: clock(), temp: temperature(&dir), alerts: features.bool("prayerAlerts"), ..Default::default() };
         let mut known = Matches::default();
         known.follow(matches::Follow::load(&Store::new(dir.clone())));
+        // a new version is looked for a minute after start
+        let first_look = Duration::from_secs(if trial.hidden { 2 } else { 60 });
         let mut app = App {
             hwnd, trial, times: Vec::new(), sent: Vec::new(), place, kit, s, scene: Scene::new(), m: Moves::new(), tx, system, glass, sound, sound_at: now, vol_due: None, app_due: None, vol_sent: now, slide: None,
             seen, seen_now: (false, true, false), bright_due: None, bright_sent: now, bright_until: now, hot_at: None,
@@ -722,7 +742,7 @@ pub fn run(trial: Trial) -> Result<()> {
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None,
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
-            start: now, dirty: true, moved: false, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
+            start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
         };
         app.m.side = app.place.pose.side();
         app.show_side();
@@ -1019,6 +1039,7 @@ impl App {
             }
         }
         self.hear(now);
+        self.look_for_update(now);
         self.meet(now, ms);
         // apps that sent their first notification since: their pop-ups off too
         if (ms / 60e3) as u64 != (first / 60e3) as u64 && self.features.bool("appNotify") {
@@ -1686,6 +1707,7 @@ impl App {
             }
             Event::Record(n) => self.recorded(Instant::now(), n),
             Event::Phone(n) => self.phoned(Instant::now(), n),
+            Event::Update(n) => self.update_news(Instant::now(), n),
             Event::Service(what, v) => self.service(Instant::now(), &what, &v),
             Event::Shot(p, tall) => self.shot(Instant::now(), p, tall),
             Event::Glass(g) => {
@@ -2070,6 +2092,9 @@ impl App {
                     self.seek = Some(self.along(x));
                     self.dirty = true;
                 }
+            }
+            WM_LBUTTONUP if self.mode == Mode::Toast && self.facts.toast.note == Note::Update => {
+                self.press_update(now, at());
             }
             WM_LBUTTONUP if self.mode == Mode::Toast && self.facts.toast.note == Note::Phone => {
                 self.press_phone(now, at());
@@ -2696,7 +2721,7 @@ impl App {
         if next == Mode::Compact && self.facts.timer.notch != timing {
             (self.facts.timer.notch, self.dirty) = (timing, true);
         }
-        let own = if next == Mode::Card { (card::WIDTH, self.card_h, CARD_R) } else if self.m.side && self.facts.toast.note != Note::Phone { SIDE_TOAST } else { self.facts.toast.room() };
+        let own = if next == Mode::Card { (card::WIDTH, self.card_h, CARD_R) } else if self.m.side && !matches!(self.facts.toast.note, Note::Phone | Note::Update) { SIDE_TOAST } else { self.facts.toast.room() };
         self.m.shape(now, next, self.shrinking, self.is_line(), self.song.has || (next == Mode::Peek && self.goal_shown()), own, self.facts.toast.note == Note::Prayer || self.facts.toast.lost(), (self.facts.mic_off, self.facts.sys.used.iter().any(|u| !u.is_empty())));
     }
 

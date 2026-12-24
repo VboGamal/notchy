@@ -61,6 +61,7 @@ const SUN: &[&str] = &["M16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0Z", "M12 2v2M12 20v2M4
 const CAMERA: &[&str] = &["m16 13 5.2 3.1a.5.5 0 0 0 .8-.4V8.3a.5.5 0 0 0-.8-.4L16 11", "M4 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"];
 const PIN: &[&str] = &["M12 17v5", "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"];
 const PHONE: &[&str] = &["M9 2h6a2.5 2.5 0 0 1 2.5 2.5v15A2.5 2.5 0 0 1 15 22H9a2.5 2.5 0 0 1-2.5-2.5v-15A2.5 2.5 0 0 1 9 2Z", "M11 18.5h2"];
+const ARRIVE: &[&str] = &["M12 4v11", "m7 10 5 5 5-5", "M5 20h14"];
 const PHOTO: &[&str] = &["M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Z", "M10.8 10a1.8 1.8 0 1 1-3.6 0a1.8 1.8 0 1 1 3.6 0Z", "m4 18 5.5-5 4 3.5L16 14l5 4.5"];
 const WHOLE: &[&str] = &["M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"];
 const BACK: &[&str] = &["m15 18-6-6 6-6"];
@@ -264,6 +265,8 @@ pub enum Note {
     Video,
     /// the code for the phone, and what came from it
     Phone,
+    /// a newer version of Notchy
+    Update,
     /// another app's notification, or how many waited while the user focused
     App,
 }
@@ -311,7 +314,7 @@ impl Toast {
         match self.note {
             Note::App => (self.size.0, self.size.1, 22.0),
             Note::Phone if self.code.is_some() => CODE_CARD,
-            Note::Phone => CAME,
+            Note::Phone | Note::Update => CAME,
             _ => TOAST,
         }
     }
@@ -934,6 +937,7 @@ fn note_look(f: &Facts) -> (&'static [&'static str], Rgba, Rgba) {
         Note::Math => (CALC, AMBER, WHITE),
         Note::Words => (WORDS, SOFT, WHITE),
         Note::Phone => (kind_icon(f.toast.kind), MINT, WHITE),
+        Note::Update => (ARRIVE, MINT, WHITE),
         Note::Video => (TICK, MINT, WHITE),
         Note::Volume => (if f.muted || f.vol <= 0.0 { SPEAKER_MUTE } else if f.vol < 0.4 { SPEAKER_LOW } else { SPEAKER }, WHITE, WHITE),
     }
@@ -950,7 +954,7 @@ pub fn video_buttons(kit: &Kit, r: Rect) -> [Rect; 2] {
 }
 /// What came from the phone: the last button is the main one (Open, or a text's Copy).
 pub fn came_buttons(kit: &Kit, r: Rect, t: &Toast) -> Vec<(&'static str, Rect)> {
-    let said: &[&str] = if t.kind == Kind::Text && t.size.0 == 0.0 { &["Copy"] } else { &["Open", "Copy"] };
+    let said: &[&str] = if t.note == Note::Update { &["Update", "Later"] } else if t.kind == Kind::Text && t.size.0 == 0.0 { &["Copy"] } else { &["Open", "Copy"] };
     let mut x = r.x + r.w - 14.0;
     let mut l: Vec<_> = said.iter().map(|b| {
         let w = kit.measure(b, PILL) + 26.0;
@@ -1523,7 +1527,7 @@ impl Scene {
         match which {
             0 if side => self.side_idle(kit, s, r, f),
             1 if side => self.side_compact(kit, s, r, fr, f),
-            2 if f.toast.note == Note::Phone => self.from_phone(kit, s, r, &f.toast),
+            2 if matches!(f.toast.note, Note::Phone | Note::Update) => self.from_phone(kit, s, r, &f.toast),
             2 if side => self.side_toast(kit, s, r, f),
             0 => {
                 let font = Font { size: 13.0, ..TIME };
@@ -2624,7 +2628,8 @@ impl Scene {
             return s.text(kit, &t.value, font(12.0, 600), x + 14.0, r.y + 100.0, 0.0, 1000.0, false, MINT);
         }
         let mid = r.y + r.h / 2.0;
-        s.icon(kit, kind_icon(t.kind), Rect::new(r.x + 16.0, mid - 11.0, 22.0, 22.0), S, MINT)?;
+        let icon = if t.note == Note::Update { ARRIVE } else { kind_icon(t.kind) };
+        s.icon(kit, icon, Rect::new(r.x + 16.0, mid - 11.0, 22.0, 22.0), S, MINT)?;
         let buttons = came_buttons(kit, r, t);
         for (i, (said, b)) in buttons.iter().enumerate() {
             let (back, c) = if i + 1 < buttons.len() { (white(0.12), WHITE) } else { (MINT, Rgba(6.0, 38.0, 27.0, 1.0)) };

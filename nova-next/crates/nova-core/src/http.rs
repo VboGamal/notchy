@@ -62,7 +62,7 @@ pub fn request_progress(method: &str, url: &str, headers: &str, body: Option<&[u
         let secure = parts.nScheme == WINHTTP_INTERNET_SCHEME_HTTPS;
         let host_s = String::from_utf16_lossy(&host[..parts.dwHostNameLength as usize]);
         let target = format!("{}{}", String::from_utf16_lossy(&path[..parts.dwUrlPathLength as usize]), String::from_utf16_lossy(&extra[..parts.dwExtraInfoLength as usize]));
-        let session = Handle(WinHttpOpen(&HSTRING::from("Nova Island"), WINHTTP_ACCESS_TYPE_NO_PROXY, PCWSTR::null(), PCWSTR::null(), 0));
+        let session = Handle(WinHttpOpen(&HSTRING::from("Notchy"), WINHTTP_ACCESS_TYPE_NO_PROXY, PCWSTR::null(), PCWSTR::null(), 0));
         if session.0.is_null() {
             return Err("network unavailable".into());
         }
