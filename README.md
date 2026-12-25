@@ -95,7 +95,7 @@ with the song, your team's match of the day, smoked glass, and the song's colour
 
 ### Settings
 
-Eight tabs along the top. New in 2.2.2.
+Eight tabs along the top. New in 2.2.3.
 
 <img src="docs/settings.png" alt="The Appearance and Alerts tabs of Settings">
 
