@@ -38,6 +38,8 @@ Wi-Fi. Files land in `Downloads\Notchy`.
 
 **To phone** goes the other way: choose files, or drop them on the notch, and the same page offers them to the phone.
 
+<img src="docs/to-phone.png" width="560" alt="A code that brings the PC's files to the phone">
+
 <img src="docs/came.png" width="560" alt="A photo that came from the phone">
 
 ### Record the screen
@@ -51,7 +53,21 @@ notch shows the time and a stop button, and is not in the video itself.
 
 <img src="docs/song.png" width="560" alt="The closed notch while a song plays">
 
+**A goal** sends the club's colours across the notch, then the new score.
+
+<img src="docs/goal-band.png" width="560" alt="A band in the club's colours at a goal">
+
+**A notification** sends out rings in its app's colour.
+
+<img src="docs/rings.png" width="560" alt="A message with a green ring around the notch">
+
+**Claude Code**: whether it is working, waiting for you, or done.
+
 <img src="docs/claude.png" width="560" alt="The closed notch while Claude Code works">
+
+**Over a full-screen game**: frames a second and the temperatures, with nothing behind them.
+
+<img src="docs/game.png" width="560" alt="Small figures at the top of the screen">
 
 - What [Claude Code](https://claude.com/claude-code) is doing on this PC: working, waiting for you, or done.
 - Turn the wheel on it for the volume, drag it sideways for the next or the last song.

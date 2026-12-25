@@ -443,11 +443,12 @@ mod tests {
         };
         tab("media", 0, song.clone());
         tab("matches", MATCHES, none.clone());
-        // over a bright picture and a dark one
+        // over a bright picture and a dark one, and alone
         for (name, back) in [("game-bright", Rgba(250.0, 215.0, 160.0, 1.0)), ("game-dark", Rgba(24.0, 22.0, 34.0, 1.0))] {
             let (w, h) = ((crate::game::SIZE_OF.0 * 2.0) as i32, (crate::game::SIZE_OF.1 * 2.0) as i32);
             let g = Surface::new(&kit, w, h, 2.0).unwrap();
             crate::game::draw(&kit, &g, &crate::game::Figures { fps: Some(144), gpu: Some(64), cpu: Some(91) }).unwrap();
+            kit.write_png(&format!("{dir}/game.png"), &Pixels { w: w as usize, h: h as usize, px: g.pixels().to_vec() }).unwrap();
             let px = g.pixels().chunks(4).flat_map(|p| { let o = 1.0 - p[3] as f32 / 255.0; [p[0] as f32 + back.2 * o, p[1] as f32 + back.1 * o, p[2] as f32 + back.0 * o, 255.0].map(|v| v as u8) }).collect();
             kit.write_png(&format!("{dir}/{name}.png"), &Pixels { w: w as usize, h: h as usize, px }).unwrap();
         }
@@ -472,11 +473,17 @@ mod tests {
         alert("phone", Toast { note: Note::Phone, label: "Send from your phone".into(), value: "Waiting".into(), code: crate::qr::code("https://github.com/VboGamal/notchy"), ..Default::default() });
         alert("came", Toast { note: Note::Phone, label: "Photo from your phone".into(), value: "IMG_2041.jpg, 2.4 MB".into(), kind: lists::Kind::Photo, ..Default::default() });
         alert("message", Toast { note: Note::App, plain: true, label: "Sara: See you at seven".into(), value: "Open".into(), color: Some(Rgba(37.0, 211.0, 102.0, 1.0)), size: (348.0, 52.0), ..Default::default() });
+        alert("to-phone", Toast { note: Note::Phone, label: "Get it on your phone".into(), value: "Waiting".into(), code: crate::qr::code("https://github.com/VboGamal/notchy"), ..Default::default() });
+        // its rings on their way out
+        let ringing = states.iter().find(|s| s.0 == "message").unwrap().clone();
+        states.push(("rings", Frame { party: Some(0.6), ..ringing.1 }, ringing.2));
         let mut g = Matches::default();
         g.made_up(NOW, 1);
         let goal = g.made_up(NOW, 2);
         let goal = Facts { matches: g.view(NOW, "Africa/Cairo").map(|v| crate::matches::View { goal, ..v }), ..none.clone() };
-        states.push(("goal", Frame { shadow: 1.0, tint: 1.0, look: Look::Open, edge: 1.0, glow: 1.0, peek: Layer::IN, ..still(PEEK) }, goal));
+        let banner = Frame { shadow: 1.0, tint: 1.0, look: Look::Open, edge: 1.0, glow: 1.0, peek: Layer::IN, ..still(PEEK) };
+        states.push(("goal-band", Frame { party: Some(1.0), ..banner.clone() }, goal.clone()));
+        states.push(("goal", banner, goal));
         for (name, frame, facts) in states {
             let mut scene = Scene::new();
             scene.set_glass(Some(glass.clone()));

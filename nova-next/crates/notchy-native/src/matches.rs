@@ -692,10 +692,10 @@ impl Matches {
         let place = |(i, n): (usize, &&str)| Line::Place(Place { id: if i == 0 { "83".into() } else { i.to_string() }, name: n.to_string(), rank: i as u32 + 1, of: { let (i, won) = (i as i32, 14 - i as i32); [18, won, 1, 3 + i, 33 - 7 * i, 3 * won + 1].map(|v| v.to_string()) } });
         let table = Some(("esp.1", names.iter().enumerate().map(place).collect()));
         let moment = |what, at: &str, side, who: &str, with: &str| Moment { what, at: at.into(), side, who: who.into(), with: with.into() };
-        let moments = vec![moment(What::Change, "8'", 1, "R. Vega", "T. Cruz"), moment(What::Goal, "12'", 0, "A. Leon", "R. Vega"), moment(What::Yellow, "31'", 0, "M. Torres", ""), moment(What::Goal, "45'", 1, "J. Moreno (P)", ""), moment(What::Red, "58'", 1, "D. Navas", ""), moment(What::Goal, "67'", 0, "P. Ramos", "T. Cruz")];
-        let eleven = |yellow: usize, red: usize| ["1 K. Lopez", "2 D. Costa", "5 B. Silva", "4 S. Marin", "3 L. Diaz", "8 F. Reyes", "6 M. Torres", "10 R. Vega", "7 P. Ramos", "9 A. Leon", "11 T. Cruz"].iter().enumerate().map(|(i, p)| { let (number, name) = p.split_once(' ').unwrap(); Player { number: number.into(), name: name.into(), yellow: i == yellow, red: i == red } }).collect();
+        let moments = vec![moment(What::Change, "8'", 1, "N. Vidal", "Q. Serra"), moment(What::Goal, "12'", 0, "A. Leon", "R. Vega"), moment(What::Yellow, "31'", 0, "M. Torres", ""), moment(What::Goal, "45'", 1, "J. Moreno (P)", ""), moment(What::Red, "58'", 1, "D. Navas", ""), moment(What::Goal, "67'", 0, "P. Ramos", "T. Cruz")];
+        let eleven = |names: [&str; 11], yellow: usize, red: usize| names.iter().enumerate().map(|(i, p)| { let (number, name) = p.split_once(' ').unwrap(); Player { number: number.into(), name: name.into(), yellow: i == yellow, red: i == red } }).collect();
         if let Some(g) = &mut self.game {
-            g.1 = Some(Arc::new(Detail { moments, teams: [("4-3-3".into(), eleven(6, 99)), ("4-2-3-1".into(), eleven(99, 3))] }));
+            g.1 = Some(Arc::new(Detail { moments, teams: [("4-3-3".into(), eleven(["1 K. Lopez", "2 D. Costa", "5 B. Silva", "4 S. Marin", "3 L. Diaz", "8 F. Reyes", "6 M. Torres", "10 R. Vega", "7 P. Ramos", "9 A. Leon", "11 T. Cruz"], 6, 99)), ("4-2-3-1".into(), eleven(["1 I. Soto", "2 E. Rubio", "5 G. Prieto", "4 D. Navas", "3 H. Lara", "8 C. Mora", "6 O. Blanco", "10 J. Moreno", "7 N. Vidal", "9 V. Campos", "11 U. Ortiz"], 99, 3))] }));
         }
         self.news(News { today: Some(vec![m]), table, ..Default::default() }, now)
     }
