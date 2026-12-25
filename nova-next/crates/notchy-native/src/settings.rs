@@ -259,7 +259,7 @@ pub fn run(island: isize, dir: PathBuf) -> Result<(), String> {
         let mut work = RECT::default();
         let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut _ as *mut _), Default::default());
         let k = GetDpiForSystem() as f32 / 96.0;
-        let (w, h) = ((760.0 * k) as i32, (560.0 * k) as i32);
+        let (w, h) = (((940.0 * k) as i32).min(work.right - work.left), ((680.0 * k) as i32).min(work.bottom - work.top));
         CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, w!("Notchy Settings"), WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_SYSMENU | WS_CAPTION, if away { -4000 } else { (work.left + work.right - w) / 2 }, (work.top + work.bottom - h) / 2, w, h, None, None, Some(inst), None).map_err(e)?
     };
     let _ = crate::FOLDER.set(dir.clone());

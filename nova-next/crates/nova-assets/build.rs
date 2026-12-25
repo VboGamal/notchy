@@ -438,7 +438,7 @@ const PATCHES: &[(&str, &str, &str)] = &[
     ("prefs/prefs.js", "const THEMES = [\n", "const THEMES = [\n  ['liquid', 'Liquid', 'Black notch, clear glass when open'],\n"),
     ("prefs/prefs.js", "const GLASS_THEMES = ['original', 'outline', 'snow'];", "const GLASS_THEMES = ['liquid', 'original', 'outline', 'snow'];"),
     // my version, Notchy: no Nova name, pages or links in Settings (pages/prefs/notchy-text.js)
-    ("prefs/index.html", "  <script src=\"update-check.js\"></script>\n", "  <script src=\"update-check.js\"></script>\n  <script src=\"notchy-text.js\"></script>\n  <script src=\"looks.js\"></script>\n"),
+    ("prefs/index.html", "  <script src=\"update-check.js\"></script>\n", "  <script src=\"update-check.js\"></script>\n  <script src=\"notchy-text.js\"></script>\n  <script src=\"looks.js\"></script>\n  <script src=\"tabs.js\"></script>\n"),
     // Notchy: the location by internet address can be turned off (a city picked by hand still works)
     ("prefs/index.html", "<div class=\"row\"><div class=\"txt\"><b>City</b>", "<label class=\"row\"><b>Find my location automatically</b><input type=\"checkbox\" class=\"sw\" data-feature=\"autoLocation\"></label>\n            <div class=\"row\"><div class=\"txt\"><b>City</b>"),
     // my version: Settings › Matches, the team and the leagues to follow (pages/prefs/matches.js)

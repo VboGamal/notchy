@@ -102,3 +102,26 @@ html.i18n-wait body { visibility: hidden; }
 .look { display: flex; flex-direction: column; gap: 8px; align-items: center; padding: 8px; border: 2px solid transparent; border-radius: 14px; background: rgba(127, 127, 127, .12); color: inherit; font: inherit; cursor: pointer; }
 .look img { width: 100%; max-width: 212px; border-radius: 9px; display: block; }
 .look[aria-checked="true"] { border-color: #2fbf93; }
+
+/* Notchy: eight tabs along the top, the groups in two columns (tabs.js) */
+body.tabbed .body { flex-direction: column; }
+body.tabbed .side { width: auto; flex-direction: row; align-items: stretch; gap: 4px; padding: 4px 16px 12px; box-shadow: 0 1px 0 rgba(255, 255, 255, .07); }
+body.tabbed .side a { flex: 1; min-width: 0; height: auto; flex-direction: column; justify-content: center; gap: 6px; padding: 10px 2px 8px; border-radius: 14px; font-size: 12px; text-align: center; line-height: 1.25; }
+body.tabbed .side a svg { width: 21px; height: 21px; }
+body.tabbed .side a.on { background: linear-gradient(180deg, rgba(79, 214, 168, .24), rgba(79, 214, 168, .1)); }
+body.tabbed .side a.on::before { display: none; }
+body.tabbed .side a.on svg { color: #7ef0c8; }
+body.tabbed .side-socials { display: none; }
+body.tabbed .titlebar .search { -webkit-app-region: no-drag; width: 250px; margin: 0; margin-inline: auto 14px; }
+body.tabbed .content { padding: 22px 30px 32px; }
+body.tabbed .page.on { columns: 2 320px; column-gap: 22px; }
+body.tabbed .page#themes-page.on, body.tabbed .page#widgets.on { columns: auto; }
+body.tabbed .page h1 { display: none; }
+body.tabbed.searching .page h1 { display: block; }
+body.tabbed .group { break-inside: avoid; margin: 0 0 22px; }
+body.tabbed h2 { font-size: 14.5px; font-weight: 650; letter-spacing: 0; text-transform: none; color: #fff; margin: 0 2px 11px; }
+body.tabbed h2 small { margin-inline-start: 10px; font-size: 12.5px; font-weight: 400; opacity: .55; }
+body.tabbed .looks { grid-template-columns: repeat(3, 1fr); }
+@media (min-width: 800px) { body.tabbed #mt-leagues { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+body.tabbed .looks-row > b { display: none; }
+body.tabbed .side-foot { margin: 10px 4px 0; }
