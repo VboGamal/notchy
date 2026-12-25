@@ -21,7 +21,7 @@ use windows::{
     },
 };
 
-use crate::{ai, call, theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, matches::{self, Matches}, mini, motion::*, paint::*, phone, prayer, prayer::Prayer, record::{self, Take}, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
+use crate::{ai, call, game, theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, matches::{self, Matches}, mini, motion::*, paint::*, phone, prayer, prayer::Prayer, record::{self, Take}, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
 
 mod alerts;
 mod from_phone;
@@ -501,6 +501,8 @@ struct App {
     ai: ai::Ai,
     ai_view: Option<ai::View>,
     ai_rings: bool,
+    /// the full-screen window in front, and the figures over it when it is a game
+    game: (isize, Option<game::Over>),
     /// the user's own days counted down to
     days: Vec<timer::Day>,
     /// the reminders still to come before any is repeated
@@ -770,7 +772,7 @@ pub fn run(trial: Trial) -> Result<()> {
             lists: Lists::load(Store::new(dir.clone()), Store::new(theirs())), copies: None, blinked: now, half: 0, month: None, noting: false, keys_from: 0,
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, take: None, phone: None, front: 0, shown: false,
-            days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false,
+            days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, boost_until: None, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
@@ -1057,6 +1059,7 @@ impl App {
         self.show_times();
         self.show_matches();
         self.look_at_ai(ms, first);
+        self.over_game();
         self.slow_net(now);
         if self.facts.alerts {
             match self.prayer.as_ref().and_then(|p| p.call(first, ms)) {
@@ -1086,6 +1089,25 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    /// The figures over a game, there only while it is in front and full screen.
+    fn over_game(&mut self) {
+        let front = unsafe { GetForegroundWindow() };
+        if !self.full || !self.features.bool("gameStats") {
+            if !self.trial.hidden {
+                self.game = (0, None);
+            }
+        } else if self.game.0 != front.0 as isize {
+            let p = &self.place;
+            self.game = (front.0 as isize, game::in_front(front).and_then(|pid| game::Over::new(&self.kit, self.s.k, (p.left + p.width / 2, p.top), pid).ok()));
+        }
+        if let Some(g) = &mut self.game.1 {
+            let _ = g.tick(&self.kit);
+            if self.trial.hidden {
+                self.sent.push(format!("{:?}", g.shown));
+            }
+        }
     }
 
     /// Claude's state, every other second and not under a full screen.
@@ -2428,6 +2450,8 @@ impl App {
                     let state = [ai::State::Working, ai::State::Waiting, ai::State::Done].get((m.lParam.0 - 1) as usize % 100).copied();
                     self.say_ai(state.map(|state| ai::View { state, secs: 134 + m.lParam.0 as u32 / 100 }));
                 }
+                // the figures of the process with this id, off the screen; 0: none again
+                28 => self.game.1 = (m.lParam.0 != 0).then(|| game::Over::new(&self.kit, self.s.k, (-3000, 0), m.lParam.0 as u32).unwrap()),
                 26 if m.lParam.0 == 0 => self.from_phone(now),
                 // the settings and the film's own files go to the phone
                 26 if m.lParam.0 == 4 => {

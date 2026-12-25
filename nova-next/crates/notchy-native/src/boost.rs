@@ -66,7 +66,7 @@ fn memory() -> (u64, u64) {
     (m.ullTotalPhys.max(1), m.ullAvailPhys)
 }
 
-fn program(p: HANDLE) -> Option<String> {
+pub fn program(p: HANDLE) -> Option<String> {
     let (mut name, mut len) = ([0u16; 1024], 1024);
     unsafe { QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(name.as_mut_ptr()), &mut len) }.ok()?;
     Some(String::from_utf16_lossy(&name[..len as usize]))

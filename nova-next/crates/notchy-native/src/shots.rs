@@ -443,6 +443,14 @@ mod tests {
         };
         tab("media", 0, song.clone());
         tab("matches", MATCHES, none.clone());
+        // over a bright picture and a dark one
+        for (name, back) in [("game-bright", Rgba(250.0, 215.0, 160.0, 1.0)), ("game-dark", Rgba(24.0, 22.0, 34.0, 1.0))] {
+            let (w, h) = ((crate::game::SIZE_OF.0 * 2.0) as i32, (crate::game::SIZE_OF.1 * 2.0) as i32);
+            let g = Surface::new(&kit, w, h, 2.0).unwrap();
+            crate::game::draw(&kit, &g, &crate::game::Figures { fps: Some(144), gpu: Some(64), cpu: Some(91) }).unwrap();
+            let px = g.pixels().chunks(4).flat_map(|p| { let o = 1.0 - p[3] as f32 / 255.0; [p[0] as f32 + back.2 * o, p[1] as f32 + back.1 * o, p[2] as f32 + back.0 * o, 255.0].map(|v| v as u8) }).collect();
+            kit.write_png(&format!("{dir}/{name}.png"), &Pixels { w: w as usize, h: h as usize, px }).unwrap();
+        }
         tab("table", MATCHES, Facts { matches: table, ..none.clone() });
         let v = g.view(NOW, "Africa/Cairo").unwrap();
         g.open(&v, 0);

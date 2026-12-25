@@ -180,7 +180,7 @@ const PATCHES: &[(&str, &str, &str)] = &[
     (
         "prefs/index.html",
         "            <label class=\"row\" id=\"update-row\"><b>Auto-update</b><input type=\"checkbox\" class=\"sw\" data-feature=\"autoUpdate\"></label>\n",
-        "            <label class=\"row\" id=\"update-row\"><b>Tell me about new versions</b><input type=\"checkbox\" class=\"sw\" data-feature=\"updateCheck\"></label>\n            <div class=\"row\" id=\"update-check-row\"><div class=\"txt\"><b>Check for updates</b><small id=\"upd-status\"><span class=\"upd-msg\">Version</span> <span class=\"upd-ver\" data-no-i18n></span></small></div><button class=\"btn\" id=\"upd-check\">Check now</button></div>\n            <label class=\"row\"><b>Show what Claude is doing</b><input type=\"checkbox\" class=\"sw\" data-feature=\"aiStatus\"></label>\n",
+        "            <label class=\"row\" id=\"update-row\"><b>Tell me about new versions</b><input type=\"checkbox\" class=\"sw\" data-feature=\"updateCheck\"></label>\n            <div class=\"row\" id=\"update-check-row\"><div class=\"txt\"><b>Check for updates</b><small id=\"upd-status\"><span class=\"upd-msg\">Version</span> <span class=\"upd-ver\" data-no-i18n></span></small></div><button class=\"btn\" id=\"upd-check\">Check now</button></div>\n            <label class=\"row\"><b>Show what Claude is doing</b><input type=\"checkbox\" class=\"sw\" data-feature=\"aiStatus\"></label>\n            <label class=\"row\"><b>FPS and temperatures over games</b><input type=\"checkbox\" class=\"sw\" data-feature=\"gameStats\"></label>\n",
     ),
     (
         "prefs/preload.js",
