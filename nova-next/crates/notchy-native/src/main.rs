@@ -73,7 +73,7 @@ fn main() {
             end();
         }
         Some("--settings") => settings::run(args[2].parse().expect("a window"), args[3].clone().into()).expect("settings"),
-        Some("--mini") => mini::run(&args[2], args[3].parse().unwrap_or(0.0), &args[4], args[5].clone().into()).expect("the mini player"),
+        Some("--mini") if !cfg!(feature = "store") => mini::run(&args[2], args[3].parse().unwrap_or(0.0), &args[4], args[5].clone().into()).expect("the mini player"),
         // the version before made way: once it is gone, this one is the notch
         Some("--updated") => {
             app::wait_for(args[2].parse().unwrap_or(0));

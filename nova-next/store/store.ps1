@@ -13,7 +13,7 @@ Set-Location $next
 # as release.ps1: no paths (and so no user's name) of this computer in the exe
 $cargo = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$env:USERPROFILE\.cargo" }
 $env:CARGO_ENCODED_RUSTFLAGS = ("--remap-path-prefix=$cargo=cargo", "--remap-path-prefix=$env:USERPROFILE\.rustup=rustup", "--remap-path-prefix=$root=notchy", '-Clink-arg=/PDBALTPATH:%_PDB%') -join [char]0x1f
-cargo build --release -p notchy-native --target-dir target\public
+cargo build --release -p notchy-native --features store --target-dir target\public
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
 $version = [regex]::Match((Get-Content crates\notchy-native\Cargo.toml -Raw), '(?m)^version = "([\d.]+)"').Groups[1].Value + '.0'

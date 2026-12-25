@@ -145,6 +145,9 @@ fn clean(title: &str, artist: &str) -> (String, String) {
 /// The song's lines with their times, from LRCLIB as in the app (router.rs lyrics-get): only its
 /// title, artist and length leave the PC. Empty: none found.
 pub fn lyrics(title: &str, artist: &str, dur: f32) -> Lines {
+    if cfg!(feature = "store") {
+        return Default::default();
+    }
     use nova_core::http::{encode_component as enc, get_json};
     let (title, artist) = clean(title, artist);
     let synced = |v: &Value| v["syncedLyrics"].as_str().map(timed).filter(|l| !l.is_empty());

@@ -12,6 +12,10 @@ build = "../nova-app/build.rs"
 name = "notchy-native"
 path = "src/main.rs"
 
+[features]
+# the Microsoft Store's build (store\store.ps1): what the package leaves out is not in its exe
+store = ["nova-web/store"]
+
 [dependencies]
 nova-core = { path = "../nova-core" }
 nova-prayer = { path = "../nova-prayer" }

@@ -566,6 +566,11 @@ fn main() {
         }
     }
 
+    // the Store's package has no mini player and no lyrics: their pages stay out of its exe
+    if env::var_os("CARGO_FEATURE_STORE").is_some() {
+        files.retain(|f| !f.starts_with("mini/") && f != "views/lyrics.js");
+    }
+
     // where a file's bytes come from: the overlay, a patched copy, or the repo
     let abs = |rel: &str| -> String {
         let src = if own.iter().any(|o| o == rel) { overlay.join(rel) } else { root.join(rel) };

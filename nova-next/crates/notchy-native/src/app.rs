@@ -2668,6 +2668,9 @@ impl App {
     // ---- the mini player ----
     /// The video out of its browser tab, into the mini player; the tab goes on from there when it closes.
     fn pop_out(&mut self, now: Instant) {
+        if cfg!(feature = "store") {
+            return;
+        }
         let app = self.song.app.clone();
         let Some(proc) = mini::browser(&app) else { return self.oops(now, "Works with YouTube in Chrome, Edge or Brave") };
         if std::mem::replace(&mut self.popping, true) {
