@@ -640,13 +640,18 @@ fn now_ms() -> f64 {
 }
 
 /// The current Notchy's folder: only ever read.
+/// The Store's package keeps to itself: a Notchy from GitHub on the same computer has other settings.
+pub fn folder() -> &'static str {
+    if startup::store() { "notchy-glass" } else { "notchy-native" }
+}
+
 fn theirs() -> PathBuf {
     Path::new(&std::env::var_os("APPDATA").unwrap_or_default()).join("notchy")
 }
 
 /// This app's own folder (a trial's: its film's), starting with the settings the current Notchy has.
 fn own_folder(trial: &Trial) -> PathBuf {
-    let dir = trial.film.as_ref().map_or_else(|| theirs().with_file_name("notchy-native"), PathBuf::from);
+    let dir = trial.film.as_ref().map_or_else(|| theirs().with_file_name(folder()), PathBuf::from);
     let _ = std::fs::create_dir_all(&dir);
     for f in ["features.json", "location.json", "location-cache.json", "weather-cache.json"] {
         if !dir.join(f).exists() {

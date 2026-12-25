@@ -244,7 +244,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
 /// HardwareMediaKeyHandling off: the mini player isn't a song playing in Windows.
 pub const WEB_ARGS: &str = "--autoplay-policy=no-user-gesture-required --disable-features=HardwareMediaKeyHandling";
 pub fn web_folder() -> String {
-    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("notchy-native").join("EBWebView").to_string_lossy().into()
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join(crate::app::folder()).join("EBWebView").to_string_lossy().into()
 }
 
 pub fn run(island: isize, dir: PathBuf) -> Result<(), String> {
