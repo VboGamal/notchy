@@ -75,6 +75,10 @@ fn number(id: &str) -> bool {
 
 /// Clubs' or leagues' pictures by their numbers; one that doesn't come is left out.
 pub fn pictures(leagues: bool, ids: &[String]) -> Vec<(String, Vec<u8>)> {
+    // none in the Store's package: badges and logos are their owners'
+    if crate::startup::store() {
+        return Vec::new();
+    }
     let from = if leagues { "leaguelogos/soccer/500-dark" } else { "teamlogos/soccer/500" };
     let one = |id: &String| request("GET", &format!("https://a.espncdn.com/combiner/i?img=/i/{from}/{id}.png&w=96&h=96"), "", None, 10000).ok().filter(|r| r.ok()).map(|r| (id.clone(), r.body));
     let ids: Vec<_> = ids.iter().filter(|i| number(i)).collect();
