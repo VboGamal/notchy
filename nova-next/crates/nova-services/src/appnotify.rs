@@ -79,13 +79,7 @@ impl AppNotify {
     /// app: only what was read from Windows is opened.
     pub fn open(&self, id: u32) {
         let Some(aumid) = self.apps.lock().unwrap().get(&id).cloned() else { return };
-        if aumid.is_empty() || aumid.contains(['"', '\n', '\r']) {
-            return;
-        }
-        let target = format!("shell:AppsFolder\\{aumid}");
-        unsafe {
-            windows::Win32::UI::Shell::ShellExecuteW(None, &windows::core::HSTRING::from("open"), &windows::core::HSTRING::from("explorer.exe"), &windows::core::HSTRING::from(target), None, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL);
-        }
+        nova_sys::apps::open_sender(&aumid);
     }
 
     pub fn set_enabled(&self, on: bool) {

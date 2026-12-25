@@ -342,3 +342,90 @@ pub fn scan() -> String {
     .join()
     .unwrap_or_else(|_| "[]".into())
 }
+
+/// Runs something by its shell address; false when Windows doesn't know it. Never through explorer.exe:
+/// that opens Documents for an address it can't find.
+fn run(what: &str) -> bool {
+    use windows::Win32::UI::{Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW}, WindowsAndMessaging::SW_SHOWNORMAL};
+    let file = HSTRING::from(what);
+    let mut i = SHELLEXECUTEINFOW { cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32, fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI, lpFile: windows::core::PCWSTR(file.as_ptr()), nShow: SW_SHOWNORMAL.0, ..Default::default() };
+    unsafe { ShellExecuteExW(&mut i).is_ok() }
+}
+
+/// Starts an app of the Start menu by its AppUserModelId.
+pub fn launch(id: &str) -> bool {
+    !id.is_empty() && run(&format!("shell:AppsFolder\\{id}"))
+}
+
+/// The Start menu's ids for a notification's sender, the likeliest first. A website in Edge, or a part
+/// of a Store app, sends under an id of its own that the Start menu doesn't have.
+fn ids(sender: &str) -> Vec<String> {
+    let mut l = vec![sender.to_string()];
+    if let Some((package, _)) = sender.split_once('!') {
+        l.push(if package.starts_with("Microsoft.MicrosoftEdge.") { "MSEdge".into() } else { format!("{package}!App") });
+    }
+    l.dedup();
+    l
+}
+
+/// The program behind a tray icon's notification: Windows makes up an id for it and keeps the path.
+fn tray_exe(sender: &str) -> Option<String> {
+    use windows::Win32::{System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ}, UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DEFAULT}};
+    let n = sender.strip_prefix("NotifyIconGeneratedAumid_").filter(|n| n.bytes().all(|b| b.is_ascii_digit()))?;
+    let mut buf = [0u16; 1024];
+    let mut len = std::mem::size_of_val(&buf) as u32;
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(format!(r"Control Panel\NotifyIconSettings\{n}")), &HSTRING::from("ExecutablePath"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut len)) }.ok().ok()?;
+    let path = String::from_utf16_lossy(&buf[..buf.iter().position(|c| *c == 0)?]);
+    // "{a known folder}\the rest"
+    let path = match path.strip_prefix('{').and_then(|p| p.split_once('}')) {
+        Some((g, rest)) => unsafe {
+            let dir = SHGetKnownFolderPath(&windows::core::GUID::try_from(g).ok()?, KF_FLAG_DEFAULT, None).ok()?;
+            let s = dir.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(dir.0 as _));
+            s + rest
+        },
+        None => path,
+    };
+    (path.to_lowercase().ends_with(".exe") && Path::new(&path).is_file()).then_some(path)
+}
+
+/// Brings up the app that sent a notification: its open window, or else the app itself. For a sender
+/// that is no app (Windows' own notices), Windows' notification center, where the notification is.
+pub fn open_sender(sender: &str) {
+    let sender = sender.to_string();
+    std::thread::spawn(move || {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        let ids = ids(&sender);
+        let exe = tray_exe(&sender);
+        let _ = ids.iter().any(|i| crate::appwin::focus(i, exe.as_deref().unwrap_or("")) == "focused")
+            || ids.iter().any(|i| launch(i))
+            || exe.is_some_and(|e| run(&e))
+            || (sender == "Windows.Defender.SecurityCenter" && run("windowsdefender:"))
+            || run("ms-actioncenter:");
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sender_is_never_a_folder() {
+        assert_eq!(ids("Telegram.TelegramDesktop"), ["Telegram.TelegramDesktop"]);
+        assert_eq!(ids("Microsoft.YourPhone_8wekyb3d8bbwe!YourPhoneSetup")[1], "Microsoft.YourPhone_8wekyb3d8bbwe!App");
+        assert_eq!(ids("Microsoft.MicrosoftEdge.Stable_8wekyb3d8bbwe!https://example.com/")[1], "MSEdge");
+        assert_eq!((tray_exe("NotifyIconGeneratedAumid_1"), tray_exe(r"NotifyIconGeneratedAumid_..\x"), tray_exe("MSEdge")), (None, None, None));
+        // what explorer.exe answered with Documents
+        assert!(!launch("Windows.Defender.SecurityCenter") && !launch("no.such.app") && !launch(""));
+    }
+
+    /// By hand: SENDER=<id> cargo test -p nova-sys open_one -- --ignored
+    #[test]
+    #[ignore]
+    fn open_one() {
+        open_sender(&std::env::var("SENDER").unwrap());
+        std::thread::sleep(std::time::Duration::from_secs(4));
+    }
+}

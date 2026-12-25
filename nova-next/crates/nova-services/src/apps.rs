@@ -213,7 +213,8 @@ impl Apps {
         if !fresh && nova_sys::appwin::focus(&Self::clean(id), &Self::clean(&Self::exe_of(&a))) == "focused" {
             return;
         }
-        let _ = std::process::Command::new("explorer.exe").arg(format!("shell:AppsFolder\\{id}")).spawn();
+        let id = id.to_string();
+        std::thread::spawn(move || nova_sys::apps::launch(&id));
     }
 
     /// Pinned apps with a window open (the dot under their icon), asked when the Apps tab opens.
