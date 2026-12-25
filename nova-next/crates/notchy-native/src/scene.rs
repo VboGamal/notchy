@@ -4,7 +4,7 @@
 use windows::{core::Result, Win32::Graphics::Direct2D::ID2D1Bitmap};
 use windows_numerics::{Matrix3x2, Vector2};
 
-use crate::{ai, theme, blur, card, card::Card, paint::*, lists::{self, Kind}, matches::{self, Stage}, prayer, qr, sound, system, timer::{self, Phase}};
+use crate::{ai, closed, closed::{Face, Mood}, theme, blur, card, card::Card, paint::*, lists::{self, Kind}, matches::{self, Stage}, prayer, qr, sound, system, timer::{self, Phase}};
 
 pub const WIN_W: f32 = 640.0;
 pub const WIN_H: f32 = 360.0;
@@ -201,6 +201,18 @@ pub struct Facts {
     pub muted: bool,
     /// the microphone is muted
     pub mic_off: bool,
+    /// the look of the closed notch, and what some of them show
+    pub face: Face,
+    /// where the mouse is, to the eyes: -1, 0, 1
+    pub gaze: i8,
+    /// nobody has touched the computer for a while
+    pub asleep: bool,
+    /// the ring: how much of it, its colour, and its words (none: the time)
+    pub ring: Option<(f32, Rgba, String)>,
+    /// today's match of the team, and its colours
+    pub today: Option<(String, [Rgba; 2])>,
+    /// how loud the sound is now, for the sound line
+    pub beat: f32,
     pub sound: sound::View,
     pub sys: system::View,
     pub lists: lists::View,
@@ -1060,6 +1072,21 @@ fn stop_look(s: &Surface, b: Rect) -> Result<()> {
     s.fill(b, b.w / 2.0, ALARM)?;
     s.fill(s.snap_rect(Rect::new(b.x + 6.5, b.y + 6.5, 7.0, 7.0)), 1.5, WHITE)
 }
+/// The cover's colour, dark enough for white to be read on it. Grey pixels say little about it.
+fn hue(art: &Pixels) -> Option<Rgba> {
+    let (mut sum, mut all) = ([0.0f32; 3], 0.0);
+    for p in art.px.chunks_exact(4).filter(|p| p[3] > 200) {
+        let weight = 1.0 + ((p[..3].iter().max()? - p[..3].iter().min()?) as f32).powi(2);
+        for i in 0..3 {
+            sum[i] += p[i] as f32 * weight;
+        }
+        all += weight;
+    }
+    let [b, g, r] = sum.map(|v| v / f32::max(all, 1.0));
+    let k = 78.0 / r.max(g).max(b).max(1.0);
+    (all > 0.0).then_some(Rgba(r * k, g * k, b * k, 1.0))
+}
+
 /// The closed notch's room for its words, beside the mark and the dots.
 fn between(r: Rect, f: &Facts) -> Rect {
     let (left, right) = (if f.mic_off { 24.0 } else { 0.0 }, if f.sys.used.iter().any(|u| !u.is_empty()) { 22.0 } else { 0.0 });
@@ -1407,6 +1434,8 @@ impl Scene {
         // the island stands on a whole device pixel, and everything in it is placed from there
         let r = Rect { x: s.snap(fr.rect().x), ..fr.rect() };
         let sr = s.snap_rect(fr.rect());
+        // how closed it is, for the looks that change its paint
+        let closed = (fr.info.opacity + fr.compact.opacity).min(1.0) * if fr.pose.side() || fr.is_line { 0.0 } else { 1.0 };
         let shape = fr.pose.body(sr);
         match only {
             Some(b) => s.begin_in(b),
@@ -1429,7 +1458,10 @@ impl Scene {
                 _ => MINT.alpha(0.95),
             })?;
         } else {
-            self.surface(kit, s, sr, shape, fr)?;
+            let smoke = if f.face == Face::Smoke { closed } else { 0.0 };
+            // a song's own colour, while it has the closed notch
+            let hue = (f.face == Face::Colour && !f.taken() && !f.timer.notch && !fr.pose.side()).then(|| hue(&self.art.small)).flatten().map(|c| (c, fr.compact.opacity.min(1.0)));
+            self.surface(kit, s, sr, shape, fr, (smoke, hue))?;
         }
         s.push_clip(kit, shape, fr.r)?;
         for (layer, which) in [(fr.info, 0), (fr.compact, 1), (fr.toast, 2), (fr.card, 3), (fr.open, 4), (fr.peek, 5)] {
@@ -1543,11 +1575,14 @@ impl Scene {
         s.shadow(kit, r, fr.r, top, Shadow { y: m(6.0, to(1.0, 2.0)), blur: m(18.0, to(3.0, 4.0)), spread: m(-6.0, 0.0), color: black(m(0.45, to(0.18, 0.2))) })
     }
 
-    fn surface(&mut self, kit: &Kit, s: &Surface, r: Rect, shape: Rect, fr: &Frame) -> Result<()> {
+    fn surface(&mut self, kit: &Kit, s: &Surface, r: Rect, shape: Rect, fr: &Frame, paint: (f32, Option<(Rgba, f32)>)) -> Result<()> {
         let look = theme::now();
         // every coat has its own soft edge, as in the page: together they make the corners fuller
-        s.fill(shape, fr.r, Rgba(20.0, 20.0, 26.0, 0.6))?;
-        let tint = TINT_CLOSED.mix(TINT_OPEN.mix(TINT_CARD, fr.carded), fr.tint.clamp(0.0, 1.0));
+        let (smoke, hue) = paint;
+        s.fill(shape, fr.r, Rgba(20.0, 20.0, 26.0, 0.6 * (1.0 - smoke)))?;
+        let shut = TINT_CLOSED.mix(Rgba(11.0, 14.0, 22.0, 0.55), smoke);
+        let shut = hue.map_or(shut, |(c, much)| shut.mix(c, much));
+        let tint = shut.mix(TINT_OPEN.mix(TINT_CARD, fr.carded), fr.tint.clamp(0.0, 1.0));
         if let Some(t) = look.as_ref().filter(|t| fr.solid || !t.glass) {
             t.surface(s, shape, fr.r, r)?;
         } else if fr.solid {
@@ -1642,11 +1677,7 @@ impl Scene {
             1 if side => self.side_compact(kit, s, r, fr, f),
             2 if matches!(f.toast.note, Note::Phone | Note::Update) => self.from_phone(kit, s, r, &f.toast),
             2 if side => self.side_toast(kit, s, r, f),
-            0 => {
-                let font = Font { size: 13.0, ..TIME };
-                let w = kit.measure(&f.time, font);
-                s.text(kit, &f.time, font, r.x + (r.w - w) / 2.0, r.y + (r.h - kit.line(font)) / 2.0, 0.0, 1000.0, false, WHITE)
-            }
+            0 => self.idle(kit, s, r, f),
             1 => self.compact(kit, s, r, fr, f),
             2 if f.toast.note == Note::App => self.notification(kit, s, r, fr.r, &f.toast, !f.toast.moves || fr.wave.is_some(), fr.pose, bell(fr.party)),
             2 => {
@@ -1666,8 +1697,15 @@ impl Scene {
     /// and for five bars 60 times a second that was most of a core.
     pub fn wave(&self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: Option<f32>) -> Rect {
         let r = Rect { x: s.snap(fr.rect().x), ..fr.rect() };
-        if f.taken() && fr.compact == Layer::IN {
+        if (f.taken() || f.face == Face::Black) && fr.compact == Layer::IN {
             return Rect::new(r.x, r.y, 0.0, 0.0);
+        }
+        if f.face == Face::Sound && fr.compact == Layer::IN && !fr.pose.side() {
+            let r = between(r, f);
+            if let Some(t) = t {
+                closed::line_over(s, r, f.beat, t);
+            }
+            return closed::line_box(r);
         }
         let n = if fr.pose.side() && fr.open != Layer::IN && fr.peek != Layer::IN { 4 } else { 5 };
         let ((x, y), size) = if n == 4 { (side_eq(r), SMALL) } else if fr.open == Layer::IN { (Places::new(kit, r, f, &fr.tabs).eq, BIG) } else if fr.peek == Layer::IN { ((r.x + r.w - 49.0, 29.0), BIG) } else { let r = between(r, f); ((r.x + r.w - 14.0 - 20.5, r.y + r.h / 2.0 - 6.5), SMALL) };
@@ -1698,6 +1736,44 @@ impl Scene {
         Ok(())
     }
 
+    /// Closed with nothing going on.
+    fn idle(&self, kit: &Kit, s: &Surface, r: Rect, f: &Facts) -> Result<()> {
+        let mid = r.y + r.h / 2.0;
+        // the wheel's volume is said in every look
+        let face = if f.temp.as_deref() == Some("Volume") { Face::Classic } else { f.face };
+        let mood = if f.asleep { Mood::Asleep } else { Mood::Awake };
+        match face {
+            Face::Black => Ok(()),
+            Face::Eyes => closed::eyes(kit, s, r, mood, f.gaze),
+            Face::Cat => {
+                closed::cat(kit, s, r.x + 12.0, mid, mood)?;
+                closed::words(kit, s, r, &f.time, WHITE)
+            }
+            Face::Sound => closed::line(s, r, 0.0, 0.0),
+            Face::Ring => match &f.ring {
+                Some((part, c, said)) => {
+                    closed::ring(s, r.x + 22.0, mid, *part, *c)?;
+                    closed::words(kit, s, r, if said.is_empty() { &f.time } else { said }, WHITE)
+                }
+                None => closed::words(kit, s, r, &f.time, WHITE),
+            },
+            Face::Match => match &f.today {
+                Some((said, colors)) => {
+                    closed::ball(kit, s, r.x + 12.0, mid)?;
+                    for (i, c) in colors.iter().enumerate() {
+                        s.fill(Rect::new(r.x + r.w - 20.0 + i as f32 * 4.0, mid - 6.0, 4.0, 12.0), 0.0, *c)?;
+                    }
+                    closed::words(kit, s, r, said, WHITE)
+                }
+                None => {
+                    closed::ball(kit, s, r.x + 12.0, mid)?;
+                    closed::words(kit, s, r, &f.time, WHITE)
+                }
+            },
+            _ => closed::words(kit, s, r, &f.time, WHITE),
+        }
+    }
+
     /// Closed while a song plays: its cover and the wave.
     fn compact(&mut self, kit: &Kit, s: &Surface, r: Rect, fr: &Frame, f: &Facts) -> Result<()> {
         if let Some(t) = f.rec {
@@ -1709,7 +1785,11 @@ impl Scene {
         if f.timer.notch {
             let (c, font) = (phase_color(f.timer.phase), Font { size: 13.5, ..TIME });
             let t = fmt(f.timer.left.ceil());
-            s.icon(kit, CLOCK, Rect::new(r.x + 4.0, r.y + r.h / 2.0 - 9.0, 18.0, 18.0), S, c)?;
+            if f.face == Face::Ring {
+                closed::ring(s, r.x + 18.0, r.y + r.h / 2.0, f.timer.part, c)?;
+            } else {
+                s.icon(kit, CLOCK, Rect::new(r.x + 4.0, r.y + r.h / 2.0 - 9.0, 18.0, 18.0), S, c)?;
+            }
             return s.text(kit, &t, font, r.x + r.w - 14.0 - kit.measure(&t, font), r.y + (r.h - kit.line(font)) / 2.0, 0.0, 1000.0, false, c);
         }
         if let Some(m) = f.matches.as_ref().filter(|m| m.live()).map(|m| &m.big) {
@@ -1731,8 +1811,21 @@ impl Scene {
             s.text(kit, said, face, r.x + 36.0, mid - kit.line(face) / 2.0, 0.0, 1000.0, false, ink)?;
             return if v.state == ai::State::Waiting { Ok(()) } else { self.to_right(kit, s, &fmt(v.secs as f32), small, r.x + r.w - 14.0, mid - kit.line(small) / 2.0, 0.0, DIM) };
         }
-        let a = s.snap_rect(Rect::new(r.x + 10.0, r.y + r.h / 2.0 - 10.0, 20.0, 20.0));
-        if !self.art.small.px.is_empty() {
+        let mid = r.y + r.h / 2.0;
+        match f.face {
+            Face::Black => return Ok(()),
+            Face::Sound => {
+                if let Some(t) = fr.wave {
+                    closed::line(s, r, f.beat, t)?;
+                }
+                return Ok(());
+            }
+            Face::Cat => closed::cat(kit, s, r.x + 10.0, mid, Mood::Happy)?,
+            Face::Eyes => closed::eyes(kit, s, r, Mood::Happy, 0)?,
+            _ => {}
+        }
+        let a = s.snap_rect(Rect::new(r.x + 10.0, mid - 10.0, 20.0, 20.0));
+        if f.face != Face::Cat && !self.art.small.px.is_empty() {
             let [_, small, ..] = self.arts(s, fr.compact != Layer::IN)?;
             s.ring(kit, a.inset(-0.5), 6.5, a, 6.0, white(0.15))?;
             s.image_rounded(&small, a, 6.0)?;

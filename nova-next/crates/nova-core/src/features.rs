@@ -56,6 +56,7 @@ pub fn defaults() -> Map<String, Value> {
         ("batterySaverAt", json!(20)), // percent
         ("news", json!(true)),         // plugins, updates and news from the Nova team (news.json on GitHub)
         ("theme", json!("liquid")),    // the island's look (themes.css; my version: Liquid)
+        ("closedLook", json!("classic")), // Notchy: the look of the closed notch
         ("prefsLang", json!("en")),    // the Settings window in English or Arabic (1.8: "en" | "ar")
         ("clock24", json!(false)),     // times in 24 hours on the island and the widgets (1.8; off: 12 hours)
         // System tab
@@ -124,6 +125,8 @@ fn range(key: &str) -> Option<(f64, f64)> {
 }
 
 /// Settings that are one of a fixed list.
+/// The closed notch's looks (notchy-native closed.rs).
+pub const CLOSED_LOOKS: &[&str] = &["classic", "eyes", "black", "ring", "cat", "sound", "match", "smoke", "colour"];
 pub const THEMES: &[&str] = &["liquid", "original", "bakka", "outline", "midnight", "forest", "snow", "cat", "galaxy", "aurora", "ocean", "nody", "lava", "retro", "madar"];
 /// Themes without glass: no screen capture behind them.
 pub const SOLID_THEMES: &[&str] = &["bakka", "midnight", "forest", "cat", "galaxy", "aurora", "ocean", "nody", "lava", "retro", "madar"];
@@ -139,6 +142,10 @@ pub fn pick(obj: &Value, defaults: &Map<String, Value>) -> Map<String, Value> {
         }
         if k == "theme" {
             if v.as_str().is_some_and(|s| THEMES.contains(&s)) {
+                out.insert(k.clone(), v.clone());
+            }
+        } else if k == "closedLook" {
+            if v.as_str().is_some_and(|s| CLOSED_LOOKS.contains(&s)) {
                 out.insert(k.clone(), v.clone());
             }
         } else if k == "prefsLang" {

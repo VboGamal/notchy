@@ -53,6 +53,12 @@ notch shows the time and a stop button, and is not in the video itself.
 
 <img src="docs/song.png" width="560" alt="The closed notch while a song plays">
 
+**The closed notch has looks** to choose from in Settings, beside the classic one: eyes that look toward your mouse and
+sleep when you are away, plain black, a ring for the battery, the next prayer or the timer, a cat, a line that moves
+with the song, your team's match of the day, smoked glass, and the song's colour. New in 2.2.0.
+
+<img src="docs/looks.png" width="560" alt="The looks of the closed notch">
+
 **A goal** sends the club's colours across the notch, then the new score.
 
 <img src="docs/goal-band.png" width="560" alt="A band in the club's colours at a goal">

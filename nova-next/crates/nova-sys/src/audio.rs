@@ -16,6 +16,26 @@ fn endpoint() -> windows::core::Result<IAudioEndpointVolume> {
     }
 }
 
+/// How loud what is played is now, 0 to 1. The meter is kept: it is asked for at every step of the sound line.
+pub fn peak() -> windows::core::Result<f32> {
+    use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+    thread_local!(static METER: std::cell::RefCell<Option<IAudioMeterInformation>> = const { std::cell::RefCell::new(None) });
+    METER.with_borrow_mut(|m| {
+        if m.is_none() {
+            unsafe {
+                let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+                *m = Some(en.GetDefaultAudioEndpoint(eRender, eMultimedia)?.Activate(CLSCTX_ALL, None)?);
+            }
+        }
+        let level = unsafe { m.as_ref().unwrap().GetPeakValue() };
+        // the device went: ask anew next time
+        if level.is_err() {
+            *m = None;
+        }
+        level
+    })
+}
+
 pub fn volume() -> windows::core::Result<f32> {
     unsafe { endpoint()?.GetMasterVolumeLevelScalar() }
 }

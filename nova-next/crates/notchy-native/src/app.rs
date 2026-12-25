@@ -21,7 +21,7 @@ use windows::{
     },
 };
 
-use crate::{ai, call, game, theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, matches::{self, Matches}, mini, motion::*, paint::*, phone, prayer, prayer::Prayer, record::{self, Take}, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
+use crate::{ai, call, closed::Face, game, theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, matches::{self, Matches}, mini, motion::*, paint::*, phone, prayer, prayer::Prayer, record::{self, Take}, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
 
 mod alerts;
 mod from_phone;
@@ -39,6 +39,8 @@ const MOVE_MS: u64 = 500;
 const GLASS_EVERY: Duration = Duration::from_millis(700);
 const TAB_BAND: f32 = 56.0;
 const WAVE_STEP: Duration = Duration::from_millis(16);
+/// Untouched this long, the eyes and the cat sleep (ms).
+const ASLEEP_AFTER: u32 = 60_000;
 const WAKE: u32 = WM_APP; // something is waiting in the channel
 const MOVED: u32 = WM_APP + 1; // the displays changed
 const PICKED: u32 = WM_APP + 3; // a day in the calendar, year << 16 | month << 8 | day
@@ -761,7 +763,7 @@ pub fn run(trial: Trial) -> Result<()> {
         let now = Instant::now();
         let dir = own_folder(&trial);
         prayer::H24.store(features.bool("clock24"), std::sync::atomic::Ordering::Relaxed);
-        let facts = Facts { time: clock(), temp: temperature(&dir), alerts: features.bool("prayerAlerts"), ..Default::default() };
+        let facts = Facts { face: Face::parse(features.get()["closedLook"].as_str().unwrap_or("")), time: clock(), temp: temperature(&dir), alerts: features.bool("prayerAlerts"), ..Default::default() };
         let mut known = Matches::default();
         known.follow(matches::Follow::load(&Store::new(dir.clone())));
         // a new version is looked for a minute after start
@@ -804,6 +806,11 @@ pub fn run(trial: Trial) -> Result<()> {
             times.start();
             app.times_file = Some(times);
             app.show_widgets();
+        }
+        // a word from its maker, once: the first time this update opens
+        let hello = app.dir.join("hello-2.2.0");
+        if !hello.exists() && std::fs::write(&hello, "").is_ok() {
+            app.toast(Instant::now(), Toast { note: Note::Words, label: "ابسط يا مداح".into(), ..Default::default() }, 7000);
         }
         app.live(rx)
     }
@@ -917,7 +924,7 @@ impl App {
                 until = until.min(a.next).min(a.until);
             }
             if due == Due::Wave {
-                until = until.min(self.drawn_at + WAVE_STEP);
+                until = until.min(self.drawn_at + self.wave_step());
             }
             let wait = until.saturating_duration_since(Instant::now()).max(Duration::from_micros(500));
             unsafe {
@@ -976,6 +983,8 @@ impl App {
         self.dots.store(self.features.bool("privacyDots"), std::sync::atomic::Ordering::Relaxed);
         self.facts.alerts = self.features.bool("prayerAlerts");
         theme::set(self.features.get()["theme"].as_str().unwrap_or("liquid"));
+        self.facts.face = Face::parse(self.features.get()["closedLook"].as_str().unwrap_or(""));
+        self.dirty = true;
         // its font is the kit's, and what was made with the old kit goes with it
         let (k, (w, h)) = (self.place.k, self.place.size());
         if let Ok((kit, s)) = Kit::new(k).and_then(|kit| Surface::new(&kit, w, h, k).map(|s| (kit, s))) {
@@ -1058,6 +1067,7 @@ impl App {
         }
         self.show_times();
         self.show_matches();
+        self.look_at_face(ms);
         self.look_at_ai(ms, first);
         self.over_game();
         self.slow_net(now);
@@ -1107,6 +1117,30 @@ impl App {
             if self.trial.hidden {
                 self.sent.push(format!("{:?}", g.shown));
             }
+        }
+    }
+
+    /// What the chosen look of the closed notch shows, once a second.
+    fn look_at_face(&mut self, ms: f64) {
+        let face = self.facts.face;
+        let mut idle = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        let asleep = matches!(face, Face::Eyes | Face::Cat) && !self.trial.hidden && unsafe { GetLastInputInfo(&mut idle).as_bool() && (windows::Win32::System::SystemInformation::GetTickCount64() as u32).wrapping_sub(idle.dwTime) > ASLEEP_AFTER };
+        let ring = (face == Face::Ring).then(|| {
+            let next = self.prayer.as_ref().map(|p| p.view(ms, false));
+            let near = next.and_then(|v| {
+                let secs = v.left.split(':').fold(0, |n, p| n * 60 + p.parse::<u32>().unwrap_or(0));
+                (secs <= 1800).then(|| ((100 - secs / 18) as f32 / 100.0, Rgba(255.0, 212.0, 121.0, 1.0), format!("{} {}", v.name, prayer::short(&v.left))))
+            });
+            let battery = self.facts.sys.bat.map(|(p, ac)| (p as f32 / 100.0, if ac { Rgba(48.0, 209.0, 88.0, 1.0) } else { Rgba(138.0, 180.0, 255.0, 1.0) }, String::new()));
+            near.or(battery)
+        }).flatten();
+        let today = (face == Face::Match).then(|| self.facts.matches.as_ref()).flatten().filter(|m| m.ours && m.when.0 == "Today" && !m.live()).map(|m| {
+            let [a, b] = &m.big.sides;
+            let color = |s: &matches::Side| s.colors.first().copied().unwrap_or(Rgba(255.0, 255.0, 255.0, 1.0));
+            (format!("{} - {} {}", a.short, b.short, m.when.1).trim_end().to_string(), [color(a), color(b)])
+        });
+        if (asleep, &ring, &today) != (self.facts.asleep, &self.facts.ring, &self.facts.today) {
+            (self.facts.asleep, self.facts.ring, self.facts.today, self.dirty) = (asleep, ring, today, true);
         }
     }
 
@@ -2022,6 +2056,11 @@ impl App {
         let r = self.island(now);
         let (fx, fy) = ((r.x - x).max(x - r.x - r.w).max(0.0), (r.y - y).max(y - r.y - r.h).max(0.0));
         self.far = fx.hypot(fy) > 400.0;
+        // the eyes look to the side the mouse is on: a new picture only when that changes
+        if self.facts.face == Face::Eyes && self.mode == Mode::Idle {
+            let gaze = ((x - r.x - r.w / 2.0) / 150.0).clamp(-1.0, 1.0).round() as i8;
+            self.dirty |= gaze != std::mem::replace(&mut self.facts.gaze, gaze);
+        }
         // an alert or a card is there to be clicked: it takes the mouse at once
         let clickable = self.mode == Mode::Card || (self.mode == Mode::Toast && self.facts.toast.stays);
         let pad = if self.active { 8.0 } else if self.is_line() { 6.0 } else { 2.0 };
@@ -2980,7 +3019,7 @@ impl App {
             Mode::Card => !self.facts.paused,
             Mode::Peek => self.song.playing && !self.goal_shown(),
             Mode::Toast => self.facts.toast.moves && !self.m.side,
-            Mode::Compact => !self.is_line() && !self.facts.timer.notch && !self.facts.taken(),
+            Mode::Compact => !self.is_line() && !self.facts.timer.notch && !self.facts.taken() && self.facts.face != Face::Black,
             Mode::Open => self.song.playing && self.facts.tab == 0,
             _ => false,
         };
@@ -2991,7 +3030,7 @@ impl App {
             return Ok(Due::Later);
         }
         if !moving && self.shown && !self.dirty && bar == self.drawn_bar {
-            if wave && now - self.drawn_at >= WAVE_STEP {
+            if wave && now - self.drawn_at >= self.wave_step() {
                 self.draw_wave(now);
             }
             // the bars moved less than a pixel: look again after the same wait, not at once
@@ -3021,7 +3060,7 @@ impl App {
         let fr = Frame { cx: WIN_W / 2.0 + shaken + self.m.pull.get(now), left: if moving || !wave { self.time_left() } else { None }, ..self.frame(now, if moving { Some(self.clock(now)) } else { None }) };
         let t = Touch { hover: self.m.hover.map(|a| a.get(now)), press: self.m.press.map(|a| a.get(now)) };
         // a second of the timer in a still picture: only its own box, in the picture and on the screen
-        let still = !moving && self.shown && !self.dirty && !wave && !meters && (self.timer.active() || (self.mode == Mode::Compact && self.facts.ai_shown().is_some())) && self.facts.rec.is_none();
+        let still = !moving && self.shown && !self.dirty && !wave && !meters && (self.timer.active() || (self.mode == Mode::Compact && self.facts.ai_shown().is_some())) && self.facts.rec.is_none() && self.facts.face != Face::Ring;
         let only = still.then(|| self.scene.timer_box(&fr, &self.facts));
         // the wheel's volume, for a moment where the clock is
         let clock = self.vol_shown.map(|_| {
@@ -3164,7 +3203,15 @@ impl App {
     }
 
     /// Only the wave moves: its little box is put back and drawn again.
+    /// The sound line moves half as often as the wave: it is wider.
+    fn wave_step(&self) -> Duration {
+        if self.facts.face == Face::Sound && self.mode == Mode::Compact { WAVE_STEP * 2 } else { WAVE_STEP }
+    }
+
     fn draw_wave(&mut self, now: Instant) {
+        if self.facts.face == Face::Sound && self.mode == Mode::Compact {
+            self.facts.beat = nova_sys::audio::peak().unwrap_or(0.0);
+        }
         let Some((rc, px)) = &self.under else {
             self.dirty = true;
             return;

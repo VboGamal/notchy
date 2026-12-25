@@ -9,6 +9,7 @@
 #[path = "../../nova-app/src/adhan.rs"]
 mod adhan;
 mod ai;
+mod closed;
 mod game;
 mod app;
 mod area;

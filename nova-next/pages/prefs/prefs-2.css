@@ -93,3 +93,10 @@ html.i18n-wait body { visibility: hidden; }
 #mt-results button span { margin-inline-start: auto; }
 #mt-leagues { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 #mt-leagues b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Notchy: the closed notch's looks */
+.row.looks-row { flex-direction: column; align-items: stretch; gap: 12px; }
+.looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.look { display: flex; flex-direction: column; gap: 8px; align-items: center; padding: 8px; border: 2px solid transparent; border-radius: 14px; background: rgba(127, 127, 127, .12); color: inherit; font: inherit; cursor: pointer; }
+.look img { width: 100%; max-width: 212px; border-radius: 9px; display: block; }
+.look[aria-checked="true"] { border-color: #2fbf93; }

@@ -435,6 +435,18 @@ mod tests {
             ("claude-done", Frame { compact: Layer::IN, ..still(crate::scene::COMPACT) }, Facts { ai: Some(crate::ai::View { state: crate::ai::State::Done, secs: 362 }), ..none.clone() }),
             ("recording", Frame { compact: Layer::IN, ..still(crate::scene::COMPACT) }, Facts { rec: Some(83), ..none.clone() }),
         ];
+        // the closed notch in each of its looks
+        use crate::closed::Face;
+        let looks = [("classic", Face::Classic), ("eyes", Face::Eyes), ("black", Face::Black), ("ring", Face::Ring), ("cat", Face::Cat), ("sound", Face::Sound), ("match", Face::Match), ("smoke", Face::Smoke), ("colour", Face::Colour)];
+        for (name, face) in looks {
+            let idle = Facts { face, gaze: 1, ring: Some((0.76, Rgba(138.0, 180.0, 255.0, 1.0), String::new())), today: Some(("BAR - RMA 10:00 PM".into(), [Rgba(43.0, 98.0, 217.0, 1.0), Rgba(226.0, 226.0, 232.0, 1.0)])), ..none.clone() };
+            let played = Facts { face, beat: 0.8, ..song.clone() };
+            states.push((format!("look-{name}").leak(), Frame { info: Layer::IN, ..still(crate::scene::IDLE) }, idle.clone()));
+            states.push((format!("look-{name}-song").leak(), Frame { compact: Layer::IN, wave: Some(0.3), ..still(crate::scene::COMPACT) }, played));
+            if matches!(face, Face::Eyes | Face::Cat) {
+                states.push((format!("look-{name}-asleep").leak(), Frame { info: Layer::IN, ..still(crate::scene::IDLE) }, Facts { asleep: true, ..idle }));
+            }
+        }
         let (none, song) = (Facts { matches: play.clone(), ..none }, Facts { matches: play, ..song });
         let mut tab = |name: &'static str, tab: usize, f: Facts| {
             let (looks, f) = (tab_looks(tab), Facts { tab, ..f });

@@ -180,7 +180,7 @@ const PATCHES: &[(&str, &str, &str)] = &[
     (
         "prefs/index.html",
         "            <label class=\"row\" id=\"update-row\"><b>Auto-update</b><input type=\"checkbox\" class=\"sw\" data-feature=\"autoUpdate\"></label>\n",
-        "            <label class=\"row\" id=\"update-row\"><b>Tell me about new versions</b><input type=\"checkbox\" class=\"sw\" data-feature=\"updateCheck\"></label>\n            <div class=\"row\" id=\"update-check-row\"><div class=\"txt\"><b>Check for updates</b><small id=\"upd-status\"><span class=\"upd-msg\">Version</span> <span class=\"upd-ver\" data-no-i18n></span></small></div><button class=\"btn\" id=\"upd-check\">Check now</button></div>\n            <label class=\"row\"><b>Show what Claude is doing</b><input type=\"checkbox\" class=\"sw\" data-feature=\"aiStatus\"></label>\n            <label class=\"row\"><b>FPS and temperatures over games</b><input type=\"checkbox\" class=\"sw\" data-feature=\"gameStats\"></label>\n",
+        "            <label class=\"row\" id=\"update-row\"><b>Tell me about new versions</b><input type=\"checkbox\" class=\"sw\" data-feature=\"updateCheck\"></label>\n            <div class=\"row\" id=\"update-check-row\"><div class=\"txt\"><b>Check for updates</b><small id=\"upd-status\"><span class=\"upd-msg\">Version</span> <span class=\"upd-ver\" data-no-i18n></span></small></div><button class=\"btn\" id=\"upd-check\">Check now</button></div>\n            <label class=\"row\"><b>Show what Claude is doing</b><input type=\"checkbox\" class=\"sw\" data-feature=\"aiStatus\"></label>\n            <label class=\"row\"><b>FPS and temperatures over games</b><input type=\"checkbox\" class=\"sw\" data-feature=\"gameStats\"></label>\n            <div class=\"row looks-row\"><b>Closed notch</b><div class=\"looks\" id=\"closed-look\" role=\"radiogroup\" aria-label=\"Closed notch\"></div></div>\n",
     ),
     (
         "prefs/preload.js",
@@ -438,7 +438,7 @@ const PATCHES: &[(&str, &str, &str)] = &[
     ("prefs/prefs.js", "const THEMES = [\n", "const THEMES = [\n  ['liquid', 'Liquid', 'Black notch, clear glass when open'],\n"),
     ("prefs/prefs.js", "const GLASS_THEMES = ['original', 'outline', 'snow'];", "const GLASS_THEMES = ['liquid', 'original', 'outline', 'snow'];"),
     // my version, Notchy: no Nova name, pages or links in Settings (pages/prefs/notchy-text.js)
-    ("prefs/index.html", "  <script src=\"update-check.js\"></script>\n", "  <script src=\"update-check.js\"></script>\n  <script src=\"notchy-text.js\"></script>\n"),
+    ("prefs/index.html", "  <script src=\"update-check.js\"></script>\n", "  <script src=\"update-check.js\"></script>\n  <script src=\"notchy-text.js\"></script>\n  <script src=\"looks.js\"></script>\n"),
     // my version: Settings › Matches, the team and the leagues to follow (pages/prefs/matches.js)
     ("prefs/index.html", r##"      <a href="#alerts" data-page="alerts">"##, r##"      <a href="#matches" data-page="matches"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="m12 7 4.5 3.3-1.7 5.2H9.2l-1.7-5.2zM12 7V2.6M16.5 10.3l4.4-1.4M14.8 15.5l2.8 4.2M9.2 15.5l-2.8 4.2M7.5 10.3 3.1 8.9"/></svg>Matches</a>
       <a href="#alerts" data-page="alerts">"##),
