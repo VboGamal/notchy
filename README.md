@@ -93,6 +93,12 @@ with the song, your team's match of the day, smoked glass, and the song's colour
 | Ctrl + Alt + K | mute the microphone |
 | Ctrl + Alt + R | record the screen |
 
+### Settings
+
+Eight tabs along the top. New in 2.2.2.
+
+<img src="docs/settings.png" alt="The Appearance and Alerts tabs of Settings">
+
 ## Install
 
 Download [`Notchy.exe`](https://github.com/VboGamal/notchy/releases/latest/download/Notchy.exe) and run it. It is
