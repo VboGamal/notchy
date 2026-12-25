@@ -4,7 +4,7 @@
 use windows::{core::Result, Win32::Graphics::Direct2D::ID2D1Bitmap};
 use windows_numerics::{Matrix3x2, Vector2};
 
-use crate::{theme, blur, card, card::Card, paint::*, lists::{self, Kind}, matches::{self, Stage}, prayer, qr, sound, system, timer::{self, Phase}};
+use crate::{ai, theme, blur, card, card::Card, paint::*, lists::{self, Kind}, matches::{self, Stage}, prayer, qr, sound, system, timer::{self, Phase}};
 
 pub const WIN_W: f32 = 640.0;
 pub const WIN_H: f32 = 360.0;
@@ -81,6 +81,8 @@ const LINK: &[&str] = &["M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7", "M1
 const CALC: &[&str] = &["M6 2h12a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z", "M8 6h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01M8 19h8"];
 const WORDS: &[&str] = &["M4 6h16M4 12h16M4 18h10"];
 const BALL: &[&str] = &["M21.5 12a9.5 9.5 0 1 1-19 0a9.5 9.5 0 1 1 19 0Z", "M12 7.5l4.3 3.1-1.6 5H9.3l-1.6-5ZM12 7.5V2.6M16.3 10.6l4.8-1.5M14.7 15.6l2.9 4M9.3 15.6l-2.9 4M7.7 10.6 2.9 9.1"];
+const SPARK: &[&str] = &["M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"];
+const CLAY: Rgba = Rgba(232.0, 162.0, 124.0, 1.0);
 const SWAP: &[&str] = &["M8 20V5M3.5 9.5 8 5l4.5 4.5M16 4v15M11.5 14.5 16 19l4.5-4.5"];
 const MOON: &[&str] = &["M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"];
 const CLOCK: &[&str] = &["M20 13a8 8 0 1 1-16 0a8 8 0 1 1 16 0Z", "M12 9v4l2 2M10 2h4"];
@@ -213,6 +215,8 @@ pub struct Facts {
     pub toast: Toast,
     /// the screen is recorded: for how many seconds
     pub rec: Option<u32>,
+    /// what Claude is doing, on the closed notch when nothing else has it
+    pub ai: Option<ai::View>,
     /// the card's text was just copied
     pub copied: bool,
     /// it is being read: its time stands
@@ -221,7 +225,11 @@ pub struct Facts {
 impl Facts {
     /// The closed island is a recording's, or Barcelona's match's (a running timer comes before that).
     pub fn taken(&self) -> bool {
-        self.rec.is_some() || !self.timer.notch && self.matches.as_ref().is_some_and(|m| m.live())
+        self.rec.is_some() || !self.timer.notch && (self.ai.is_some() || self.matches.as_ref().is_some_and(|m| m.live()))
+    }
+    /// The closed notch is Claude's.
+    pub fn ai_shown(&self) -> Option<ai::View> {
+        self.ai.filter(|_| self.rec.is_none() && !self.timer.notch && !self.matches.as_ref().is_some_and(|m| m.live()))
     }
 }
 
@@ -963,6 +971,21 @@ fn sound_hit(r: Rect, v: &sound::View, x: f32, y: f32) -> Option<Target> {
     }
     (0..2).find(|i| pick_button(&cards, *i).has(x, y)).map(Target::Pick)
 }
+/// Claude's state: its word, the mark's colour and the word's.
+fn ai_look(v: ai::View) -> (&'static str, Rgba, Rgba) {
+    match v.state {
+        ai::State::Working => ("Working", CLAY, WHITE),
+        ai::State::Waiting => ("Needs you", YELLOW, YELLOW),
+        ai::State::Done => ("Done", MINT, MINT),
+    }
+}
+/// The mark takes a step with each second, as a clock's hand does: a smooth turn would draw all day.
+fn spark(kit: &Kit, s: &Surface, x: f32, y: f32, v: ai::View, c: Rgba) -> Result<()> {
+    let was = s.turn_about(x, y, if v.state == ai::State::Working { (v.secs % 24) as f32 * 0.2618 } else { 0.0 });
+    let done = s.icon(kit, SPARK, Rect::new(x - 7.5, y - 7.5, 15.0, 15.0), Some(2.4), c);
+    s.back(&was);
+    done
+}
 /// An alert's icon, its colour and its words'.
 fn note_look(f: &Facts) -> (&'static [&'static str], Rgba, Rgba) {
     match f.toast.note {
@@ -1364,9 +1387,12 @@ impl Scene {
         self.draw_in(kit, s, fr, f, t, None)
     }
 
-    /// What a running timer changes in a still picture.
+    /// What a running timer changes in a still picture, or Claude's time.
     pub fn timer_box(&self, fr: &Frame, f: &Facts) -> Rect {
         let r = fr.rect();
+        if fr.compact == Layer::IN && f.ai_shown().is_some() {
+            return Rect::new(r.x + 8.0, 4.0, r.w - 16.0, 22.0);
+        }
         let r = if fr.open == Layer::IN { r } else { between(r, f) };
         if fr.pose.side() && fr.open != Layer::IN {
             return fr.rect();
@@ -1388,7 +1414,7 @@ impl Scene {
         }
         self.shadows(kit, s, sr, shape, fr)?;
         if let Some(t) = fr.party.filter(|_| fr.peek.opacity <= 0.0) {
-            self.rings(kit, s, shape, fr.r, f, t)?;
+            self.rings(kit, s, shape, fr.r, f, fr.toast, t)?;
         }
         if fr.pose == Pose::Low && !fr.is_line && look.is_some_and(|t| t.ears) {
             for x in [sr.x + sr.w * 0.16, sr.x + sr.w * 0.84 - 16.0] {
@@ -1478,8 +1504,10 @@ impl Scene {
     }
 
     /// Behind the island: rings in the app's colour, after an alert that matters.
-    fn rings(&self, kit: &Kit, s: &Surface, shape: Rect, round: f32, f: &Facts, t: f32) -> Result<()> {
-        let c = f.toast.color.unwrap_or(if f.toast.note == Note::Hot { ORANGE } else { note_look(f).1 });
+    #[allow(clippy::too_many_arguments)]
+    fn rings(&self, kit: &Kit, s: &Surface, shape: Rect, round: f32, f: &Facts, toast: Layer, t: f32) -> Result<()> {
+        let ai = f.ai_shown().filter(|_| toast.opacity <= 0.0).map(|v| ai_look(v).1);
+        let c = ai.or(f.toast.color).unwrap_or(if f.toast.note == Note::Hot { ORANGE } else { note_look(f).1 });
         for p in [t - 0.3, t - 0.7].map(|t| t / 0.8).into_iter().filter(|p| *p > 0.0 && *p < 1.0) {
             let (far, wide) = (18.0 * p, 0.5 + 2.5 * (1.0 - p));
             s.ring(kit, shape.inset(-far - wide), round + far + wide, shape.inset(-far), round + far, c.alpha(0.75 * (1.0 - p)))?;
@@ -1695,6 +1723,13 @@ impl Scene {
             let end = r.x + r.w - 12.0;
             s.fill(Rect::new(end - kit.measure(&m.clock, small) - 13.0, mid - 3.0, 6.0, 6.0), 3.0, MINT)?;
             return self.to_right(kit, s, &m.clock, small, end, mid - kit.line(small) / 2.0, 0.0, MINT);
+        }
+        if let Some(v) = f.ai_shown() {
+            let (said, c, ink) = ai_look(v);
+            let (mid, face, small) = (r.y + r.h / 2.0, Font { size: 13.0, ..TIME }, Font { size: 12.5, weight: 500, ..TIME });
+            spark(kit, s, r.x + 20.0, mid, v, c)?;
+            s.text(kit, said, face, r.x + 36.0, mid - kit.line(face) / 2.0, 0.0, 1000.0, false, ink)?;
+            return if v.state == ai::State::Waiting { Ok(()) } else { self.to_right(kit, s, &fmt(v.secs as f32), small, r.x + r.w - 14.0, mid - kit.line(small) / 2.0, 0.0, DIM) };
         }
         let a = s.snap_rect(Rect::new(r.x + 10.0, r.y + r.h / 2.0 - 10.0, 20.0, 20.0));
         if !self.art.small.px.is_empty() {
@@ -1976,6 +2011,11 @@ impl Scene {
             self.middle(kit, s, r, &score(m), big, mid - 19.0 - kit.line(big) / 2.0 + 4.0, WHITE)?;
             self.crest(s, &m.sides[1].id, x, mid - 2.0, false)?;
             return self.middle(kit, s, r, &m.clock, small, mid + 26.0, MINT);
+        }
+        if let Some(v) = f.ai_shown() {
+            let (_, c, ink) = ai_look(v);
+            spark(kit, s, r.x + r.w / 2.0, mid - 14.0, v, c)?;
+            return if v.state == ai::State::Waiting { Ok(()) } else { self.middle(kit, s, r, &fmt(v.secs as f32), Font { size: 11.5, ..TIME }, mid + 6.0, ink) };
         }
         let a = s.snap_rect(Rect::new(r.x + 12.0, mid - 20.5, 20.0, 20.0));
         if !self.art.small.px.is_empty() {

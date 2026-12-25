@@ -430,6 +430,9 @@ mod tests {
         let mut states = vec![
             ("closed", Frame { info: Layer::IN, ..still(crate::scene::IDLE) }, none.clone()),
             ("song", Frame { compact: Layer::IN, ..still(crate::scene::COMPACT) }, song.clone()),
+            ("claude", Frame { compact: Layer::IN, ..still(crate::scene::COMPACT) }, Facts { ai: Some(crate::ai::View { state: crate::ai::State::Working, secs: 134 }), ..none.clone() }),
+            ("claude-waits", Frame { compact: Layer::IN, ..still(crate::scene::COMPACT) }, Facts { ai: Some(crate::ai::View { state: crate::ai::State::Waiting, secs: 0 }), ..none.clone() }),
+            ("claude-done", Frame { compact: Layer::IN, ..still(crate::scene::COMPACT) }, Facts { ai: Some(crate::ai::View { state: crate::ai::State::Done, secs: 362 }), ..none.clone() }),
             ("recording", Frame { compact: Layer::IN, ..still(crate::scene::COMPACT) }, Facts { rec: Some(83), ..none.clone() }),
         ];
         let (none, song) = (Facts { matches: play.clone(), ..none }, Facts { matches: play, ..song });

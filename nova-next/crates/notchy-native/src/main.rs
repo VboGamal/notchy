@@ -8,6 +8,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #[path = "../../nova-app/src/adhan.rs"]
 mod adhan;
+mod ai;
 mod app;
 mod area;
 #[path = "../../nova-app/src/banners.rs"]

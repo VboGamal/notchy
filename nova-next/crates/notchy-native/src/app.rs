@@ -21,7 +21,7 @@ use windows::{
     },
 };
 
-use crate::{call, theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, matches::{self, Matches}, mini, motion::*, paint::*, phone, prayer, prayer::Prayer, record::{self, Take}, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
+use crate::{ai, call, theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, matches::{self, Matches}, mini, motion::*, paint::*, phone, prayer, prayer::Prayer, record::{self, Take}, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
 
 mod alerts;
 mod from_phone;
@@ -497,6 +497,10 @@ struct App {
     shaken: Option<Instant>,
     /// a goal, or an alert that matters, came to the notch
     party: Option<Instant>,
+    /// what Claude is doing; the notch says that it waits or is done with rings, once
+    ai: ai::Ai,
+    ai_view: Option<ai::View>,
+    ai_rings: bool,
     /// the user's own days counted down to
     days: Vec<timer::Day>,
     /// the reminders still to come before any is repeated
@@ -766,7 +770,7 @@ pub fn run(trial: Trial) -> Result<()> {
             lists: Lists::load(Store::new(dir.clone()), Store::new(theirs())), copies: None, blinked: now, half: 0, month: None, noting: false, keys_from: 0,
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, take: None, phone: None, front: 0, shown: false,
-            days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None,
+            days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false,
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, boost_until: None, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
@@ -1052,6 +1056,7 @@ impl App {
         }
         self.show_times();
         self.show_matches();
+        self.look_at_ai(ms, first);
         self.slow_net(now);
         if self.facts.alerts {
             match self.prayer.as_ref().and_then(|p| p.call(first, ms)) {
@@ -1081,6 +1086,26 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    /// Claude's state, every other second and not under a full screen.
+    fn look_at_ai(&mut self, ms: f64, first: f64) {
+        if !self.features.bool("aiStatus") {
+            self.ai_view = None;
+        } else if !self.trial.hidden && !self.full {
+            if (ms / 2e3) as u64 != (first / 2e3) as u64 {
+                self.ai.look(ms);
+            }
+            let v = self.ai.view(ms);
+            self.say_ai(v);
+        }
+    }
+    fn say_ai(&mut self, v: Option<ai::View>) {
+        let state = |v: Option<ai::View>| v.map(|v| v.state);
+        if state(v) != state(self.ai_view) {
+            self.ai_rings = v.is_some_and(|v| v.state != ai::State::Working);
+        }
+        self.ai_view = v;
     }
 
     /// The alert of a prayer's time; with the adhan's sound on, it is there as long as the adhan.
@@ -2398,6 +2423,11 @@ impl App {
                 }
                 25 => self.recorded(now, record::News::Saved),
                 // "From phone" is pressed (0), and made-up things come: a photo (1), a text (2), a link (3)
+                // Claude works (1), waits (2), is done (3), for 134 s and on
+                27 => {
+                    let state = [ai::State::Working, ai::State::Waiting, ai::State::Done].get((m.lParam.0 - 1) as usize % 100).copied();
+                    self.say_ai(state.map(|state| ai::View { state, secs: 134 + m.lParam.0 as u32 / 100 }));
+                }
                 26 if m.lParam.0 == 0 => self.from_phone(now),
                 // the settings and the film's own files go to the phone
                 26 if m.lParam.0 == 4 => {
@@ -2804,6 +2834,9 @@ impl App {
         // renderer.js currentMode: an alert and a card stay under the cursor, to be clicked and read
         let toast = self.toast_until.is_some();
         let timing = self.timer.active();
+        let song = self.song.has && self.song.playing && !self.song.front && self.features.bool("mediaPill");
+        // while it only works, the song keeps the notch
+        let ai = self.ai_view.filter(|v| !song || v.state != ai::State::Working);
         let next = if !self.pinned && toast && (self.facts.toast.stays || self.card.is_some()) {
             Mode::Toast
         } else if !self.pinned && self.card.is_some() {
@@ -2814,7 +2847,7 @@ impl App {
             Mode::Toast
         } else if self.peek_until.is_some() && (self.goal_shown() || !self.song.front) && (self.solid() || !self.glass_asked || self.mode == Mode::Peek) {
             Mode::Peek
-        } else if self.facts.rec.is_some() || timing || self.facts.matches.as_ref().is_some_and(|m| m.live()) || (self.song.has && self.song.playing && !self.song.front && self.features.bool("mediaPill")) {
+        } else if self.facts.rec.is_some() || timing || self.facts.matches.as_ref().is_some_and(|m| m.live()) || song || ai.is_some() {
             Mode::Compact
         } else {
             Mode::Idle
@@ -2844,6 +2877,13 @@ impl App {
         }
         if next == Mode::Compact && self.facts.timer.notch != timing {
             (self.facts.timer.notch, self.dirty) = (timing, true);
+        }
+        if next == Mode::Compact {
+            self.dirty |= ai.map(|v| v.state) != self.facts.ai.map(|v| v.state);
+            self.facts.ai = ai;
+            if std::mem::take(&mut self.ai_rings) && self.facts.ai_shown().is_some() {
+                self.party = Some(now);
+            }
         }
         let own = if next == Mode::Card { (card::WIDTH, self.card_h, CARD_R) } else if self.m.side && !matches!(self.facts.toast.note, Note::Phone | Note::Update) { SIDE_TOAST } else { self.facts.toast.room() };
         self.m.shape(now, next, self.shrinking, self.is_line(), self.song.has || (next == Mode::Peek && self.goal_shown()), own, self.facts.toast.note == Note::Prayer || self.facts.toast.lost(), (self.facts.mic_off, self.facts.sys.used.iter().any(|u| !u.is_empty())));
@@ -2901,6 +2941,8 @@ impl App {
             // its seconds, and its ring by half pixels
             let v = &self.facts.timer;
             (v.left.ceil() as u32, if self.mode == Mode::Open { (v.part * 707.0 * self.place.k) as i32 } else { 0 })
+        } else if let Some(v) = self.facts.ai_shown().filter(|_| self.mode == Mode::Compact) {
+            (v.secs, 0)
         } else if self.mode == Mode::Open && self.facts.tab == 4 {
             self.facts.sys.bars = self.m.loads.map(|a| a.get(now));
             if self.gliding(now) && now - self.drawn_at < BARS_EVERY {
@@ -2955,7 +2997,7 @@ impl App {
         let fr = Frame { cx: WIN_W / 2.0 + shaken + self.m.pull.get(now), left: if moving || !wave { self.time_left() } else { None }, ..self.frame(now, if moving { Some(self.clock(now)) } else { None }) };
         let t = Touch { hover: self.m.hover.map(|a| a.get(now)), press: self.m.press.map(|a| a.get(now)) };
         // a second of the timer in a still picture: only its own box, in the picture and on the screen
-        let still = !moving && self.shown && !self.dirty && !wave && !meters && self.timer.active() && self.facts.rec.is_none();
+        let still = !moving && self.shown && !self.dirty && !wave && !meters && (self.timer.active() || (self.mode == Mode::Compact && self.facts.ai_shown().is_some())) && self.facts.rec.is_none();
         let only = still.then(|| self.scene.timer_box(&fr, &self.facts));
         // the wheel's volume, for a moment where the clock is
         let clock = self.vol_shown.map(|_| {
@@ -2971,9 +3013,7 @@ impl App {
             (self.drawn_bar, self.drawn_at) = (bar, now);
             let k = self.place.k;
             self.put(Some(RECT { left: (at.0 + (b.x * k) as i32 - 1).max(0), top: at.1 + (b.y * k) as i32, right: (at.0 + ((b.x + b.w) * k) as i32 + 2).min(self.s.w), bottom: at.1 + ((b.y + b.h) * k) as i32 + 2 }));
-            if self.trial.film.is_some() {
-                self.times.push(((now - self.start).as_secs_f32(), 0.0, now.elapsed().as_secs_f32() * 1000.0));
-            }
+            self.film(now, 0.0, false)?;
             return Ok(Due::Later);
         }
         self.under = None;
@@ -3008,14 +3048,19 @@ impl App {
                 }
             }
         }
-        if let Some(dir) = &self.trial.film {
-            self.times.push(((now - self.start).as_secs_f32(), t_draw.as_secs_f32() * 1000.0, now.elapsed().as_secs_f32() * 1000.0));
-            if std::env::var_os("NT_PICTURES").is_some_and(|v| moving || v == "all" || self.times.len() < 4) {
-                let p = Pixels { w: self.s.w as usize, h: self.s.h as usize, px: self.s.pixels().to_vec() };
-                self.kit.write_png(&format!("{dir}/{:07.0}.png", (now - self.start).as_secs_f32() * 1000.0), &p)?;
-            }
-        }
+        self.film(now, t_draw.as_secs_f32() * 1000.0, moving)?;
         Ok(if moving { Due::Now } else if wave { Due::Wave } else { Due::Later })
+    }
+
+    /// A trial's frame: its times, and its picture where asked.
+    fn film(&mut self, now: Instant, drawn: f32, moving: bool) -> Result<()> {
+        let Some(dir) = &self.trial.film else { return Ok(()) };
+        self.times.push(((now - self.start).as_secs_f32(), drawn, now.elapsed().as_secs_f32() * 1000.0));
+        if std::env::var_os("NT_PICTURES").is_some_and(|v| moving || v == "all" || self.times.len() < 4) {
+            let p = Pixels { w: self.s.w as usize, h: self.s.h as usize, px: self.s.pixels().to_vec() };
+            self.kit.write_png(&format!("{dir}/{:07.0}.png", (now - self.start).as_secs_f32() * 1000.0), &p)?;
+        }
+        Ok(())
     }
 
     /// What moves on its own over a still picture: the wave, the System tab's bars, or the card's time.

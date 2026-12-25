@@ -31,6 +31,7 @@ pub fn defaults() -> Map<String, Value> {
         ("battery", json!(true)),
         ("prayerAlerts", json!(true)),
         ("updateCheck", json!(true)), // Notchy: ask GitHub once a day for a newer version
+        ("aiStatus", json!(true)), // Notchy: what Claude Code is doing, on the closed notch
         ("asrHanafi", json!(false)), // Asr by the Hanafi shadow rule
         ("adhanSound", json!(false)), // (1.8.7) the adhan plays with the prayer alert (off until turned on)
         ("hijriAdjust", json!(0)),   // days added to the Hijri date (local moon sighting)
