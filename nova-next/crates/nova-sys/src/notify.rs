@@ -15,6 +15,13 @@ pub struct Note {
     pub body: String,
 }
 
+/// When Windows last wrote its notifications down: a read is worth its seconds only after that. Only the
+/// file's time is looked at.
+pub fn written() -> Option<std::time::SystemTime> {
+    let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+    std::fs::metadata(dir.join(r"Microsoft\Windows\Notifications\wpndatabase.db-wal")).ok()?.modified().ok()
+}
+
 /// The ids of every notification in the notification center, and the ones that are not in `seen` (none
 /// the first time); or None when Windows refuses. Only the new ones are opened.
 pub fn read(seen: Option<&HashSet<u32>>) -> Option<(HashSet<u32>, Vec<Note>)> {

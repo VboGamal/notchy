@@ -1,10 +1,11 @@
 //! Other apps' notifications on the island (new in 1.8; "appNotify", off by default). The
-//! notification center is read over and over (about 5 s a read, outside the Store); whatever is new
+//! notification center is read when Windows wrote in it (about 5 s a read, outside the Store); whatever is new
 //! since the last read goes to the island as "app-notify". What was there when it was turned on is
 //! not shown. Nothing is kept or logged.
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 use serde_json::json;
@@ -34,6 +35,7 @@ impl AppNotify {
                     let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
                 }
                 let mut seen: Option<HashSet<u32>> = None;
+                let mut last = (None, Instant::now());
                 // each app's icon and colour, read once
                 let mut icons: HashMap<String, Option<(String, [u8; 3])>> = HashMap::new();
                 loop {
@@ -42,6 +44,13 @@ impl AppNotify {
                         me.wake.sleep(60 * 60 * 1000);
                         continue;
                     }
+                    // nothing written since the last read: nothing new (looked at now and then all the same)
+                    let written = nova_sys::notify::written();
+                    if seen.is_some() && written.is_some() && written == last.0 && last.1.elapsed() < Duration::from_secs(30) {
+                        me.wake.sleep(1000);
+                        continue;
+                    }
+                    last = (written, Instant::now());
                     // one read at a time: Windows refuses reads that overlap
                     if let Some((ids, mut new)) = nova_sys::notify::read(seen.as_ref()) {
                         new.retain(|n| n.app != "Nova Island");
