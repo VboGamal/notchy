@@ -4,7 +4,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const hide = (e) => e && e.style.setProperty('display', 'none', 'important');
   document.querySelectorAll('[data-feature]').forEach((e) => can.has(e.dataset.feature) || hide(e.closest('.row, .chip')));
   document.querySelectorAll('[data-needs]').forEach((e) => e.dataset.needs.split(' ').every((k) => can.has(k.replace('!', ''))) || hide(e));
-  document.querySelectorAll('#startup-store-row, #update-check-row, .row.soon, #tabs-warn, .row:has(#open-log), .row:has(#bridge-state)').forEach(hide);
+  document.querySelectorAll('#startup-store-row, .row.soon, #tabs-warn, .row:has(#open-log), .row:has(#bridge-state)').forEach(hide);
   const gone = (e) => getComputedStyle(e).display === 'none';
   document.querySelectorAll('.page').forEach((p) => {
     p.classList.add('on');

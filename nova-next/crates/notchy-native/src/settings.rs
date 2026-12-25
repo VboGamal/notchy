@@ -28,6 +28,8 @@ const ANSWER: u32 = WM_APP + 1;
 pub const WIDGETS: u32 = WM_APP + 2;
 /// An answer that no question waits for: the calendar's news.
 const CALENDAR: u64 = u64::MAX;
+/// And what a press on "Check now" found.
+const CHECKED: u64 = u64::MAX - 1;
 /// The switches the island follows; the page's others are left out until it does.
 const CAN: &str = "['browserLine','hideFullscreen','mediaPill','trackPeek','netToasts','slowNetToast','smartClipboard','prayerAlerts','updateCheck','aiStatus','gameStats','asrHanafi','reminders','remindAyah','remindDhikr','remindDua','quietHours','hudVolume','hudBrightness','battery','kbdToast','capsToast','screenshotToast','privacyDots','clipboardHistory','appNotify','slideStats','slidePrayer','theme','adhanSound','meetings']";
 
@@ -127,6 +129,13 @@ impl Settings {
                 return Some(crate::adhan::info());
             }
             "reminder-preview" => self.tell(1),
+            "update-check" => self.later(Some(CHECKED), || match crate::update::check(crate::update::FEED) {
+                Ok(Some(r)) => json!({ "state": "ready", "version": r.version }),
+                Ok(None) => json!({ "state": "latest", "version": crate::update::VERSION }),
+                Err(()) => json!({ "state": "failed" }),
+            }),
+            // the island does it: it is the one to be replaced
+            "update-now" => self.tell(9),
             "bridge-status" => return Some(json!({ "state": "ok", "detail": "", "engine": "built-in" })),
             "loc-get" => return Some(self.place.location_info()),
             "loc-set" => {
@@ -306,7 +315,9 @@ pub fn run(island: isize, dir: PathBuf) -> Result<(), String> {
         }
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             while let Ok((id, v)) = answers.try_recv() {
-                if id == CALENDAR {
+                if id == CHECKED {
+                    say("update-check", v);
+                } else if id == CALENDAR {
                     say("calendar", v);
                 } else if let Some(p) = PAGE.with(|p| p.borrow().clone()) {
                     p.resolve(id, v);

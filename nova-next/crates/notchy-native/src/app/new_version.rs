@@ -20,27 +20,51 @@ impl App {
 
     /// Each second: asks GitHub when it is time, and the user once the notch is free.
     pub(super) fn look_for_update(&mut self, now: Instant) {
-        if !self.features.bool("updateCheck") {
+        // switched off, unless the user asked just now
+        if !self.features.bool("updateCheck") && !self.updating && !self.install_now {
             self.update = None;
             return;
         }
         if now >= self.update_at && !self.full && !self.updating {
             self.update_at = now + DAY;
-            if let Some(feed) = self.feed() {
-                self.in_the_back(move || Event::Update(match update::check(&feed) {
-                    Ok(Some(r)) => News::Found(r),
-                    Ok(None) => News::Got(None),
-                    Err(()) => News::Unreached,
-                }));
-            }
+            self.ask_github();
         }
-        // a restart would end a recording, a timer or what the phone is sending
-        let free = self.shown && !self.full && self.mode < Mode::Toast && self.toast_until.is_none() && self.card.is_none() && !self.quiet() && self.take.is_none() && self.phone.is_none() && !self.timer.active() && self.alarm.is_none();
+        let free = self.shown && !self.full && self.mode < Mode::Toast && self.toast_until.is_none() && self.card.is_none() && !self.quiet() && !self.busy();
         let Some(r) = self.update.as_ref().filter(|_| free && !self.updating && now >= self.ask_at) else { return };
         let label = format!("Notchy {} is ready", r.version);
         // no answer is "Later"
         self.ask_at = now + DAY;
         self.toast(now, Toast { note: Note::Update, stays: true, label, value: format!("You have {}", update::VERSION), ..Default::default() }, 30_000);
+    }
+
+    fn ask_github(&mut self) {
+        if let Some(feed) = self.feed() {
+            self.in_the_back(move || Event::Update(match update::check(&feed) {
+                Ok(Some(r)) => News::Found(r),
+                Ok(None) => News::Got(None),
+                Err(()) => News::Unreached,
+            }));
+        }
+    }
+
+    /// A restart would end a recording, a timer or what the phone is sending.
+    fn busy(&self) -> bool {
+        self.take.is_some() || self.phone.is_some() || self.timer.active() || self.alarm.is_some()
+    }
+
+    /// "Update now" in Settings.
+    pub(super) fn update_now(&mut self) {
+        if !self.updating {
+            self.install_now = true;
+            self.ask_github();
+        }
+    }
+
+    fn fetch(&mut self, now: Instant) {
+        let (Some(r), Some(feed)) = (self.update.clone(), self.feed()) else { return };
+        self.updating = true;
+        self.toast(now, Toast { note: Note::Words, label: format!("Downloading Notchy {}", r.version), ..Default::default() }, 300_000);
+        self.in_the_back(move || Event::Update(News::Got(update::download(&feed, &r))));
     }
 
     /// A press on the question: its Update button, and anywhere else is "Later".
@@ -49,17 +73,31 @@ impl App {
         let yes = came_buttons(&self.kit, self.island(now), &self.facts.toast).iter().any(|(b, r)| *b == "Update" && r.has(x, y));
         self.toast_until = None;
         self.ask_at = now + DAY;
-        let (Some(r), Some(feed), true) = (self.update.clone(), self.feed(), yes) else { return };
-        self.updating = true;
-        self.toast(now, Toast { note: Note::Words, label: format!("Downloading Notchy {}", r.version), ..Default::default() }, 300_000);
-        self.in_the_back(move || Event::Update(News::Got(update::download(&feed, &r))));
+        if yes {
+            self.fetch(now);
+        }
     }
 
     pub(super) fn update_news(&mut self, now: Instant, n: News) {
         match n {
-            News::Found(r) => self.update = Some(r),
+            News::Found(r) => {
+                self.update = Some(r);
+                if std::mem::take(&mut self.install_now) {
+                    // with something running that a restart would end, it asks when that is over
+                    if self.busy() {
+                        self.ask_at = now;
+                    } else {
+                        self.fetch(now);
+                    }
+                }
+            }
             // no internet just then: again in an hour, not tomorrow
-            News::Unreached => self.update_at = now + HOUR,
+            News::Unreached => {
+                self.update_at = now + HOUR;
+                if std::mem::take(&mut self.install_now) {
+                    self.toast(now, Toast { note: Note::Words, label: "Couldn't check for updates".into(), ..Default::default() }, 4000);
+                }
+            }
             News::Got(exe) if self.updating => {
                 self.updating = false;
                 if exe.is_some_and(|exe| self.restart_as(&exe)) {
@@ -68,7 +106,7 @@ impl App {
                     self.toast(now, Toast { note: Note::Words, label: "Couldn't update. It will ask again".into(), ..Default::default() }, 4000);
                 }
             }
-            News::Got(_) => {}
+            News::Got(_) => self.install_now = false,
         }
     }
 

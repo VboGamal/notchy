@@ -554,6 +554,8 @@ struct App {
     update_at: Instant,
     ask_at: Instant,
     updating: bool,
+    /// "Update now" in Settings: what is found next is put in place without asking
+    install_now: bool,
     /// until when what Boost did is said
     boost_until: Option<Instant>,
     /// the still picture under the wave, and where the wave is (device pixels)
@@ -777,7 +779,7 @@ pub fn run(trial: Trial) -> Result<()> {
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
-            start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, boost_until: None, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
+            start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
         };
         app.m.side = app.place.pose.side();
         app.show_side();
@@ -2422,6 +2424,7 @@ impl App {
             settings::TELL if m.wParam.0 == 4 => self.go_home(),
             settings::TELL if m.wParam.0 == 7 => self.show_widgets(),
             settings::TELL if m.wParam.0 == 8 => self.open_settings(),
+            settings::TELL if m.wParam.0 == 9 => self.update_now(),
             settings::TELL if m.wParam.0 >= 5 => self.stand(m.wParam.0 == 5),
             settings::TELL => {
                 self.ask_glass(now);
