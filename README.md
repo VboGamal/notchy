@@ -23,17 +23,20 @@ small: about 30 MB of memory and close to no processor time while it is closed.
 | | |
 |---|---|
 | <img src="docs/matches.png" alt="A live match"><br>**Live matches.** The score, the minute and an alert at every goal. Follow one team and any of 12 leagues. | <img src="docs/table.png" alt="The standings of a league"><br>**Standings.** The whole table of each league you follow, with your team marked. |
+| <img src="docs/events.png" alt="The goals, cards and changes of a match"><br>**What happened.** Open a match for its goals, cards and changes by the minute. | <img src="docs/lineups.png" alt="The two elevens"><br>**Lineups.** Who plays, their numbers and the formation. |
 | <img src="docs/clipboard.png" alt="The Clipboard tab"><br>**Clipboard.** The last things you copied, one click from being copied again. | <img src="docs/prayer.png" alt="The day's prayer times"><br>**Prayer times.** The day's times, an alert before and at the adhan, and dhikr, du'a and Qur'an verses. |
 | <img src="docs/timer.png" alt="A focus session"><br>**Timer.** Timers, focus sessions and countdowns to your own days. | <img src="docs/sound.png" alt="The volume of each app"><br>**Sound.** The volume of every app, the speaker and the microphone in use, and a mute key. |
 | <img src="docs/system.png" alt="The computer's numbers"><br>**System.** Internet speed, battery, processor, graphics card, memory and brightness. | <img src="docs/notes.png" alt="Quick notes"><br>**Notes.** A quick note from anywhere with Ctrl + Alt + N. |
 
-### From your phone to your PC
+### Between your phone and your PC
 
 <img src="docs/phone.png" width="560" alt="A code for the phone's camera">
 
 Press **From phone** in the Clipboard tab and point your phone's camera at the code. A page opens in the
 phone's own browser, with nothing to install, and sends photos, videos, files and text to your PC over your
 Wi-Fi. Files land in `Downloads\Notchy`.
+
+**To phone** goes the other way: choose files, or drop them on the notch, and the same page offers them to the phone.
 
 <img src="docs/came.png" width="560" alt="A photo that came from the phone">
 
@@ -48,9 +51,15 @@ notch shows the time and a stop button, and is not in the video itself.
 
 <img src="docs/song.png" width="560" alt="The closed notch while a song plays">
 
+<img src="docs/claude.png" width="560" alt="The closed notch while Claude Code works">
+
+- What [Claude Code](https://claude.com/claude-code) is doing on this PC: working, waiting for you, or done.
 - Turn the wheel on it for the volume, drag it sideways for the next or the last song.
 - Other apps' notifications show on it, sized to the message.
 - Over a browser it becomes a thin line, and over a full-screen game or film it hides.
+- Over a full-screen game it leaves only small figures: frames a second and the temperatures of the graphics card
+  and the processor (this one is approximate). Nothing is put into the game. New in 2.1.0; it can be turned off in
+  Settings.
 - It can stand on the left or the right of the screen too.
 - **Boost**, in the System tab: the programs behind give their memory back to Windows (none is closed, and the
   one in front is left alone), and files older than a day leave your temp folder. No administrator rights.
@@ -68,7 +77,7 @@ Download [`Notchy.exe`](https://github.com/VboGamal/notchy/releases/latest/downl
 a single file with no installer (every version is in the [releases](https://github.com/VboGamal/notchy/releases)). The file is not signed, so Windows may ask before it runs it the
 first time: **More info**, then **Run anyway**. To start it with Windows, turn that on in its Settings.
 
-The first time you press **From phone**, Windows Firewall asks whether Notchy may receive on your network.
+The first time you press **From phone** or **To phone**, Windows Firewall asks whether Notchy may receive on your network.
 Allow it for the kind of network you are on (Windows calls most home Wi-Fi public).
 
 Settings are kept in `%APPDATA%\notchy-native`.
@@ -88,6 +97,9 @@ features need:
 - the mini player: YouTube, when you open it
 - whether the internet works: Microsoft's own check
 - whether there is a newer version, once a day: this repository's releases on GitHub
+
+What Claude Code is doing is read from the small state file it keeps on your PC: its state and the time, nothing of
+your conversations. Nothing of it is sent or saved, and it can be turned off in Settings.
 
 The page for your phone exists only while you use it, at a new random address each time, and answers the first
 phone that opens it and no other. It is plain http inside your own network, so use it on a Wi-Fi you trust.
