@@ -14,7 +14,8 @@ use windows::{
 /// The result of a WinRT operation, or None after `ms` (the operation is then cancelled).
 pub fn wait<T: RuntimeType + 'static>(op: windows::core::Result<IAsyncOperation<T>>, ms: u64) -> Option<T> {
     let op = op.ok()?;
-    let until = Instant::now() + Duration::from_millis(ms);
+    let began = Instant::now();
+    let until = began + Duration::from_millis(ms);
     loop {
         match op.Status().ok()? {
             AsyncStatus::Started => {
@@ -24,7 +25,8 @@ pub fn wait<T: RuntimeType + 'static>(op: windows::core::Result<IAsyncOperation<
                     }
                     return None;
                 }
-                std::thread::sleep(Duration::from_millis(4));
+                // a slow one (the notifications take seconds) is asked less and less
+                std::thread::sleep((began.elapsed() / 8).clamp(Duration::from_millis(4), Duration::from_millis(100)));
             }
             AsyncStatus::Completed => return op.GetResults().ok(),
             _ => return None,

@@ -43,24 +43,22 @@ impl AppNotify {
                         continue;
                     }
                     // one read at a time: Windows refuses reads that overlap
-                    if let Some(list) = nova_sys::notify::read() {
-                        if let Some(old) = &seen {
-                            let new: Vec<_> = list.iter().filter(|n| !old.contains(&n.id) && n.app != "Nova Island").collect();
-                            // the newest one, and how many more came with it
-                            if let Some(n) = new.iter().max_by_key(|n| n.id) {
-                                let icon = icons.entry(n.app.clone()).or_insert_with(|| nova_sys::notify::icon(n)).clone();
-                                let (icon, rgb) = icon.map(|(i, c)| (json!(i), json!(c))).unwrap_or((json!(""), json!(null)));
-                                {
-                                    let mut apps = me.apps.lock().unwrap();
-                                    if apps.len() > 50 {
-                                        apps.clear();
-                                    }
-                                    apps.insert(n.id, nova_sys::notify::aumid(n));
+                    if let Some((ids, mut new)) = nova_sys::notify::read(seen.as_ref()) {
+                        new.retain(|n| n.app != "Nova Island");
+                        // the newest one, and how many more came with it
+                        if let Some(n) = new.iter().max_by_key(|n| n.id) {
+                            let icon = icons.entry(n.app.clone()).or_insert_with(|| nova_sys::notify::icon(n)).clone();
+                            let (icon, rgb) = icon.map(|(i, c)| (json!(i), json!(c))).unwrap_or((json!(""), json!(null)));
+                            {
+                                let mut apps = me.apps.lock().unwrap();
+                                if apps.len() > 50 {
+                                    apps.clear();
                                 }
-                                me.ctx.send("app-notify", json!({ "id": n.id, "app": n.app, "title": n.title, "body": n.body, "more": new.len() - 1, "icon": icon, "rgb": rgb }));
+                                apps.insert(n.id, nova_sys::notify::aumid(n));
                             }
+                            me.ctx.send("app-notify", json!({ "id": n.id, "app": n.app, "title": n.title, "body": n.body, "more": new.len() - 1, "icon": icon, "rgb": rgb }));
                         }
-                        seen = Some(list.iter().map(|n| n.id).collect());
+                        seen = Some(ids);
                     }
                     me.wake.sleep(1000);
                 }

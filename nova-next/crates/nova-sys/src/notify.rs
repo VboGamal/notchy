@@ -2,6 +2,8 @@
 //! notification center, through the official listener. An app outside the Store can't get the
 //! "new notification" event, so the list is read again and again; one read takes about 5 s.
 //! The text is only handed to the island to show; it is never written anywhere.
+use std::collections::HashSet;
+
 use windows::UI::Notifications::{KnownNotificationBindings, Management::UserNotificationListener, NotificationKinds, UserNotification};
 
 pub struct Note {
@@ -13,11 +15,14 @@ pub struct Note {
     pub body: String,
 }
 
-/// Every notification in the notification center, or None when Windows refuses.
-pub fn read() -> Option<Vec<Note>> {
+/// The ids of every notification in the notification center, and the ones that are not in `seen` (none
+/// the first time); or None when Windows refuses. Only the new ones are opened.
+pub fn read(seen: Option<&HashSet<u32>>) -> Option<(HashSet<u32>, Vec<Note>)> {
     let l = UserNotificationListener::Current().ok()?;
     let list = crate::media::wait(l.GetNotificationsAsync(NotificationKinds::Toast), 15000)?;
-    Some(list.into_iter().filter_map(|n| note(&n)).collect())
+    let all: Vec<_> = list.into_iter().filter_map(|n| Some((n.Id().ok()?, n))).collect();
+    let new = all.iter().filter(|(id, _)| seen.is_some_and(|s| !s.contains(id))).filter_map(|(_, n)| note(n)).collect();
+    Some((all.into_iter().map(|(id, _)| id).collect(), new))
 }
 
 fn note(n: &UserNotification) -> Option<Note> {

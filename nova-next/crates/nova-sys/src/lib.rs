@@ -262,7 +262,8 @@ pub fn start_every(emit: impl Fn(String) + Send + 'static, tick_ms: u64) -> Send
                 o = o.num("clip", seq as f64).bool("clipPriv", private).int("idle", win::idle_seconds());
                 let (pct, ac) = win::battery();
                 o = o.int("bat", pct).bool("ac", ac);
-                if tick % 4 == 1 {
+                // every program that runs is looked at: not often
+                if tick % 16 == 1 {
                     rec = win::recorder_running();
                 }
                 o = o.bool("rec", rec);
