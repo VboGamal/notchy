@@ -20,6 +20,10 @@ impl App {
 
     /// Each second: asks GitHub when it is time, and the user once the notch is free.
     pub(super) fn look_for_update(&mut self, now: Instant) {
+        // the Store updates its own
+        if startup::store() {
+            return;
+        }
         // switched off, unless the user asked just now
         if !self.features.bool("updateCheck") && !self.updating && !self.install_now {
             self.update = None;

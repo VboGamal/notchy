@@ -81,7 +81,7 @@ impl Settings {
                 self.features.reset();
                 self.changed();
             }
-            "general-get" => return Some(json!({ "shown": true, "vertical": Store::new(self.dir.clone()).load("place.json").is_some_and(|p| p["side"].is_string()), "startWithWindows": crate::startup::on(), "version": env!("CARGO_PKG_VERSION"), "store": false, "battery": -1, "saver": false })),
+            "general-get" => return Some(json!({ "shown": true, "vertical": Store::new(self.dir.clone()).load("place.json").is_some_and(|p| p["side"].is_string()), "startWithWindows": crate::startup::on(), "version": env!("CARGO_PKG_VERSION"), "store": crate::startup::store(), "battery": -1, "saver": false })),
             "general-set" => {
                 let on = args.get(1).is_some_and(|v| v == true);
                 match arg.as_str() {

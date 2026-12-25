@@ -955,7 +955,8 @@ impl App {
     /// Windows' own pop-ups for the notifications the island shows: off while it runs, and as they were
     /// after. Only for the main version (a file "main" in its folder): it is a setting of Windows'.
     fn pop_ups(&self, running: bool) {
-        if self.trial.hidden || !self.dir.join("main").exists() {
+        // nor from the Store's package: what it writes to the registry stays its own
+        if self.trial.hidden || startup::store() || !self.dir.join("main").exists() {
             return;
         }
         if running && self.features.bool("appNotify") {
