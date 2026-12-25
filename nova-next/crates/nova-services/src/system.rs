@@ -284,6 +284,9 @@ impl System {
         if let Some(m) = st.manual.clone() {
             return Ok(json!({ "lat": m["lat"], "lon": m["lon"], "city": m["name"], "country": m["countryCode"].as_str().unwrap_or(""), "timezone": m["timezone"] }));
         }
+        if !self.ctx.on("autoLocation") {
+            return Err("finding the location is off".into());
+        }
         let stale = st.location.as_ref().is_none_or(|l| l["approx"] == true) || now_ms() - st.located_at > DAY;
         drop(st);
         if stale {
@@ -307,6 +310,21 @@ impl System {
             }
         }
         Ok(self.st.lock().unwrap().location.clone().unwrap())
+    }
+
+    /// "Find my location" turned off: what was found, and the weather there, are dropped.
+    pub fn forget_place(&self) {
+        {
+            let mut st = self.st.lock().unwrap();
+            if st.manual.is_some() {
+                return;
+            }
+            (st.location, st.weather) = (None, None);
+        }
+        for f in ["location-cache.json", "weather-cache.json"] {
+            let _ = std::fs::remove_file(self.ctx.store().file(f));
+        }
+        self.ctx.send("weather", Value::Null);
     }
 
     /// After sleep or a lost connection: weather (and a guessed location) right away.

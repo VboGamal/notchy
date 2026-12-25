@@ -981,6 +981,7 @@ impl App {
 
     /// Settings changed something.
     fn settle(&mut self, now: Instant) {
+        let found_by_itself = self.features.bool("autoLocation");
         self.features = Features::load(Store::new(self.dir.clone()));
         *self.ctx.features.lock().unwrap() = self.features.get();
         self.dots.store(self.features.bool("privacyDots"), std::sync::atomic::Ordering::Relaxed);
@@ -1002,6 +1003,11 @@ impl App {
         let was = self.weather.location_info();
         if place["lat"] != was["lat"] || place["lon"] != was["lon"] {
             self.weather.set_location(&place);
+        }
+        if !self.features.bool("autoLocation") {
+            self.weather.forget_place();
+        } else if !found_by_itself {
+            self.weather.refresh_now();
         }
         self.load_prayer();
         self.listen();

@@ -57,6 +57,7 @@ pub fn defaults() -> Map<String, Value> {
         ("news", json!(true)),         // plugins, updates and news from the Nova team (news.json on GitHub)
         ("theme", json!("liquid")),    // the island's look (themes.css; my version: Liquid)
         ("closedLook", json!("classic")), // Notchy: the look of the closed notch
+        ("autoLocation", json!(true)), // Notchy: find the city from the internet address
         ("prefsLang", json!("en")),    // the Settings window in English or Arabic (1.8: "en" | "ar")
         ("clock24", json!(false)),     // times in 24 hours on the island and the widgets (1.8; off: 12 hours)
         // System tab

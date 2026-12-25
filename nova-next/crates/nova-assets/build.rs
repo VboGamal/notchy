@@ -439,6 +439,8 @@ const PATCHES: &[(&str, &str, &str)] = &[
     ("prefs/prefs.js", "const GLASS_THEMES = ['original', 'outline', 'snow'];", "const GLASS_THEMES = ['liquid', 'original', 'outline', 'snow'];"),
     // my version, Notchy: no Nova name, pages or links in Settings (pages/prefs/notchy-text.js)
     ("prefs/index.html", "  <script src=\"update-check.js\"></script>\n", "  <script src=\"update-check.js\"></script>\n  <script src=\"notchy-text.js\"></script>\n  <script src=\"looks.js\"></script>\n"),
+    // Notchy: the location by internet address can be turned off (a city picked by hand still works)
+    ("prefs/index.html", "<div class=\"row\"><div class=\"txt\"><b>City</b>", "<label class=\"row\"><b>Find my location automatically</b><input type=\"checkbox\" class=\"sw\" data-feature=\"autoLocation\"></label>\n            <div class=\"row\"><div class=\"txt\"><b>City</b>"),
     // my version: Settings › Matches, the team and the leagues to follow (pages/prefs/matches.js)
     ("prefs/index.html", r##"      <a href="#alerts" data-page="alerts">"##, r##"      <a href="#matches" data-page="matches"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="m12 7 4.5 3.3-1.7 5.2H9.2l-1.7-5.2zM12 7V2.6M16.5 10.3l4.4-1.4M14.8 15.5l2.8 4.2M9.2 15.5l-2.8 4.2M7.5 10.3 3.1 8.9"/></svg>Matches</a>
       <a href="#alerts" data-page="alerts">"##),
