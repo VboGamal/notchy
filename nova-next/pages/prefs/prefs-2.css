@@ -83,7 +83,9 @@ html.i18n-wait body { visibility: hidden; }
 /* my version (Notchy): no Nova pages, links, news or updates in Settings (see notchy-text.js) */
 .side a[data-page="support"], .side a[data-page="more"], .side a[data-page="plugins"], .side-social,
 #support, #more, #plugins,
-.row:has([data-feature="news"]), #update-row, #update-check-row { display: none !important; }
+.row:has([data-feature="news"]) { display: none !important; }
+/* the Store's package: its "Start with Windows" works (a startup task), so the switch stays */
+#startup-row[hidden] { display: flex !important; }
 
 /* Matches */
 #matches img { flex: none; object-fit: contain; }
