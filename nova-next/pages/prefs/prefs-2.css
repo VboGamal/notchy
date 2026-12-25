@@ -125,3 +125,7 @@ body.tabbed .looks { grid-template-columns: repeat(3, 1fr); }
 @media (min-width: 800px) { body.tabbed #mt-leagues { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 body.tabbed .looks-row > b { display: none; }
 body.tabbed .side-foot { margin: 10px 4px 0; }
+/* nothing is shown until the tabs are in place (tabs.js), or the old sidebar flashes first.
+   After 1.5 s it shows anyway, should the script ever fail */
+body:not(.tabbed) { visibility: hidden; animation: untabbed 0s 1.5s forwards; }
+@keyframes untabbed { to { visibility: visible; } }
