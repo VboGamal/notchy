@@ -1913,7 +1913,8 @@ impl App {
             }
             if self.song.has {
                 self.scene.set_art(Art::placeholder(&self.kit, &format!("{}{}", self.song.title, self.song.app), self.place.k)?);
-                if !self.song.title.is_empty() {
+                // no lyrics in the Store's package: they are their owners'
+                if !self.song.title.is_empty() && !startup::store() {
                     let (tx, key, s, hwnd) = (self.tx.clone(), self.song.key(), self.song.clone(), self.hwnd.0 as isize);
                     std::thread::spawn(move || {
                         let _ = tx.send(Event::Lyrics(key, song::lyrics(&s.title, &s.by, s.dur)));

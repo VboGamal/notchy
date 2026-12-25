@@ -763,7 +763,7 @@ impl Places {
         let lyric = if f.lyric.is_some() { 8.0 + kit.line(LYRIC) } else { 0.0 };
         let top = mid - (116.875 + lyric) / 2.0;
         let head_mid = top + 38.875 / 2.0;
-        let pip = f.browser.then(|| Rect::new(right - 30.0, head_mid - 15.0, 30.0, 30.0));
+        let pip = (f.browser && !crate::startup::store()).then(|| Rect::new(right - 30.0, head_mid - 15.0, 30.0, 30.0));
         let eq_x = right - 27.0 - if pip.is_some() { 42.0 } else { 0.0 };
         let progress = top + 46.875 + lyric;
         let c = progress + 26.0;
