@@ -2,7 +2,7 @@
 //! month names; SIL Open Font License, assets/fonts/OFL.txt) loaded from inside the app, so
 //! nothing is installed on the PC.
 use windows::{
-    core::{Interface, Result, HSTRING},
+    core::{Interface, Result, BOOL, HSTRING},
     Win32::Graphics::DirectWrite::*,
 };
 
@@ -11,11 +11,15 @@ static RUQAA_BOLD: &[u8] = include_bytes!("../../../assets/fonts/ArefRuqaa-Bold.
 
 pub const CALLIGRAPHY: &str = "Aref Ruqaa";
 pub const UI: &str = "Segoe UI Variable Display";
+/// what UI is on Windows 10, where the font above isn't
+const UI_10: &str = "Segoe UI";
 
 pub struct Fonts {
     pub factory: IDWriteFactory5,
     /// Aref Ruqaa, from memory
     own: IDWriteFontCollection1,
+    /// this computer has UI
+    has_ui: bool,
 }
 
 impl Fonts {
@@ -32,12 +36,18 @@ impl Fonts {
             }
             let set = builder.CreateFontSet()?;
             let own = factory.CreateFontCollectionFromFontSet(&set)?;
-            Ok(Fonts { factory, own })
+            let (mut fonts, mut i, mut has_ui) = (None, 0, BOOL(0));
+            IDWriteFactory::GetSystemFontCollection(&factory, &mut fonts, false)?;
+            if let Some(c) = fonts {
+                c.FindFamilyName(&HSTRING::from(UI), &mut i, &mut has_ui)?;
+            }
+            Ok(Fonts { factory, own, has_ui: has_ui.as_bool() })
         }
     }
 
     /// A text format: `family` from the app's own fonts (Aref Ruqaa) or Windows'.
     pub fn format(&self, family: &str, size: f32, weight: DWRITE_FONT_WEIGHT, rtl: bool) -> Result<IDWriteTextFormat> {
+        let family = if family == UI && !self.has_ui { UI_10 } else { family };
         unsafe {
             let own = family == CALLIGRAPHY;
             let collection: Option<IDWriteFontCollection> = if own { Some(self.own.cast()?) } else { None };

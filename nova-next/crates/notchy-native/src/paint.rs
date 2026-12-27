@@ -4,7 +4,7 @@
 use std::{cell::RefCell, collections::HashMap, ffi::c_void, rc::Rc};
 
 use windows::{
-    core::{w, Interface, Result, BOOL},
+    core::{w, Interface, Result, BOOL, PCWSTR},
     Win32::{
         Foundation::RECT,
         Graphics::{
@@ -121,10 +121,28 @@ pub struct Kit {
     tabular: IDWriteTypography,
     /// a theme writes everything in Consolas
     mono: bool,
+    /// the first of FAMILIES this computer has
+    family: PCWSTR,
     quran: std::cell::OnceCell<(IDWriteFontCollection, windows::core::HSTRING)>,
 }
 
-pub const FAMILY: windows::core::PCWSTR = w!("Segoe UI Variable Display");
+/// What the page writes in, in its order: the first two came with Windows 11, Windows 10 has the last.
+const FAMILIES: [PCWSTR; 3] = [w!("Segoe UI Variable Display"), w!("Segoe UI Variable Text"), w!("Segoe UI")];
+
+/// One of the computer's font families; None when it isn't there.
+fn installed(dw: &IDWriteFactory, name: PCWSTR) -> Option<IDWriteFontFamily> {
+    unsafe {
+        let mut fonts = None;
+        dw.GetSystemFontCollection(&mut fonts, false).ok()?;
+        let fonts = fonts?;
+        let (mut i, mut found) = (0, BOOL(0));
+        fonts.FindFamilyName(name, &mut i, &mut found).ok()?;
+        if !found.as_bool() {
+            return None;
+        }
+        fonts.GetFontFamily(i).ok()
+    }
+}
 
 impl Kit {
     /// COM must be ready on this thread.
@@ -136,27 +154,25 @@ impl Kit {
             let round = d2d.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, dashCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 10.0, ..Default::default() }, None)?;
             let tabular = dw.CreateTypography()?;
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
-            Ok(Kit { k, d2d, dw, wic, round, masks: Default::default(), shadows: Default::default(), formats: Default::default(), icons: Default::default(), tabular, mono: theme::now().is_some_and(|t| t.mono), quran: Default::default() })
+            let family = FAMILIES.into_iter().find(|f| installed(&dw, *f).is_some()).unwrap_or(FAMILIES[2]);
+            Ok(Kit { k, d2d, dw, wic, round, masks: Default::default(), shadows: Default::default(), formats: Default::default(), icons: Default::default(), tabular, mono: theme::now().is_some_and(|t| t.mono), family, quran: Default::default() })
         }
     }
 
     /// The format of a size and weight, and the browser's ascent and descent for it (whole device px).
     fn format(&self, f: Font) -> Result<(IDWriteTextFormat, f32, f32)> {
         let key = (f.size.to_bits(), f.weight, f.mono);
-        let family = if f.mono || self.mono { w!("Consolas") } else { FAMILY };
+        let family = if f.mono || self.mono { w!("Consolas") } else { self.family };
         if let Some(x) = self.formats.borrow().get(&key) {
             return Ok(x.clone());
         }
         let made = unsafe {
             let fmt = self.dw.CreateTextFormat(family, None, DWRITE_FONT_WEIGHT(f.weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, f.size, w!("en-us"))?;
-            let mut fonts = None;
-            self.dw.GetSystemFontCollection(&mut fonts, false)?;
-            let fonts = fonts.unwrap();
-            let (mut i, mut found) = (0, BOOL(0));
-            fonts.FindFamilyName(family, &mut i, &mut found)?;
-            let face = fonts.GetFontFamily(i)?.GetFirstMatchingFont(DWRITE_FONT_WEIGHT(f.weight), DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL)?;
-            let mut m = DWRITE_FONT_METRICS::default();
-            face.GetMetrics(&mut m);
+            // a font that isn't there: DirectWrite writes in another one, in Segoe UI's line
+            let mut m = DWRITE_FONT_METRICS { designUnitsPerEm: 2048, ascent: 2210, descent: 514, ..Default::default() };
+            if let Some(face) = installed(&self.dw, family).and_then(|x| x.GetFirstMatchingFont(DWRITE_FONT_WEIGHT(f.weight), DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL).ok()) {
+                face.GetMetrics(&mut m);
+            }
             let px = |v: u16| (v as f32 / m.designUnitsPerEm as f32 * f.size * self.k).round();
             (fmt, px(m.ascent), px(m.descent))
         };
@@ -881,5 +897,28 @@ fn cover(r: Rect, radius: f32, square: bool, k: f32, x: f32, y: f32, row: &mut [
         let (ox, oy) = (dx.max(0.0), dy.max(0.0));
         let d = (ox * ox + oy * oy).sqrt() + dx.max(dy).min(0.0) - rad;
         *c = (0.5 - d).clamp(0.0, 1.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Windows 10 has no Segoe UI Variable: it ended the app at its first word (2.0.0 to 2.2.4).
+    #[test]
+    fn a_font_that_is_not_there_is_written_in_another() {
+        unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+        let mut kit = Kit::new(1.0).unwrap();
+        assert!(FAMILIES.iter().any(|f| installed(&kit.dw, *f).is_some()), "none of the page's fonts is on this computer");
+        assert!(installed(&kit.dw, kit.family).is_some());
+        let missing = w!("Not A Font Of This Computer");
+        assert!(installed(&kit.dw, missing).is_none());
+        kit.family = missing;
+        let s = Surface::new(&kit, 200, 40, 1.0).unwrap();
+        s.begin();
+        s.text(&kit, "9:41 PM", font(20.0, 600), 4.0, 4.0, 0.0, 190.0, false, Rgba(255.0, 255.0, 255.0, 1.0)).unwrap();
+        s.end().unwrap();
+        assert!(kit.masks.borrow().values().any(|m| m.a.iter().any(|v| *v > 100)), "nothing is written");
+        assert!(kit.measure("9:41 PM", font(20.0, 600)) > 20.0);
     }
 }

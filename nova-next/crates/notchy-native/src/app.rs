@@ -829,8 +829,8 @@ impl App {
         let mut slow = Instant::now();
         let mut second = Instant::now();
         let mut msg = MSG::default();
-        // the wave needs steps finer than the 15.6 ms a plain wait is counted in
-        let timer = unsafe { CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0)? };
+        // the wave needs steps finer than the 15.6 ms a plain wait is counted in; Windows 10 before 1803 only has the plain one
+        let timer = unsafe { CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0).or_else(|_| CreateWaitableTimerExW(None, None, 0, TIMER_ALL_ACCESS.0))? };
         loop {
             while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
                 if msg.message == WM_QUIT {
