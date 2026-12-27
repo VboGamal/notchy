@@ -80,7 +80,9 @@ fn main() {
         // the version before made way: once it is gone, this one is the notch
         Some("--updated") => {
             app::wait_for(args[2].parse().unwrap_or(0));
-            if args.get(3).is_some_and(|a| a == "1") {
+            // only when the file's name changed with the version: a new file that writes itself into the
+            // startup list for nothing is what Defender takes for malware
+            if args.get(3).is_some_and(|a| a == "1") && !startup::on() {
                 startup::set(true);
             }
             app::run(app::Trial { hidden: args.len() > 4, film: args.get(4).cloned() }).expect("the island");
