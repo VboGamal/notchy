@@ -10,6 +10,13 @@ fn main() {
     // app with no panic and no log line (Partner Center's FAIL_FAST c0000409); the pages, the
     // widgets and the COM callbacks all run deep on this one thread. It's only reserved, not used.
     println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+    // Windows' N editions come without Media Foundation, and an exe that names it among what it needs
+    // doesn't open there: loaded at its first use, which is the recorder's (notchy-native record.rs)
+    if env::var("CARGO_PKG_NAME").unwrap() == "notchy-native" {
+        for arg in ["/DELAYLOAD:mfplat.dll", "/DELAYLOAD:mfreadwrite.dll", "delayimp.lib"] {
+            println!("cargo:rustc-link-arg-bins={arg}");
+        }
+    }
     let v = env::var("CARGO_PKG_VERSION").unwrap();
     let n: Vec<u32> = v.split('.').map(|x| x.parse().unwrap_or(0)).collect();
     let (a, b, c) = (n.first().copied().unwrap_or(0), n.get(1).copied().unwrap_or(0), n.get(2).copied().unwrap_or(0));

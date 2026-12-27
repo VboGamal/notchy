@@ -15,7 +15,7 @@ use std::{
 };
 
 use windows::{
-    core::{Interface, Result, HSTRING},
+    core::{w, Interface, Result, HSTRING},
     Graphics::{
         Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession},
         DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat},
@@ -32,6 +32,7 @@ use windows::{
         System::{
             Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL},
             DataExchange::*,
+            LibraryLoader::LoadLibraryW,
             Memory::*,
             Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
             SystemInformation::GetLocalTime,
@@ -86,6 +87,10 @@ pub fn run(args: &[String]) -> Result<()> {
             let _ = PostThreadMessageW(main, WM_QUIT, WPARAM(0), LPARAM(0));
         });
         RoInitialize(RO_INIT_MULTITHREADED)?;
+        // Windows' N editions have these two only with the Media Feature Pack; the app opens without them (build.rs)
+        for dll in [w!("mfplat.dll"), w!("mfreadwrite.dll")] {
+            LoadLibraryW(dll)?;
+        }
         MFStartup(MF_VERSION, MFSTARTUP_LITE)?;
         let c = if let [_, part, sound, mic, ..] = args {
             let n: Vec<i32> = part.split(',').filter_map(|v| v.parse().ok()).collect();
