@@ -10,11 +10,13 @@ $next = Split-Path $PSScriptRoot
 $root = Split-Path $next
 Set-Location $next
 
-# as release.ps1: no paths (and so no user's name) of this computer in the exe
+# as release.ps1: the C runtime inside the exe, and no paths (and so no user's name) of this computer in it
 $cargo = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$env:USERPROFILE\.cargo" }
-$env:CARGO_ENCODED_RUSTFLAGS = ("--remap-path-prefix=$cargo=cargo", "--remap-path-prefix=$env:USERPROFILE\.rustup=rustup", "--remap-path-prefix=$root=notchy", '-Clink-arg=/PDBALTPATH:%_PDB%') -join [char]0x1f
+$env:CARGO_ENCODED_RUSTFLAGS = ('-Ctarget-feature=+crt-static', "--remap-path-prefix=$cargo=cargo", "--remap-path-prefix=$env:USERPROFILE\.rustup=rustup", "--remap-path-prefix=$root=notchy", '-Clink-arg=/PDBALTPATH:%_PDB%') -join [char]0x1f
 cargo build --release -p notchy-native --features store --target-dir target\store\build
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$next\target\store\build\release\notchy-native.exe"))
+if ($text.IndexOf('VCRUNTIME140', [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw 'the exe needs the Visual C++ runtime' }
 
 $version = [regex]::Match((Get-Content crates\notchy-native\Cargo.toml -Raw), '(?m)^version = "([\d.]+)"').Groups[1].Value + '.0'
 $layout = "$next\target\store\layout"
