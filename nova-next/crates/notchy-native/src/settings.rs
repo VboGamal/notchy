@@ -9,12 +9,12 @@ use nova_web::{Bridge, Msg, Page};
 use serde_json::{json, Value};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use windows::{
-    core::{w, Interface, HSTRING, PCWSTR},
+    core::{w, Interface, HSTRING, PCWSTR, PWSTR},
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{HiDpi::*, WindowsAndMessaging::*},
+        System::{Com::CoTaskMemFree, LibraryLoader::GetModuleHandleW},
+        UI::{HiDpi::*, Shell::ShellExecuteW, WindowsAndMessaging::*},
     },
 };
 
@@ -247,9 +247,29 @@ pub fn web_folder() -> String {
     PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join(crate::app::folder()).join("EBWebView").to_string_lossy().into()
 }
 
+/// The page needs WebView2, which every Windows 11 has and some Windows 10 don't: says so, and opens
+/// Microsoft's download of it if asked to.
+fn has_webview() -> bool {
+    let mut v = PWSTR::null();
+    unsafe {
+        if GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut v).is_ok() && !v.is_null() {
+            CoTaskMemFree(Some(v.0 as *const _));
+            return true;
+        }
+        let ask = w!("Settings needs Microsoft Edge WebView2 Runtime, which this computer doesn't have. It is free, from Microsoft.\n\nDownload it now? Then open Settings again.");
+        if MessageBoxW(None, ask, w!("Notchy"), MB_YESNO | MB_ICONINFORMATION | MB_SETFOREGROUND) == IDYES {
+            ShellExecuteW(None, w!("open"), w!("https://go.microsoft.com/fwlink/p/?LinkId=2124703"), None, None, SW_SHOWNORMAL);
+        }
+    }
+    false
+}
+
 pub fn run(island: isize, dir: PathBuf) -> Result<(), String> {
     // a test run: nothing on the screen
     let away = std::env::var_os("NT_PICTURES").is_some();
+    if !away && !has_webview() {
+        return Ok(());
+    }
     let e = |e: windows::core::Error| e.to_string();
     let hwnd = unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

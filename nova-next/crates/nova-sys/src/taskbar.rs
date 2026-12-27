@@ -55,7 +55,7 @@ fn reg_dword(root: HKEY, key: &str, name: &str) -> Option<u32> {
     Some(v)
 }
 
-fn windows_build() -> u32 {
+pub fn windows_build() -> u32 {
     let mut buf = [0u16; 32];
     let mut size = (buf.len() * 2) as u32;
     let ok = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, &HSTRING::from(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"), &HSTRING::from("CurrentBuildNumber"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut size)) }.is_ok();

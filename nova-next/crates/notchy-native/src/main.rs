@@ -55,6 +55,9 @@ fn data_dir() -> std::path::PathBuf {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     use windows::Win32::System::Com::*;
+    // a start that fails must not be silent: the app would just be gone
+    let (start, seen) = (std::time::Instant::now(), matches!(args.get(1).map(String::as_str), None | Some("--updated" | "--settings")) && args.len() < 5);
+    std::panic::set_hook(Box::new(move |why| fail(&why.to_string(), seen && start.elapsed().as_secs() < 60)));
     let page = args.get(1).is_some_and(|a| a == "--settings" || a == "--mini" || a == "--pick");
     unsafe {
         let _ = CoInitializeEx(None, if page { COINIT_APARTMENTTHREADED } else { COINIT_MULTITHREADED });
@@ -89,6 +92,21 @@ fn main() {
             // (a thread's own, freed while Windows takes the DLLs down) made a normal exit crash
             end();
         }
+    }
+}
+
+/// Why it ended: to error.txt in the app's folder, and on the screen if it had only just started.
+fn fail(why: &str, show: bool) {
+    use windows::{core::{w, HSTRING}, Win32::UI::WindowsAndMessaging::*};
+    let build = nova_sys::taskbar::windows_build();
+    let text = format!("Notchy couldn't open on this computer.\n\n{why}\n\nNotchy {}, Windows build {build}\nA picture of this message helps to fix it: github.com/VboGamal/notchy/issues", env!("CARGO_PKG_VERSION"));
+    eprintln!("{why}");
+    if let Some(dir) = FOLDER.get() {
+        let _ = std::fs::write(dir.join("error.txt"), &text);
+    }
+    // on a thread of its own: this one may be in the middle of anything. Not while Windows shuts down.
+    if show && unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } == 0 {
+        let _ = std::thread::spawn(move || unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Notchy"), MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND) }).join();
     }
 }
 
