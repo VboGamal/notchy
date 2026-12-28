@@ -65,14 +65,13 @@ pub fn install(current: &Path, version: &str, exe: &[u8]) -> io::Result<PathBuf>
     let name = current.file_name().unwrap_or_default().to_string_lossy().replace(VERSION, version);
     let new = current.with_file_name(name);
     let (part, old) = (new.with_extension("part"), current.with_extension("old"));
-    fs::write(&part, exe)?;
     let _ = fs::remove_file(&old);
-    fs::rename(current, &old)?;
-    if let Err(e) = fs::rename(&part, &new) {
-        fs::rename(&old, current)?;
-        return Err(e);
+    let done = fs::write(&part, exe).and_then(|_| fs::rename(current, &old)).and_then(|_| fs::rename(&part, &new).or_else(|e| fs::rename(&old, current).and(Err(e))));
+    if done.is_err() {
+        // it is as big as the app
+        let _ = fs::remove_file(&part);
     }
-    Ok(new)
+    done.map(|_| new)
 }
 
 /// The new one didn't start: as it was before.

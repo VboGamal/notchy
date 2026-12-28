@@ -239,7 +239,8 @@ fn list(v: &[u8]) -> Option<Vec<Day>> {
 
 pub fn save(dir: &Path, mine: &[Day]) {
     let v: Vec<Value> = mine.iter().map(|(name, date)| json!({ "name": name, "date": date })).collect();
-    let _ = std::fs::write(dir.join("countdowns.json"), Value::from(v).to_string());
+    // whole or not at all, if the power goes
+    let _ = nova_core::settings::Store::new(dir.into()).save("countdowns.json", &Value::from(v));
 }
 
 /// The user's own days; until this app has a list, the current Notchy's (only read).

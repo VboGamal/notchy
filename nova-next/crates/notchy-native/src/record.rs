@@ -45,7 +45,7 @@ use windows::{
         },
         UI::{
             HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
-            Shell::{FOLDERID_Videos, SHGetKnownFolderPath, DROPFILES, KNOWN_FOLDER_FLAG},
+            Shell::{FOLDERID_Videos, SHGetKnownFolderPath, DROPFILES, KF_FLAG_CREATE},
             WindowsAndMessaging::*,
         },
     },
@@ -429,7 +429,7 @@ impl Take {
 /// Videos\Notchy\2026-12-24 11-52-10.mp4
 fn new_file() -> std::io::Result<PathBuf> {
     let videos = unsafe {
-        SHGetKnownFolderPath(&FOLDERID_Videos, KNOWN_FOLDER_FLAG(0), None).map(|p| {
+        SHGetKnownFolderPath(&FOLDERID_Videos, KF_FLAG_CREATE, None).map(|p| {
             let s = p.to_string().unwrap_or_default();
             CoTaskMemFree(Some(p.0 as _));
             PathBuf::from(s)
