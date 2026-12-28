@@ -29,7 +29,15 @@
     box.append(card);
     return [key, card];
   });
+  // a song on it
+  const songs = [...document.querySelectorAll('[data-song]')];
+  songs.forEach((b) => b.addEventListener('click', () => {
+    window.prefs.setFeatures({ closedSong: b.dataset.song });
+    song(b.dataset.song);
+  }));
+  const song = (v) => songs.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.song === v)));
   function show(f) {
+    if (f.closedSong) song(f.closedSong);
     cards.forEach(([key, card]) => card.setAttribute('aria-checked', String(key === (f.closedLook || 'classic'))));
   }
   window.prefs.features().then(show);

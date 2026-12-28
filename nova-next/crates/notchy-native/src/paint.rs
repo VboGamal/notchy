@@ -736,8 +736,12 @@ impl Surface {
     }
 
     pub fn bitmap(&self, p: &Pixels) -> Result<ID2D1Bitmap> {
+        self.bitmap_of(&p.px, p.w, p.h)
+    }
+    pub fn bitmap_of(&self, px: &[u8], w: usize, h: usize) -> Result<ID2D1Bitmap> {
+        assert!(px.len() >= w * h * 4);
         let props = D2D1_BITMAP_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0 };
-        unsafe { self.rt.CreateBitmap(D2D_SIZE_U { width: p.w as u32, height: p.h as u32 }, Some(p.px.as_ptr() as *const c_void), p.w as u32 * 4, &props) }
+        unsafe { self.rt.CreateBitmap(D2D_SIZE_U { width: w as u32, height: h as u32 }, Some(px.as_ptr() as *const c_void), w as u32 * 4, &props) }
     }
 
     pub fn image(&self, b: &ID2D1Bitmap, r: Rect, opacity: f32) {

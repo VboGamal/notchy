@@ -307,12 +307,24 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
         let s = Surface::new(&kit, s.w, s.h, K)?;
         let bare = Facts { artist: "The Weeknd".into(), playing: true, has: true, title: "Blinding Lights".into(), dur: 200.0, pos: 83.0, ..none.clone() };
         let y = day("العصر", "2:13:00", "اليوم 2:43 PM", 3);
-        for (what, fr, f) in [("open", opened(1.0), bare.clone()), ("idle", Frame { info: Layer::IN, pose: Pose::Low, ..still(IDLE) }, none.clone()), ("prayer", Frame { tabs: tab_looks(1), thumb: Places::new(&kit, r, &Facts { tab: 1, ..none.clone() }, &tab_looks(1)).thumb(1), ..opened(0.0) }, Facts { tab: 1, prayer: Some(y), ..none.clone() })] {
+        for (what, fr, f) in [("open", opened(1.0), bare.clone()), ("idle", Frame { info: Layer::IN, pose: Pose::Low, ..still(IDLE) }, none.clone()), ("song", Frame { compact: Layer::IN, wave: Some(0.4), ..still(COMPACT) }, Facts { beat: 0.8, ..bare.clone() }), ("prayer", Frame { tabs: tab_looks(1), thumb: Places::new(&kit, r, &Facts { tab: 1, ..none.clone() }, &tab_looks(1)).thumb(1), ..opened(0.0) }, Facts { tab: 1, prayer: Some(y), ..none.clone() })] {
             let mut scene = Scene::new();
             scene.set_glass(Some(glass.clone()));
             scene.set_art(art.clone());
+            if let Some(kind) = crate::theme::now().and_then(|t| t.live).filter(|_| fr.open == Layer::IN) {
+                scene.stage(kind, K, fr.pose, crate::fx::Now { t: 5.04, hit: 0.75, loud: 0.6, age: 9.0, media: what == "open", open: true });
+            }
             s.at.set((0, if fr.pose == Pose::Low { 12 } else { 0 }));
             scene.draw(&kit, &s, &fr, &f, &Touch::default())?;
+            if scene.fx.is_some() {
+                // taken apart and laid together again it is the same picture
+                let whole = s.pixels().to_vec();
+                let at = std::time::Instant::now();
+                let over = scene.lift(&kit, &s, &fr, &f, &Touch::default())?.expect("it fits");
+                let (lift, at) = (at.elapsed(), std::time::Instant::now());
+                over.lay(&s, scene.fx.as_ref().unwrap());
+                println!("{name} {what}: taken apart in {:.2} ms, laid in {:.2} ms, at most {} off", lift.as_secs_f32() * 1000.0, at.elapsed().as_secs_f32() * 1000.0, whole.iter().zip(s.pixels()).map(|(a, b)| a.abs_diff(*b)).max().unwrap());
+            }
             kit.write_png(&format!("{out}/theme-{name}-{what}.png"), &Pixels { w: s.w as usize, h: s.h as usize, px: s.pixels().to_vec() })?;
         }
     }

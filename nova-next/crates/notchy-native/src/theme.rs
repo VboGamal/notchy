@@ -2,9 +2,9 @@
 //! decoration and colours. The default look (Liquid) is drawn by scene.rs itself, untouched by this.
 //! shortcut: a theme here dresses the compact island (500 x 260); in the page the other themes also
 //! keep the older, wider layout. Give them one of their own if somebody misses it.
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::{Cell, RefCell}, rc::Rc};
 
-use crate::paint::*;
+use crate::{fx, paint::*};
 
 /// A length: so many px, or a part of the box.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -46,9 +46,14 @@ pub struct Theme {
     pub tint: [Rgba; 2],
     pub line: Rgba,
     pub line_w: f32,
+    /// moves with the song: the effect under its words while it is open
+    pub live: Option<fx::Kind>,
+    /// a moving theme's: the light around the island, and the play button's two colours
+    pub glow: Rgba,
+    pub play: [Rgba; 2],
     text: Rgba,
     soft: Rgba,
-    hi: Rgba,
+    pub hi: Rgba,
     /// the lowest first
     bg: Vec<Coat>,
     deco: Vec<Coat>,
@@ -57,6 +62,8 @@ pub struct Theme {
 
 thread_local! {
     static NOW: RefCell<Option<Rc<Theme>>> = const { RefCell::new(None) };
+    static CLOSED: Cell<bool> = const { Cell::new(false) };
+    static ON_BLACK: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn now() -> Option<Rc<Theme>> {
@@ -66,6 +73,30 @@ pub fn now() -> Option<Rc<Theme>> {
 pub fn set(name: &str) {
     let css = nova_web::asset("themes.css").map_or(String::new(), |(b, _)| String::from_utf8_lossy(b).into_owned());
     NOW.set(if name == "liquid" { None } else { read(&css, name).map(Rc::new) });
+}
+
+/// The closed notch wears the theme too (Settings); it is black under every theme otherwise.
+pub fn wear_closed(on: bool) {
+    CLOSED.set(on);
+}
+/// There is a theme, and the closed notch is black all the same.
+pub fn black_closed() -> bool {
+    !CLOSED.get() && NOW.with_borrow(Option::is_some)
+}
+/// What `f` draws lies on the black closed notch: of the theme only its accent.
+pub fn on_black<T>(on: bool, f: impl FnOnce() -> T) -> T {
+    let was = ON_BLACK.replace(on);
+    let done = f();
+    ON_BLACK.set(was);
+    done
+}
+/// The two colours of the song on the closed notch, as light (0..1).
+pub fn flow_colors() -> [[f32; 3]; 2] {
+    let c = |c: Rgba| [c.0 / 255.0, c.1 / 255.0, c.2 / 255.0];
+    NOW.with_borrow(|t| match t {
+        None => [c(Rgba(126.0, 240.0, 200.0, 1.0)), c(Rgba(60.0, 140.0, 255.0, 1.0))],
+        Some(t) => [c(t.hi), c(if t.glow.3 > 0.0 { t.glow } else { Rgba(t.hi.2, t.hi.0, t.hi.1, 1.0).mix(t.hi, 0.4) })],
+    })
 }
 
 const ROSE: Rgba = Rgba(131.0, 24.0, 67.0, 1.0);
@@ -78,6 +109,13 @@ pub fn paint(c: Rgba) -> Rgba {
         let is = |r, g, b| c.0 == r && c.1 == g && c.2 == b;
         if is(126.0, 240.0, 200.0) {
             return t.hi.alpha(c.3);
+        }
+        if ON_BLACK.get() {
+            return c;
+        }
+        // a moving one keeps the light box and its dark words: they stand out over anything
+        if t.live.is_some() && ((is(255.0, 255.0, 255.0) && c.3 == 0.92) || is(29.0, 29.0, 31.0)) {
+            return c;
         }
         if is(255.0, 255.0, 255.0) && c.3 == 1.0 {
             return t.text;
@@ -154,6 +192,9 @@ fn read(css: &str, name: &str) -> Option<Theme> {
         tint: [tint, c("tint-strong", tint)],
         line: c("line", white.alpha(0.0)),
         line_w: px("line-w").unwrap_or(1.0),
+        live: var("fx").and_then(fx::Kind::parse),
+        glow: c("glow", white.alpha(0.0)),
+        play: [c("play", white), c("play-ink", Rgba(16.0, 16.0, 24.0, 1.0))],
         text: c("text", white),
         soft: c("soft", white.alpha(0.7)),
         hi: c("hi", white),
@@ -239,6 +280,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_accent_on_black() {
+        let (white, mint) = (Rgba(255.0, 255.0, 255.0, 1.0), Rgba(126.0, 240.0, 200.0, 1.0));
+        assert!(!black_closed());
+        set("nody");
+        assert!(black_closed() && paint(white) != white);
+        assert_eq!(on_black(true, || paint(white)), white);
+        assert!(on_black(true, || paint(mint)) != mint);
+        assert!(paint(white) != white);
+        wear_closed(true);
+        assert!(!black_closed());
+        wear_closed(false);
+        set("liquid");
+    }
+
+    #[test]
     fn every_theme_is_read_whole() {
         let css = String::from_utf8_lossy(nova_web::asset("themes.css").unwrap().0).into_owned();
         for name in nova_core::features::THEMES {
@@ -247,6 +303,11 @@ mod tests {
             assert!(!if t.glass { &t.solid } else { &t.bg }.is_empty(), "{name}: no surface");
             assert!(t.line.3 > 0.0 && t.text.3 == 1.0, "{name}");
         }
+        for name in nova_core::features::LIVE_THEMES {
+            let t = read(&css, name).unwrap();
+            assert!(t.live.is_some() && !t.glass && t.glow.3 == 1.0, "{name}");
+        }
+        assert!(read(&css, "galaxy").unwrap().live.is_none());
         let t = |n| read(&css, n).unwrap();
         assert_eq!(t("galaxy").bg.len(), 3);
         assert_eq!(t("galaxy").deco.len(), 6);

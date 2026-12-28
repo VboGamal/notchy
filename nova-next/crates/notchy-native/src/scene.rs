@@ -1,10 +1,10 @@
 //! What Notchy looks like: the closed notch, the thin line, and the open island with its Media tab.
 //! Every number is the page's own (style.css, style-2.css, theme "liquid"); ref/ref.mjs pictures the
 //! page and `--shots` compares. Coordinates are CSS px inside the 640 x 360 window.
-use windows::{core::Result, Win32::Graphics::Direct2D::ID2D1Bitmap};
+use windows::{core::Result, Win32::{Foundation::RECT, Graphics::Direct2D::ID2D1Bitmap}};
 use windows_numerics::{Matrix3x2, Vector2};
 
-use crate::{ai, closed, closed::{Face, Mood}, inbox, theme, blur, card, card::Card, paint::*, lists::{self, Kind}, matches::{self, Stage}, prayer, qr, sound, system, timer::{self, Phase}};
+use crate::{ai, fx::{self, Fx}, closed, closed::{Face, Mood}, inbox, theme, blur, card, card::Card, paint::*, lists::{self, Kind}, matches::{self, Stage}, prayer, qr, sound, system, timer::{self, Phase}};
 
 pub const WIN_W: f32 = 640.0;
 pub const WIN_H: f32 = 360.0;
@@ -188,6 +188,8 @@ pub struct Facts {
     pub app: String,
     pub time: String,
     pub temp: Option<String>,
+    /// how a song shows on the closed notch
+    pub played: Played,
     pub side: Side,
     pub has: bool,
     pub title: String,
@@ -630,7 +632,60 @@ impl Frame {
     }
 }
 
+/// What lies over a moving theme's effect: where, the picture over black, and how much shows through.
+pub struct Over {
+    pub at: RECT,
+    over: Vec<u8>,
+    through: Vec<u8>,
+}
+impl Over {
+    fn rows(s: &Surface, r: RECT) -> impl Iterator<Item = std::ops::Range<usize>> {
+        let w = s.w;
+        (r.top..r.bottom).map(move |y| ((y * w + r.left) * 4) as usize..((y * w + r.right) * 4) as usize)
+    }
+    /// The effect with it on top, into the window's picture.
+    pub fn lay(&self, s: &Surface, fx: &Fx) {
+        let w = (self.at.right - self.at.left) as usize;
+        let px = s.pixels_mut();
+        for (((row, over), through), fx) in Self::rows(s, self.at).zip(self.over.chunks_exact(w * 4)).zip(self.through.chunks_exact(w)).zip(fx.px.chunks_exact(fx.w * 4)) {
+            for (((p, o), t), f) in px[row].chunks_exact_mut(4).zip(over.chunks_exact(4)).zip(through).zip(fx.chunks_exact(4)) {
+                let t = *t as u32 * 257;
+                for i in 0..3 {
+                    p[i] = (o[i] as u32 + ((f[i] as u32 * t + 32768) >> 16)).min(255) as u8;
+                }
+                p[3] = o[3];
+            }
+        }
+    }
+}
+
+/// A song on the closed notch (Settings).
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub enum Played {
+    /// light over all of it
+    #[default]
+    Full,
+    /// a small wave at its end
+    Small,
+    /// only its cover, and the time
+    Cover,
+}
+impl Played {
+    pub fn parse(s: &str) -> Played {
+        match s {
+            "small" => Played::Small,
+            "none" => Played::Cover,
+            _ => Played::Full,
+        }
+    }
+}
+
 pub struct Scene {
+    /// a moving theme's effect while the island is open, and the picture of it
+    pub fx: Option<Fx>,
+    pub fx_bmp: Option<ID2D1Bitmap>,
+    /// this colour in the effect's place: what lies over it is taken apart from two such pictures
+    pub plate: Option<Rgba>,
     glass: Option<Pixels>,
     glass_bmp: Option<ID2D1Bitmap>,
     art: Art,
@@ -1125,6 +1180,10 @@ fn hue(art: &Pixels) -> Option<Rgba> {
 }
 
 /// The closed notch's room for its words, beside the mark and the dots.
+/// What the song's light passes behind on the closed notch `r`, from its corner: the cover, or the cat.
+fn behind(s: &Surface, r: Rect, f: &Facts) -> [f32; 4] {
+    if f.face == Face::Cat { [10.0, r.h / 2.0 - 12.0, 24.0, 24.0] } else { [s.snap(10.0), r.h / 2.0 - 10.0, 20.0, 20.0] }
+}
 fn between(r: Rect, f: &Facts) -> Rect {
     let (left, right) = (if f.mic_off { 24.0 } else { 0.0 }, if f.sys.used.iter().any(|u| !u.is_empty()) { 22.0 } else { 0.0 });
     Rect { x: r.x + left, w: r.w - left - right, ..r }
@@ -1388,7 +1447,7 @@ fn about(x: f32, y: f32, sx: f32, sy: f32) -> Matrix3x2 {
 
 impl Scene {
     pub fn new() -> Scene {
-        Scene { crests: Default::default(), apps: Default::default(), glass: None, glass_bmp: None, art: Art::default(), card: None, art_bmp: [None, None], pic: None, strip: None, aside: None }
+        Scene { fx: None, fx_bmp: None, plate: None, crests: Default::default(), apps: Default::default(), glass: None, glass_bmp: None, art: Art::default(), card: None, art_bmp: [None, None], pic: None, strip: None, aside: None }
     }
     /// What belongs to a surface that is gone is made again.
     pub fn renew(&mut self) {
@@ -1472,6 +1531,7 @@ impl Scene {
         self.aside = None;
         if closed {
             self.glass_bmp = None;
+            (self.fx, self.fx_bmp) = (None, None);
         }
         self.art_bmp[1] = None;
     }
@@ -1491,6 +1551,52 @@ impl Scene {
             return fr.rect();
         }
         if fr.open == Layer::IN { Rect::new(r.x + 16.0, 85.0, 129.0, 129.0) } else { Rect::new(r.x + r.w - 70.0, 4.0, 60.0, 22.0) }
+    }
+
+    /// Where the effect's picture starts: it hangs in the middle of the island, or from the screen's edge.
+    pub fn fx_at(s: &Surface, fr: &Frame) -> (f32, f32) {
+        let r = fr.rect();
+        let x = match fr.pose {
+            Pose::Left => r.x,
+            Pose::Right => r.x + r.w - OPEN.0,
+            _ => r.x + (r.w - OPEN.0) / 2.0,
+        };
+        (s.snap(x), r.y)
+    }
+    /// The effect at this moment, made when there is none; false when nothing changed.
+    pub fn stage(&mut self, kind: fx::Kind, k: f32, pose: Pose, n: fx::Now) -> bool {
+        if !self.fx.as_ref().is_some_and(|f| f.is(kind, k)) {
+            let b = pose.body(Rect::new(0.0, 0.0, OPEN.0, OPEN.1));
+            self.fx = Some(Fx::new(kind, k, [b.x, b.y, b.w, b.h]));
+        }
+        let new = self.fx.as_mut().unwrap().draw(n);
+        if new {
+            self.fx_bmp = None;
+        }
+        new
+    }
+
+    /// The picture taken apart: what lies over the effect, from the picture over white and over black.
+    /// From then on only the effect is drawn, and laid under it. None when it doesn't fit in the window.
+    pub fn lift(&mut self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: &Touch) -> Result<Option<Over>> {
+        let Some((w, h)) = self.fx.as_ref().map(|f| (f.w as i32, f.h as i32)) else { return Ok(None) };
+        let ((ax, ay), at) = (Self::fx_at(s, fr), s.at.get());
+        let (x, y) = (at.0 + (ax * s.k).round() as i32, at.1 + (ay * s.k).round() as i32);
+        let rc = RECT { left: x, top: y, right: (x + w).min(s.w), bottom: (y + h).min(s.h) };
+        if x < 0 || y < 0 || rc.right <= x || rc.bottom <= y {
+            return Ok(None);
+        }
+        let mut take = |c: f32| {
+            self.plate = Some(Rgba(c, c, c, 1.0));
+            let done = self.draw(kit, s, fr, f, t);
+            self.plate = None;
+            done.map(|_| Over::rows(s, rc).flat_map(|r| s.pixels()[r].to_vec()).collect::<Vec<u8>>())
+        };
+        let (white, over) = (take(255.0)?, take(0.0)?);
+        let through = white.chunks_exact(4).zip(over.chunks_exact(4)).map(|(w, b)| w[1].saturating_sub(b[1])).collect();
+        let over = Over { at: rc, over, through };
+        over.lay(s, self.fx.as_ref().unwrap());
+        Ok(Some(over))
     }
 
     /// The picture, or only what is in the box only of it.
@@ -1513,7 +1619,7 @@ impl Scene {
         }
         if fr.pose == Pose::Low && !fr.is_line && look.is_some_and(|t| t.ears) {
             for x in [sr.x + sr.w * 0.16, sr.x + sr.w * 0.84 - 16.0] {
-                s.icon(kit, &["M0 24 12 0 24 24Z"], Rect::new(x, sr.y - 9.0, 16.0, 11.0), None, Rgba(43.0, 43.0, 51.0, 1.0))?;
+                s.icon(kit, &["M0 24 12 0 24 24Z"], Rect::new(x, sr.y - 9.0, 16.0, 11.0), None, if theme::black_closed() { Rgba(0.0, 0.0, 0.0, 1.0).mix(Rgba(43.0, 43.0, 51.0, 1.0), fr.tint.clamp(0.0, 1.0)) } else { Rgba(43.0, 43.0, 51.0, 1.0) })?;
             }
         }
         if fr.is_line {
@@ -1534,8 +1640,9 @@ impl Scene {
             if layer.opacity <= 0.0 {
                 continue;
             }
+            let black = which < 3 && theme::black_closed();
             if layer == Layer::IN {
-                self.layer(kit, s, which, r, fr, f, t)?;
+                theme::on_black(black, || self.layer(kit, s, which, r, fr, f, t))?;
                 continue;
             }
             // on its way: drawn aside, blurred, then faded and scaled about the island's middle
@@ -1548,7 +1655,7 @@ impl Scene {
                 None => Surface::new(kit, s.w, s.h, s.k)?,
             };
             aside.begin();
-            self.layer(kit, &aside, which, r, fr, f, t)?;
+            theme::on_black(black, || self.layer(kit, &aside, which, r, fr, f, t))?;
             aside.end()?;
             let (w, h) = (w.min(s.w) as usize, h.min(s.h) as usize);
             let row = s.w as usize * 4;
@@ -1638,6 +1745,10 @@ impl Scene {
             s.ring(kit, shape.inset(-spread), fr.r + spread, shape, fr.r, black(to(0.35, 0.4) * t.min(1.0)))?;
             s.shadow(kit, r, fr.r, top, Shadow { y: to(8.0, 24.0) * t, blur: to(14.0, 60.0) * t, spread: to(-6.0, -12.0) * t, color: black(to(0.45, 0.6) * t.min(1.0)) })?;
         }
+        // a moving theme shines around it
+        if let Some(c) = theme::now().filter(|n| n.live.is_some() && t > 0.0).map(|n| n.glow) {
+            s.shadow(kit, r, fr.r, top, Shadow { y: 3.0, blur: 26.0, spread: 1.0, color: c.alpha(0.55 * t.min(1.0)) })?;
+        }
         s.shadow(kit, r, fr.r, top, Shadow { y: m(6.0, to(1.0, 2.0)), blur: m(18.0, to(3.0, 4.0)), spread: m(-6.0, 0.0), color: black(m(0.45, to(0.18, 0.2))) })
     }
 
@@ -1649,6 +1760,23 @@ impl Scene {
         let shut = TINT_CLOSED.mix(Rgba(11.0, 14.0, 22.0, 0.55), smoke);
         let shut = hue.map_or(shut, |(c, much)| shut.mix(c, much));
         let tint = shut.mix(TINT_OPEN.mix(TINT_CARD, fr.carded), fr.tint.clamp(0.0, 1.0));
+        let opened = fr.tint.clamp(0.0, 1.0);
+        let live = look.as_ref().is_some_and(|t| t.live.is_some()) && self.fx.is_some();
+        if let Some(c) = self.plate.filter(|_| live) {
+            return s.fill(shape, fr.r, c);
+        }
+        if live {
+            let fx = self.fx.as_ref().unwrap();
+            if self.fx_bmp.is_none() {
+                self.fx_bmp = Some(s.bitmap_of(&fx.px, fx.w, fx.h)?);
+            }
+            let (x, y) = Self::fx_at(s, fr);
+            s.image_in(self.fx_bmp.as_ref().unwrap(), Rect::new(x, y, fx.w as f32 / s.k, fx.h as f32 / s.k), shape, fr.r)?;
+            if theme::black_closed() {
+                theme::on_black(true, || s.fill(shape, fr.r, black(1.0 - opened)))?;
+            }
+            return Ok(());
+        }
         if let Some(t) = look.as_ref().filter(|t| fr.solid || !t.glass) {
             t.surface(s, shape, fr.r, r)?;
         } else if fr.solid {
@@ -1666,6 +1794,11 @@ impl Scene {
             Some(t) if t.glass && !fr.solid => s.fill(shape, fr.r, t.tint[0].mix(t.tint[1], fr.tint.clamp(0.0, 1.0)))?,
             _ => {}
         }
+        let dark = theme::black_closed().then(|| black(1.0 - opened));
+        let warn = matches!(fr.look, Look::Alert | Look::Lost);
+        if let Some(c) = dark.filter(|_| warn) {
+            theme::on_black(true, || s.fill(shape, fr.r, c))?;
+        }
         if fr.glow > 0.0 {
             let light = |at: (f32, f32), size: (f32, f32), c: Rgba, end: f32| s.radial(shape, fr.r, (r.x + r.w * at.0, r.y + r.h * at.1), (r.w * size.0, r.h * size.1), &[(0.0, c), (end, c.alpha(0.0))], fr.glow);
             // the first in the page's list is on top
@@ -1681,11 +1814,17 @@ impl Scene {
             }
         }
         if let Some(t) = &look {
+            if dark.is_some() && opened <= 0.0 && warn {
+                return Ok(());
+            }
             t.deco(s, shape, fr.r, r)?;
             if !t.light && !t.mono {
                 s.linear(shape, fr.r, r, 180.0, &[(0.0, white(0.06)), (0.45, white(0.0))])?;
             }
-            return self.edge(kit, s, r, shape, fr, t.line_w, t.line, None);
+            if let Some(c) = dark.filter(|_| !warn) {
+                theme::on_black(true, || s.fill(shape, fr.r, c))?;
+            }
+            return self.edge(kit, s, r, shape, fr, t.line_w, if dark.is_some() { t.line.alpha(opened) } else { t.line }, None);
         }
         let (a, end) = if matches!(fr.look, Look::Open | Look::Card) { (0.16, 0.38) } else { (0.06, 0.45) };
         s.linear(shape, fr.r, r, 180.0, &[(0.0, white(a)), (end, white(0.0))])?;
@@ -1778,6 +1917,22 @@ impl Scene {
                 closed::line_over(s, r, f.beat, t);
             }
             return closed::line_box(r);
+        }
+        if fr.compact == Layer::IN && !fr.pose.side() && f.face.has_room() {
+            if f.played == Played::Cover {
+                return Rect::new(r.x, r.y, 0.0, 0.0);
+            }
+            if f.played == Played::Full {
+                let r = between(r, f);
+                if let Some(t) = t {
+                    let (x, y) = ((r.x * s.k).round() as i32 + s.at.get().0, (r.y * s.k).round() as i32 + s.at.get().1);
+                    let (w, h) = (((r.w * s.k).round() as i32).min(s.w - x), ((r.h * s.k).round() as i32).min(s.h - y));
+                    if x >= 0 && y >= 0 && w > 0 && h > 0 {
+                        fx::flow(&mut s.pixels_mut()[((y * s.w + x) * 4) as usize..], (w as usize, h as usize, s.w as usize * 4), s.k, behind(s, r, f), f.beat, t, theme::flow_colors());
+                    }
+                }
+                return r;
+            }
         }
         let n = if fr.pose.side() && fr.open != Layer::IN && fr.peek != Layer::IN { 4 } else { 5 };
         let ((x, y), size) = if n == 4 { (side_eq(r), SMALL) } else if fr.open == Layer::IN { (Places::new(kit, r, f, &fr.tabs).eq, BIG) } else if fr.peek == Layer::IN { ((r.x + r.w - 49.0, 29.0), BIG) } else { let r = between(r, f); ((r.x + r.w - 14.0 - 20.5, r.y + r.h / 2.0 - 6.5), SMALL) };
@@ -1901,6 +2056,24 @@ impl Scene {
             let [_, small, ..] = self.arts(s, fr.compact != Layer::IN)?;
             s.ring(kit, a.inset(-0.5), 6.5, a, 6.0, white(0.15))?;
             s.image_rounded(&small, a, 6.0)?;
+        }
+        if f.face.has_room() && f.played != Played::Small {
+            if f.played == Played::Cover {
+                let w = kit.measure(&f.time, TIME);
+                return s.text(kit, &f.time, TIME, r.x + r.w - 14.0 - w, r.y + (r.h - kit.line(TIME)) / 2.0, 0.0, 1000.0, false, WHITE);
+            }
+            // on its way in or out: the same light as a picture
+            if let Some(t) = fr.wave {
+                let (w, h) = ((r.w * s.k).round() as usize, (r.h * s.k).round() as usize);
+                let mut px = [0, 0, 0, 255].repeat(w * h);
+                fx::flow(&mut px, (w, h, w * 4), s.k, behind(s, r, f), f.beat, t, theme::flow_colors());
+                for p in px.chunks_exact_mut(4) {
+                    p[3] = p[0].max(p[1]).max(p[2]);
+                }
+                let b = s.bitmap(&Pixels { w, h, px })?;
+                s.image(&b, Rect::new(r.x, r.y, w as f32 / s.k, h as f32 / s.k), 1.0);
+            }
+            return Ok(());
         }
         match (fr.wave, f.playing) {
             (None, true) => Ok(()),
@@ -2227,7 +2400,13 @@ impl Scene {
         let p = Places::new(kit, r, f, &fr.tabs);
         // the top row
         let seg = s.snap_rect(p.seg);
-        s.fill(seg, 14.0, black(0.22))?;
+        // over a moving effect the boxes are darker, so what is on them is read at once
+        let live = theme::now().filter(|t| t.live.is_some());
+        s.fill(seg, 14.0, black(if live.is_some() { 0.62 } else { 0.22 }))?;
+        if live.is_some() {
+            let x = if f.temp.is_some() { p.temp.unwrap_or(p.clock) } else { p.clock } - 11.0;
+            s.fill(s.snap_rect(Rect::new(x, 14.0, p.gear.x + p.gear.w + 3.0 - x, 28.0)), 14.0, black(0.5))?;
+        }
         s.ring(kit, seg, 14.0, seg.inset(0.5), 13.5, white(0.08))?;
         // it slides (a transform), so it is not on whole pixels itself
         let th = s.snap_rect(Rect::new(p.seg.x, 13.0, fr.thumb.1, 30.0));
@@ -2352,7 +2531,12 @@ impl Scene {
             let h = t.hover[target.index()];
             s.transform(&about(x, y, k, k));
             let box_ = s.snap_rect(b);
-            if i == 1 {
+            let live = theme::now().filter(|t| t.live.is_some());
+            if let Some(v) = live.as_ref().filter(|_| i == 1) {
+                s.shadow(kit, box_, 22.0, false, Shadow { y: 0.0, blur: 16.0, spread: 1.0, color: v.glow.alpha(0.7) })?;
+                s.fill(box_, 22.0, v.play[0].mix(WHITE, 0.25 * h))?;
+                s.icon(kit, if f.playing { PAUSE } else { PLAY }, b.inset(11.0), None, v.play[1])?;
+            } else if i == 1 {
                 s.shadow(kit, box_, 22.0, false, Shadow { y: 4.0, blur: 14.0, spread: 0.0, color: black(0.25) })?;
                 // :hover keeps style.css's own rule (a fainter white fill) over the mint
                 s.fill(box_, 22.0, MINT.mix(white(0.20), h))?;
@@ -2361,6 +2545,9 @@ impl Scene {
                 s.pop();
                 s.icon(kit, if f.playing { PAUSE } else { PLAY }, b.inset(11.0), None, PLAY_INK)?;
             } else {
+                if live.is_some() {
+                    s.fill(box_, 18.0, black(0.55))?;
+                }
                 s.fill(box_, 18.0, FILL_1.alpha(h))?;
                 s.icon(kit, if i == 0 { PREV } else { NEXT }, b.inset(8.0), None, WHITE)?;
             }

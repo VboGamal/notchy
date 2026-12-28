@@ -131,3 +131,16 @@ body.tabbed .side-foot { margin: 10px 4px 0; }
    After 1.5 s it shows anyway, should the script ever fail */
 body:not(.tabbed) { visibility: hidden; animation: untabbed 0s 1.5s forwards; }
 @keyframes untabbed { to { visibility: visible; } }
+/* Notchy: the moving themes show the island as it is when open */
+.th-card[data-theme="electric"] .th-pill,
+.th-card[data-theme="chrome"] .th-pill,
+.th-card[data-theme="blackhole"] .th-pill,
+.th-card[data-theme="neon"] .th-pill,
+.th-card[data-theme="flares"] .th-pill,
+.th-card[data-theme="balls"] .th-pill { display: none; }
+.th-card[data-theme="electric"] .th-stage { background: url(moving/electric.jpg) center top / cover; }
+.th-card[data-theme="chrome"] .th-stage { background: url(moving/chrome.jpg) center top / cover; }
+.th-card[data-theme="blackhole"] .th-stage { background: url(moving/blackhole.jpg) center top / cover; }
+.th-card[data-theme="neon"] .th-stage { background: url(moving/neon.jpg) center top / cover; }
+.th-card[data-theme="flares"] .th-stage { background: url(moving/flares.jpg) center top / cover; }
+.th-card[data-theme="balls"] .th-stage { background: url(moving/balls.jpg) center top / cover; }

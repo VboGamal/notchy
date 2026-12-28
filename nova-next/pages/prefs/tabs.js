@@ -55,7 +55,7 @@
       group('Start over', '', [row('#reset-all')]),
     ]],
   ];
-  const looks = group('Closed notch', 'What you see most of the day', [row('#closed-look')]);
+  const looks = group('Closed notch', 'What you see most of the day', [row('#closed-look'), row('#closed-song'), f('closedTheme')]);
   const themes = $('#themes').closest('.group');
   const h = document.createElement('h2');
   h.textContent = 'Theme';

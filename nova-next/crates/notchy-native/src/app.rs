@@ -21,7 +21,7 @@ use windows::{
     },
 };
 
-use crate::{ai, call, closed::Face, game, inbox, theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, matches::{self, Matches}, mini, motion::*, paint::*, phone, prayer, prayer::Prayer, record::{self, Take}, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
+use crate::{ai, call, closed::Face, fx, game, inbox, theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, matches::{self, Matches}, mini, motion::*, paint::*, phone, prayer, prayer::Prayer, record::{self, Take}, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
 
 mod alerts;
 mod from_phone;
@@ -101,6 +101,10 @@ const SEND_EVERY: Duration = Duration::from_millis(60);
 const LOOK_EVERY: Duration = Duration::from_secs(3);
 const BRIGHT_EVERY: Duration = Duration::from_millis(150);
 /// the bars on their way are drawn at most this often
+/// A moving theme's pictures: thirty a second, twenty on battery, and how long it plays for its opening.
+const FX_EVERY: Duration = Duration::from_millis(33);
+const FX_SPARING: Duration = Duration::from_millis(50);
+const FX_ENTRY: f32 = 2.5;
 const BARS_EVERY: Duration = Duration::from_millis(33);
 const HOT: f32 = 85.0; // °C
 const BLINK: Duration = Duration::from_millis(530);
@@ -575,6 +579,10 @@ struct App {
     boost_until: Option<Instant>,
     /// the still picture under the wave, and where the wave is (device pixels)
     under: Option<(RECT, Vec<u8>)>,
+    /// a moving theme: its clock, how old this opening is, how fast it runs, the beat it hears, when
+    /// it was drawn, and what lies over it
+    fx: Moving,
+    over_fx: Option<Over>,
     drawn_bar: (u32, i32),
     drawn_at: Instant,
     /// how far the last picture reached
@@ -583,6 +591,14 @@ struct App {
     layout: HKL,
     /// how many times in a row something went wrong
     failed: u32,
+}
+
+struct Moving {
+    t: f32,
+    age: f32,
+    rate: f32,
+    beat: fx::Beat,
+    at: Instant,
 }
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -801,12 +817,13 @@ pub fn run(trial: Trial) -> Result<()> {
         let place = Place::load(&own_folder(&trial));
         let features = Features::load(Store::new(own_folder(&trial)));
         theme::set(features.get()["theme"].as_str().unwrap_or("liquid"));
+        theme::wear_closed(features.bool("closedTheme"));
         let kit = Kit::new(place.k)?;
         let s = Surface::new(&kit, place.size().0, place.size().1, place.k)?;
         let now = Instant::now();
         let dir = own_folder(&trial);
         prayer::H24.store(features.bool("clock24"), std::sync::atomic::Ordering::Relaxed);
-        let facts = Facts { face: Face::parse(features.get()["closedLook"].as_str().unwrap_or("")), time: clock(), temp: temperature(&dir), alerts: features.bool("prayerAlerts"), inbox: listed(&features).then(Default::default), ..Default::default() };
+        let facts = Facts { face: Face::parse(features.get()["closedLook"].as_str().unwrap_or("")), played: Played::parse(features.get()["closedSong"].as_str().unwrap_or("")), time: clock(), temp: temperature(&dir), alerts: features.bool("prayerAlerts"), inbox: listed(&features).then(Default::default), ..Default::default() };
         let mut known = Matches::default();
         known.follow(matches::Follow::load(&Store::new(dir.clone())));
         // a new version is looked for a minute after start
@@ -820,7 +837,7 @@ pub fn run(trial: Trial) -> Result<()> {
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
-            start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), layout: HKL::default(), failed: 0,
+            start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, fx: Moving { t: 3.0, age: 0.0, rate: 0.0, beat: fx::Beat::default(), at: now }, over_fx: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), layout: HKL::default(), failed: 0,
         };
         app.m.side = app.place.pose.side();
         app.show_side();
@@ -1059,6 +1076,8 @@ impl App {
         self.dots.store(self.features.bool("privacyDots"), std::sync::atomic::Ordering::Relaxed);
         self.facts.alerts = self.features.bool("prayerAlerts");
         theme::set(self.features.get()["theme"].as_str().unwrap_or("liquid"));
+        theme::wear_closed(self.features.bool("closedTheme"));
+        self.facts.played = Played::parse(self.features.get()["closedSong"].as_str().unwrap_or(""));
         self.facts.face = Face::parse(self.features.get()["closedLook"].as_str().unwrap_or(""));
         self.dirty = true;
         // its font is the kit's, and what was made with the old kit goes with it
@@ -1982,7 +2001,7 @@ impl App {
                         self.front_glass = g;
                         self.fade = 0;
                         self.scene.set_glass(Some(self.front_glass.clone()));
-                        self.dirty |= self.mode >= Mode::Peek || theme::now().is_some();
+                        self.dirty |= self.mode >= Mode::Peek || (theme::now().is_some() && !theme::black_closed());
                     } else {
                         self.next_glass = g;
                         // the page's ten steps at 240 Hz are 42 ms: as long in three
@@ -2233,8 +2252,12 @@ impl App {
         // the glass is taken as the cursor arrives, so it is ready when the island opens
         // (closed, only another theme lets it through: less often)
         let seen = self.mode >= Mode::Peek || self.inside.is_some();
-        if (seen || (theme::now().is_some() && !self.is_line())) && !self.solid() && !self.glass_asked && self.glass_at.is_none_or(|t| now - t >= if seen { GLASS_EVERY } else { 3 * GLASS_EVERY }) {
+        if (seen || (theme::now().is_some() && !theme::black_closed() && !self.is_line())) && !self.solid() && !self.glass_asked && self.glass_at.is_none_or(|t| now - t >= if seen { GLASS_EVERY } else { 3 * GLASS_EVERY }) {
             self.ask_glass(now);
+        }
+        // a moving theme's first picture is ready too
+        if seen && self.scene.fx.is_none() {
+            self.stage(now);
         }
     }
 
@@ -3178,6 +3201,43 @@ impl App {
         self.glass_at = Some(now);
     }
 
+    // ---- a moving theme ----
+    /// Its effect as it is now, in the scene; true when that is a new picture.
+    fn stage(&mut self, now: Instant) -> bool {
+        let Some(kind) = theme::now().and_then(|t| t.live) else {
+            self.over_fx = None;
+            (self.scene.fx, self.scene.fx_bmp) = (None, None);
+            return false;
+        };
+        if self.scene.fx.is_none() {
+            (self.fx.age, self.fx.rate, self.fx.at) = (0.0, 1.0, now);
+        }
+        let open = self.mode == Mode::Open || self.mode < Mode::Peek;
+        let n = fx::Now { t: self.fx.t, hit: self.fx.beat.hit, loud: self.fx.beat.loud, age: self.fx.age, media: open && self.facts.tab == 0 && self.song.has, open };
+        self.scene.stage(kind, self.place.k, self.spot().pose, n)
+    }
+    /// It moves: the island is open, and a song plays or it has just opened.
+    fn fx_runs(&self) -> bool {
+        self.mode == Mode::Open && (self.song.playing || self.fx.age < FX_ENTRY || self.fx.rate > 0.02) && theme::now().is_some_and(|t| t.live.is_some())
+    }
+    fn fx_step(&self) -> Duration {
+        if self.facts.sys.bat.is_some_and(|b| !b.1) { FX_SPARING } else { FX_EVERY }
+    }
+    /// Its clock goes on, by the song, once a step.
+    fn fx_goes(&mut self, now: Instant) -> bool {
+        if !self.fx_runs() || now - self.fx.at < self.fx_step() {
+            return false;
+        }
+        let dt = (now - self.fx.at).as_secs_f32().min(0.1);
+        self.fx.at = now;
+        self.fx.beat.hear(if self.song.playing { nova_sys::audio::peak().unwrap_or(0.0) } else { 0.0 }, dt);
+        let to = if self.song.playing || self.fx.age < 1.2 { 1.0 } else { 0.0 };
+        self.fx.rate += (to - self.fx.rate) * (1.0 - (-dt / 0.35).exp());
+        self.fx.t = (self.fx.t + dt * self.fx.rate) % 36000.0;
+        self.fx.age += dt;
+        self.stage(now)
+    }
+
     // ---- drawing ----
     /// Draws what is due.
     fn step(&mut self, now: Instant) -> Result<Due> {
@@ -3240,20 +3300,22 @@ impl App {
             _ => false,
         };
         let meters = self.mode == Mode::Open && self.facts.tab == 4;
+        // a moving theme goes on under all of it
+        let live = self.fx_runs();
         if meters && !moving && self.shown && !self.dirty && bar != self.drawn_bar && self.under.is_some() {
             self.draw_wave(now);
             self.drawn_bar = bar;
             return Ok(Due::Later);
         }
         if !moving && self.shown && !self.dirty && bar == self.drawn_bar {
-            if wave && now - self.drawn_at >= self.wave_step() {
+            if (wave || live) && now - self.drawn_at >= self.wave_step() {
                 self.draw_wave(now);
             }
             // the bars moved less than a pixel: look again after the same wait, not at once
             if self.gliding(now) && now - self.drawn_at >= BARS_EVERY {
                 self.drawn_at = now;
             }
-            return Ok(if wave { Due::Wave } else { Due::Later });
+            return Ok(if wave || live { Due::Wave } else { Due::Later });
         }
         if self.fade > 0 {
             let last = self.fade == 1;
@@ -3276,14 +3338,28 @@ impl App {
         let fr = Frame { cx: WIN_W / 2.0 + shaken + self.m.pull.get(now), left: if moving || !wave { self.time_left() } else { None }, ..self.frame(now, if moving { Some(self.clock(now)) } else { None }) };
         let t = Touch { hover: self.m.hover.map(|a| a.get(now)), press: self.m.press.map(|a| a.get(now)) };
         // a second of the timer in a still picture: only its own box, in the picture and on the screen
-        let still = !moving && self.shown && !self.dirty && !wave && !meters && (self.timer.active() || (self.mode == Mode::Compact && self.facts.ai_shown().is_some())) && self.facts.rec.is_none() && self.facts.face != Face::Ring;
+        let still = !moving && self.over_fx.is_none() && self.shown && !self.dirty && !wave && !meters && (self.timer.active() || (self.mode == Mode::Compact && self.facts.ai_shown().is_some())) && self.facts.rec.is_none() && self.facts.face != Face::Ring;
         let only = still.then(|| self.scene.timer_box(&fr, &self.facts));
         // the wheel's volume, for a moment where the clock is
         let clock = self.vol_shown.map(|_| {
             let vol = if self.facts.muted { "Muted".into() } else { format!("{:.0}%", self.facts.vol * 100.0) };
             (std::mem::replace(&mut self.facts.time, vol), self.facts.temp.replace("Volume".into()))
         });
-        let drawn = self.scene.draw_in(&self.kit, &self.s, &fr, &self.facts, &t, only);
+        // (while the island grows its effect stands still: nothing more to draw then)
+        if self.mode >= Mode::Peek || moving {
+            if fr.open == Layer::IN && fr.w == OPEN.0 && fr.h == OPEN.1 {
+                self.fx_goes(now);
+            }
+            if self.mode >= Mode::Peek {
+                self.stage(now);
+            }
+        }
+        if self.facts.face != Face::Sound && self.mode == Mode::Compact && self.facts.played == Played::Full {
+            self.facts.beat = self.hear_closed();
+        }
+        self.over_fx = None;
+        let drawn = if !moving && only.is_none() && self.mode == Mode::Open && self.scene.fx.is_some() { self.scene.lift(&self.kit, &self.s, &fr, &self.facts, &t) } else { Ok(None) };
+        let drawn = drawn.and_then(|over| if over.is_some() { self.over_fx = over; Ok(()) } else { self.scene.draw_in(&self.kit, &self.s, &fr, &self.facts, &t, only) });
         if let Some(c) = clock {
             (self.facts.time, self.facts.temp) = c;
         }
@@ -3297,7 +3373,10 @@ impl App {
         }
         self.under = None;
         if !moving {
-            self.scene.settle(self.mode < Mode::Peek);
+            self.scene.settle(self.mode < Mode::Peek && self.inside.is_none());
+            if self.over_fx.is_some() {
+                self.scene.fx_bmp = None;
+            }
             // one that is only covered, by an alert or the island opened over it, comes back with its words
             if self.card.is_none() {
                 self.scene.set_card(None);
@@ -3331,7 +3410,7 @@ impl App {
             }
         }
         self.film(now, t_draw.as_secs_f32() * 1000.0, moving)?;
-        Ok(if moving { Due::Now } else if wave { Due::Wave } else { Due::Later })
+        Ok(if moving { Due::Now } else if wave || live { Due::Wave } else { Due::Later })
     }
 
     /// A trial's frame: its times, and its picture where asked.
@@ -3424,10 +3503,39 @@ impl App {
     /// Only the wave moves: its little box is put back and drawn again.
     /// The sound line moves half as often as the wave: it is wider.
     fn wave_step(&self) -> Duration {
+        if self.over_fx.is_some() {
+            return self.fx_step();
+        }
+        if self.mode == Mode::Compact && self.facts.played == Played::Full && self.facts.face.has_room() && !self.m.side {
+            return WAVE_STEP * 2;
+        }
         if self.facts.face == Face::Sound && self.mode == Mode::Compact { WAVE_STEP * 2 } else { WAVE_STEP }
     }
 
+    /// How loud the song is on the closed notch: up at once, down softly.
+    fn hear_closed(&mut self) -> f32 {
+        let dt = self.fx.at.elapsed().as_secs_f32().min(0.1);
+        self.fx.at = Instant::now();
+        self.fx.beat.hear(nova_sys::audio::peak().unwrap_or(0.0), dt);
+        (0.75 * self.fx.beat.loud + 0.45 * self.fx.beat.hit).min(1.0)
+    }
+
     fn draw_wave(&mut self, now: Instant) {
+        if self.over_fx.is_some() {
+            self.fx_goes(now);
+            if let Some((over, fx)) = self.over_fx.as_ref().zip(self.scene.fx.as_ref()) {
+                over.lay(&self.s, fx);
+            }
+            if (self.facts.tab == 0 && self.song.playing) || self.facts.tab == 4 {
+                self.tick(now, &self.frame(now, None));
+            }
+            self.put(self.over_fx.as_ref().map(|o| o.at));
+            self.drawn_at = now;
+            return;
+        }
+        if self.mode == Mode::Compact && self.facts.played == Played::Full && self.facts.face.has_room() && !self.m.side {
+            self.facts.beat = self.hear_closed();
+        }
         if self.facts.face == Face::Sound && self.mode == Mode::Compact {
             self.facts.beat = nova_sys::audio::peak().unwrap_or(0.0);
         }

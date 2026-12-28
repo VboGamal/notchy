@@ -18,6 +18,10 @@ pub enum Face {
 }
 
 impl Face {
+    /// Its song has the whole notch to itself: nothing of the look's own stands in the way.
+    pub fn has_room(self) -> bool {
+        !matches!(self, Face::Eyes | Face::Sound | Face::Black)
+    }
     pub fn parse(s: &str) -> Face {
         match s {
             "eyes" => Face::Eyes,

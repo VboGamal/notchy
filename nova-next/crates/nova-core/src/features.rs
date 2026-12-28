@@ -57,6 +57,8 @@ pub fn defaults() -> Map<String, Value> {
         ("news", json!(true)),         // plugins, updates and news from the Nova team (news.json on GitHub)
         ("theme", json!("liquid")),    // the island's look (themes.css; my version: Liquid)
         ("closedLook", json!("classic")), // Notchy: the look of the closed notch
+        ("closedTheme", json!(false)), // Notchy: the closed notch wears the theme too (off: black under all of them)
+        ("closedSong", json!("full")), // Notchy: a song on the closed notch
         ("autoLocation", json!(true)), // Notchy: find the city from the internet address
         ("prefsLang", json!("en")),    // the Settings window in English or Arabic (1.8: "en" | "ar")
         ("clock24", json!(false)),     // times in 24 hours on the island and the widgets (1.8; off: 12 hours)
@@ -131,9 +133,13 @@ fn range(key: &str) -> Option<(f64, f64)> {
 /// Settings that are one of a fixed list.
 /// The closed notch's looks (notchy-native closed.rs).
 pub const CLOSED_LOOKS: &[&str] = &["classic", "eyes", "black", "ring", "cat", "sound", "match", "smoke", "colour"];
-pub const THEMES: &[&str] = &["liquid", "original", "bakka", "outline", "midnight", "forest", "snow", "cat", "galaxy", "aurora", "ocean", "nody", "lava", "retro", "madar"];
+pub const THEMES: &[&str] = &["liquid", "original", "bakka", "outline", "midnight", "forest", "snow", "cat", "galaxy", "aurora", "ocean", "nody", "lava", "retro", "madar", "electric", "chrome", "blackhole", "neon", "flares", "balls"];
 /// Themes without glass: no screen capture behind them.
-pub const SOLID_THEMES: &[&str] = &["bakka", "midnight", "forest", "cat", "galaxy", "aurora", "ocean", "nody", "lava", "retro", "madar"];
+pub const SOLID_THEMES: &[&str] = &["bakka", "midnight", "forest", "cat", "galaxy", "aurora", "ocean", "nody", "lava", "retro", "madar", "electric", "chrome", "blackhole", "neon", "flares", "balls"];
+/// Themes that move with the song (notchy-native fx.rs).
+pub const LIVE_THEMES: &[&str] = &["electric", "chrome", "blackhole", "neon", "flares", "balls"];
+/// A song on the closed notch: over all of it, a small wave at its end, or only its cover.
+pub const CLOSED_SONGS: &[&str] = &["full", "small", "none"];
 
 /// Keeps only known keys with values of the right type (numbers rounded and clamped to their range).
 pub fn pick(obj: &Value, defaults: &Map<String, Value>) -> Map<String, Value> {
@@ -150,6 +156,10 @@ pub fn pick(obj: &Value, defaults: &Map<String, Value>) -> Map<String, Value> {
             }
         } else if k == "closedLook" {
             if v.as_str().is_some_and(|s| CLOSED_LOOKS.contains(&s)) {
+                out.insert(k.clone(), v.clone());
+            }
+        } else if k == "closedSong" {
+            if v.as_str().is_some_and(|s| CLOSED_SONGS.contains(&s)) {
                 out.insert(k.clone(), v.clone());
             }
         } else if k == "prefsLang" {
