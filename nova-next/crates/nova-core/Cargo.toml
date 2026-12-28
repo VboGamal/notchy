@@ -10,4 +10,4 @@ serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 
 [dependencies.windows]
 version = "0.62"
-features = ["Win32_Networking_WinHttp"]
+features = ["Win32_Foundation", "Win32_Networking_WinHttp"]

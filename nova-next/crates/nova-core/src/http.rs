@@ -1,8 +1,8 @@
-//! HTTP through Windows' own WinHTTP (nothing bundled). Like Node's fetch in 1.7: no system proxy,
-//! a timeout per request, redirects followed. Blocking: call it from a worker thread.
+//! HTTP through Windows' own WinHTTP (nothing bundled): the proxy set in Windows' settings where there
+//! is one, a timeout per request, redirects followed. Blocking: call it from a worker thread.
 use windows::{
-    core::{HSTRING, PCWSTR},
-    Win32::Networking::WinHttp::*,
+    core::{HSTRING, PCWSTR, PWSTR},
+    Win32::{Foundation::{GlobalFree, HGLOBAL}, Networking::WinHttp::*},
 };
 
 pub struct Response {
@@ -29,6 +29,59 @@ impl Drop for Handle {
             }
         }
     }
+}
+
+/// The proxy the user set in Windows (a company's network, some VPN programs): the only way out there.
+enum Proxy {
+    None,
+    /// its address, and the addresses that go without it
+    Named(String, String),
+    /// a script says which: Windows runs it
+    Script,
+}
+
+fn proxy() -> Proxy {
+    let mut c = WINHTTP_CURRENT_USER_IE_PROXY_CONFIG::default();
+    let take = |p: PWSTR| unsafe {
+        if p.is_null() {
+            return String::new();
+        }
+        let s = p.to_string().unwrap_or_default();
+        let _ = GlobalFree(Some(HGLOBAL(p.0 as _)));
+        s
+    };
+    if unsafe { WinHttpGetIEProxyConfigForCurrentUser(&mut c) }.is_err() {
+        return Proxy::None;
+    }
+    pick(take(c.lpszAutoConfigUrl), take(c.lpszProxy), take(c.lpszProxyBypass))
+}
+
+/// "Detect settings automatically" alone, which is on everywhere, counts as none: looking for a proxy
+/// that isn't there takes seconds.
+fn pick(script: String, name: String, not_for: String) -> Proxy {
+    if !script.is_empty() {
+        Proxy::Script
+    } else if !name.is_empty() {
+        Proxy::Named(name, not_for)
+    } else {
+        Proxy::None
+    }
+}
+
+fn open(host: &str) -> Handle {
+    let open = |how, name: PCWSTR, not_for: PCWSTR| Handle(unsafe { WinHttpOpen(&HSTRING::from("Notchy"), how, name, not_for, 0) });
+    let direct = || open(WINHTTP_ACCESS_TYPE_NO_PROXY, PCWSTR::null(), PCWSTR::null());
+    // this computer itself is never behind one
+    let s = match if host == "127.0.0.1" || host == "localhost" { Proxy::None } else { proxy() } {
+        Proxy::None => return direct(),
+        Proxy::Script => open(WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null()),
+        Proxy::Named(name, not_for) => {
+            let (name, not_for) = (HSTRING::from(name), HSTRING::from(not_for));
+            open(WINHTTP_ACCESS_TYPE_NAMED_PROXY, PCWSTR(name.as_ptr()), if not_for.is_empty() { PCWSTR::null() } else { PCWSTR(not_for.as_ptr()) })
+        }
+    };
+    // one WinHTTP can't use (socks): without it, as before
+    if s.0.is_null() { direct() } else { s }
 }
 
 /// GET (or POST with `body`) `url`; `headers` as "Name: value\r\n" lines. Err("timeout") on a timeout.
@@ -62,7 +115,7 @@ pub fn request_progress(method: &str, url: &str, headers: &str, body: Option<&[u
         let secure = parts.nScheme == WINHTTP_INTERNET_SCHEME_HTTPS;
         let host_s = String::from_utf16_lossy(&host[..parts.dwHostNameLength as usize]);
         let target = format!("{}{}", String::from_utf16_lossy(&path[..parts.dwUrlPathLength as usize]), String::from_utf16_lossy(&extra[..parts.dwExtraInfoLength as usize]));
-        let session = Handle(WinHttpOpen(&HSTRING::from("Notchy"), WINHTTP_ACCESS_TYPE_NO_PROXY, PCWSTR::null(), PCWSTR::null(), 0));
+        let session = open(&host_s);
         if session.0.is_null() {
             return Err("network unavailable".into());
         }
@@ -140,4 +193,19 @@ pub fn encode_component(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_proxy_only_where_one_is_set() {
+        let p = |a: &str, b: &str, c: &str| match pick(a.into(), b.into(), c.into()) {
+            Proxy::None => "none".to_string(),
+            Proxy::Script => "script".into(),
+            Proxy::Named(n, x) => format!("{n} not {x}"),
+        };
+        assert_eq!([p("", "", ""), p("", "proxy:8080", "<local>"), p("http://x/proxy.pac", "proxy:8080", "")], ["none", "proxy:8080 not <local>", "script"]);
+    }
 }
