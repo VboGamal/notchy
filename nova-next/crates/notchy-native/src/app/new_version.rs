@@ -33,7 +33,7 @@ impl App {
             self.update_at = now + DAY;
             self.ask_github();
         }
-        let free = self.shown && !self.full && self.mode < Mode::Toast && self.toast_until.is_none() && self.card.is_none() && !self.quiet() && !self.busy();
+        let free = self.shown && !self.full && (self.mode < Mode::Toast || (self.kept_open() && !self.active && !self.facts.lists.typing)) && self.toast_until.is_none() && self.card.is_none() && !self.quiet() && !self.busy();
         let Some(r) = self.update.as_ref().filter(|_| free && !self.updating && now >= self.ask_at) else { return };
         let label = format!("Notchy {} is ready", r.version);
         // no answer is "Later"

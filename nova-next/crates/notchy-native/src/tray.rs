@@ -55,7 +55,7 @@ pub fn remove(hwnd: HWND) {
 }
 
 /// The menu at the cursor.
-pub fn menu(hwnd: HWND, shown: bool, side: bool, recording: bool) -> Option<Pick> {
+pub fn menu(hwnd: HWND, shown: bool, side: bool, recording: bool, kept: bool) -> Option<Pick> {
     unsafe {
         let menu = CreatePopupMenu().ok()?;
         let line = || {
@@ -74,7 +74,8 @@ pub fn menu(hwnd: HWND, shown: bool, side: bool, recording: bool) -> Option<Pick
         item(Pick::Reset, w!("Reset position"));
         item(Pick::Startup, w!("Start with Windows"));
         check(Pick::Startup, crate::startup::on());
-        item(Pick::Toggle, w!("Expand / collapse\tCtrl+Alt+I"));
+        item(Pick::Toggle, w!("Keep it open\tCtrl+Alt+I"));
+        check(Pick::Toggle, kept);
         item(Pick::Record, if recording { w!("Stop recording\tCtrl+Alt+R") } else { w!("Record the screen\u{2026}\tCtrl+Alt+R") });
         item(Pick::Settings, w!("Settings\u{2026}"));
         line();

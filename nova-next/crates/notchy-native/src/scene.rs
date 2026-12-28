@@ -192,6 +192,8 @@ pub struct Facts {
     pub artist: String,
     /// said in the artist's place for a moment, in red
     pub oops: Option<&'static str>,
+    /// the user keeps the island open: its pin is lit
+    pub kept: bool,
     pub playing: bool,
     pub pos: f32,
     pub dur: f32,
@@ -405,11 +407,13 @@ impl Default for Touch {
         Self { hover: [0.0; TARGETS], press: [0.0; TARGETS] }
     }
 }
-pub const TARGETS: usize = 92;
+pub const TARGETS: usize = 93;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
     Tab(usize), // 0 Media .. 6 Clipboard, 7 Matches
     Settings,
+    /// the pin beside it: the island stays open
+    Keep,
     PopOut,
     Prev,
     Toggle,
@@ -509,6 +513,7 @@ impl Target {
             Target::ToPhone => 86,
             Target::Game(i) => 87 + i.min(4),
             Target::Boost => 85,
+            Target::Keep => 92,
         }
     }
 }
@@ -695,7 +700,10 @@ pub struct Places {
     pub tabs: [Rect; TABS],
     seg: Rect,
     gear: Rect,
+    keep: Rect,
     clock: f32,
+    /// how much of the time's words there is room for
+    time_len: usize,
     /// None: no room for it
     temp: Option<f32>,
     art: Rect,
@@ -751,10 +759,15 @@ impl Places {
         }
         let seg = Rect::new(left, 10.0, x - 2.0 + 3.0 - left, 36.0);
         let gear = Rect::new(right - 2.0 - 26.0, 15.0, 26.0, 26.0);
-        let clock_x = gear.x - 12.0 - kit.measure(&f.time, TIME);
-        let temp_x = clock_x - 12.0 - f.temp.as_deref().map_or(0.0, |t| kit.measure(t, font(13.0, 600)));
+        let keep = Rect::new(gear.x - 27.0, 15.0, 26.0, 26.0);
+        // by the longest name and hour (Clipboard, 12:44 PM) there is no room for the last word
+        let hour = f.time.split(' ').next().unwrap_or_default();
+        let clock_at = |t: &str| keep.x - 10.0 - kit.measure(t, TIME);
         // where the row ends once the open tab has its whole name
-        let end = left + 3.0 + (TABS - 1) as f32 * (pad + 18.0) + 47.0 + kit.measure(TAB_NAMES[f.tab], tab_font(true)) + 3.0;
+        let end = left + 3.0 + (TABS - if more { 1 } else { 2 }) as f32 * (pad + 18.0) + 47.0 + kit.measure(TAB_NAMES[f.tab], tab_font(true)) + 3.0;
+        let time_len = if clock_at(&f.time) >= end + 8.0 { f.time.len() } else { hour.len() };
+        let clock_x = clock_at(&f.time[..time_len]);
+        let temp_x = clock_x - 12.0 - f.temp.as_deref().map_or(0.0, |t| kit.measure(t, font(13.0, 600)));
         // Media, centred in what the top row leaves
         let mid = 54.0 + (r.h - 54.0 - 16.0).max(0.0) / 2.0;
         let art = Rect::new(left, mid - 66.0, 132.0, 132.0);
@@ -773,8 +786,10 @@ impl Places {
             tabs,
             seg,
             gear,
+            keep,
             clock: clock_x,
-            temp: (!more || temp_x >= end + 10.0).then_some(temp_x),
+            time_len,
+            temp: (temp_x >= end + 10.0).then_some(temp_x),
             art,
             title: (bx, top),
             text_w: eq_x - 12.0 - bx,
@@ -809,6 +824,9 @@ impl Places {
         }
         if self.gear.has(x, y) {
             return Some(Target::Settings);
+        }
+        if self.keep.has(x, y) {
+            return Some(Target::Keep);
         }
         if f.tab == MATCHES {
             let v = f.matches.as_ref()?;
@@ -2183,13 +2201,16 @@ impl Scene {
         if let Some((d, x)) = f.temp.as_ref().zip(p.temp) {
             s.text(kit, d, f13, x, 28.0 - kit.line(f13) / 2.0, 0.0, 1000.0, false, WHITE)?;
         }
-        s.text(kit, &f.time, TIME, p.clock, 20.3, 15.4, 1000.0, false, WHITE)?;
+        s.text(kit, &f.time[..p.time_len], TIME, p.clock, 20.3, 15.4, 1000.0, false, WHITE)?;
         let g = t.hover[Target::Settings.index()];
         s.fill(p.gear, 13.0, FILL_1.alpha(g))?;
         let (gx, gy) = p.gear.center();
         s.transform(&Matrix3x2::rotation_around(60f32.to_radians() * fr.gear, Vector2 { X: gx, Y: gy }));
         s.icon(kit, GEAR, Rect::new(p.gear.x + 5.5, p.gear.y + 5.5, 15.0, 15.0), S, DIM.mix(WHITE, g))?;
         s.transform(&Matrix3x2::identity());
+        let g = t.hover[Target::Keep.index()];
+        s.fill(p.keep, 13.0, if f.kept { MINT.alpha(0.18 + 0.08 * g) } else { FILL_1.alpha(g) })?;
+        s.icon(kit, PIN, Rect::new(p.keep.x + 5.5, p.keep.y + 5.5, 15.0, 15.0), S, if f.kept { MINT } else { DIM.mix(WHITE, g) })?;
 
         if fr.view == 1.0 {
             return self.tab(kit, s, r, &p, fr, f, t);
@@ -3140,6 +3161,20 @@ mod tests {
         // the page's bars at currentTime 0 (ref/out/open-playing.json)
         let w = wave(Some(0.0));
         assert!((w[0] - 0.28).abs() < 0.001 && (w[1] - 0.9705).abs() < 0.03 && (w[4] - 0.9961).abs() < 0.02, "{w:?}");
+    }
+
+    /// The pin made the top row fuller: the widest hour stays off the tabs, whichever is open.
+    #[test]
+    fn the_clock_has_room_beside_the_pin() {
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
+        let kit = Kit::new(1.25).unwrap();
+        for tab in 0..TABS {
+            let f = Facts { tab, time: "12:44 PM".into(), temp: Some("-17°".into()), matches: Some(Default::default()), ..Default::default() };
+            let p = Places::new(&kit, Rect::new(0.0, 0.0, OPEN.0, OPEN.1), &f, &tab_looks(tab));
+            let end = p.seg.x + p.seg.w;
+            assert!(p.temp.unwrap_or(p.clock) >= end + 7.0, "{}: {} {:?} {}", TAB_NAMES[tab], end, p.temp, p.clock);
+            assert!(p.keep.x + p.keep.w <= p.gear.x && p.hit(&kit, &f, p.keep.center().0, p.keep.center().1) == Some(Target::Keep));
+        }
     }
 
     /// Every square of the code is where a camera looks for it, sharp at every scale.

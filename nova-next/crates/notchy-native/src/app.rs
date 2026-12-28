@@ -449,7 +449,12 @@ struct App {
     /// the page's hover: it stays HOVER_OUT longer
     hover: bool,
     out_at: Option<Instant>,
+    /// open for one thing (a note, what was missed), until that is done; the user's own pin is facts.kept
     pinned: bool,
+    /// something is full screen on the island's display, hidden for it or not
+    screened: bool,
+    /// Settings is in front: a kept island is out of its way
+    aside: bool,
     inside: Option<Instant>,
     far: bool,
     line: bool,
@@ -803,7 +808,7 @@ pub fn run(trial: Trial) -> Result<()> {
             seen, seen_now: (false, true, false), bright_due: None, bright_sent: now, bright_until: now, hot_at: None,
             lists: Lists::load(Store::new(dir.clone()), Store::new(theirs())), copies: None, blinked: now, half: 0, month: None, noting: false, keys_from: 0,
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
-            mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, covered: true, recording: false, take: None, phone: None, front: 0, shown: false,
+            mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, screened: false, aside: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, covered: true, recording: false, take: None, phone: None, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
@@ -2043,7 +2048,8 @@ impl App {
         self.share_keys();
         self.full = v["fs"] == true && self.features.bool("hideFullscreen") && !self.trial.hidden;
         // a film on the second display leaves the island on the first
-        self.covered = self.full && v["fsOn"].as_i64() == Some(unsafe { MonitorFromPoint(POINT { x: self.place.left, y: self.place.top }, MONITOR_DEFAULTTONEAREST) }.0 as i64);
+        self.screened = v["fs"] == true && v["fsOn"].as_i64() == Some(unsafe { MonitorFromPoint(POINT { x: self.place.left, y: self.place.top }, MONITOR_DEFAULTTONEAREST) }.0 as i64);
+        self.covered = self.full && self.screened;
         let rec = v["rec"] == true;
         self.dirty |= rec != self.recording;
         self.recording = rec;
@@ -2144,6 +2150,7 @@ impl App {
             self.type_here(now, false);
             self.month = None;
         }
+        self.aside = self.facts.kept && !self.trial.hidden && unsafe { FindWindowW(settings::CLASS, None) }.is_ok_and(|h| h == front);
         let r = self.island(now);
         let (fx, fy) = ((r.x - x).max(x - r.x - r.w).max(0.0), (r.y - y).max(y - r.y - r.h).max(0.0));
         self.far = fx.hypot(fy) > 400.0;
@@ -2195,6 +2202,10 @@ impl App {
     /// frames took 30 to 60 ms instead of 4. One core kept busy for the way brings it back to speed.
     /// 0 lets it rest at once.
     fn warm(&self, ms: u64) {
+        // kept open, it goes nowhere as the mouse comes and leaves
+        if ms > 0 && self.mode == Mode::Open && self.kept_open() {
+            return;
+        }
         static UNTIL: AtomicU64 = AtomicU64::new(0);
         let now = unsafe { GetTickCount64() };
         let to = if ms == 0 { 0 } else { now + ms };
@@ -2504,9 +2515,8 @@ impl App {
                 self.type_here(now, true);
             }
             WM_HOTKEY => {
+                self.keep_open();
                 self.warm(MOVE_MS);
-                self.pinned = !self.pinned;
-                self.hover &= self.pinned;
             }
             settings::TELL if m.wParam.0 == 0 => self.settle(now),
             settings::TELL if m.wParam.0 == 2 || m.wParam.0 == 3 => self.away = m.wParam.0 == 3,
@@ -2833,6 +2843,10 @@ impl App {
                 self.take_song();
             }
             Target::Tab(i) => self.select(now, i),
+            Target::Keep => {
+                // let go, it closes once the mouse leaves
+                (self.facts.kept, self.pinned, self.dirty) = (!self.facts.kept, false, true);
+            }
             Target::Preset(i) => self.change(now, |t, _| t.set(PRESETS[i] as f32, None)),
             Target::Focus => self.change(now, |t, len| t.focus(now, len)),
             Target::Reset => self.change(now, |t, _| *t = Timer::default()),
@@ -2966,7 +2980,7 @@ impl App {
     }
 
     fn menu(&mut self) {
-        match tray::menu(self.hwnd, !self.away, self.place.pose.side(), self.facts.rec.is_some()) {
+        match tray::menu(self.hwnd, !self.away, self.place.pose.side(), self.facts.rec.is_some(), self.facts.kept) {
             Some(Pick::Vertical) => self.stand(!self.place.pose.side()),
             Some(Pick::Show) => self.away = !self.away,
             Some(Pick::Reset) => self.go_home(),
@@ -2993,22 +3007,49 @@ impl App {
         self.line && self.mode < Mode::Toast
     }
 
+    /// The user's pin holds it open: not over a game or a film, under Settings, or while it is dragged.
+    /// It opens again after these.
+    fn kept_open(&self) -> bool {
+        self.facts.kept && !self.screened && !self.aside && !self.press.is_some_and(|p| p.1)
+    }
+
+    /// Ctrl+Alt+I: open, and it stays so; or closed.
+    fn keep_open(&mut self) {
+        if self.covered {
+            return;
+        }
+        let on = !(self.kept_open() || self.pinned);
+        if self.screened {
+            // over a full screen only for now: it is not to come back over the next game
+            self.pinned = on;
+        } else {
+            (self.facts.kept, self.pinned) = (on, false);
+        }
+        self.hover &= on;
+        self.dirty = true;
+    }
+
     fn set_mode(&mut self, now: Instant) {
+        let (kept, toast) = (self.kept_open(), self.toast_until.is_some());
+        // it closes only for what must not be missed, for that moment, and not over a note being written
+        let t = &self.facts.toast;
+        let news = t.matters() || t.note == Note::Done || (t.stays && !matches!(t.note, Note::Link | Note::Math));
+        let held = self.pinned || (kept && (self.facts.lists.typing || (toast && !news)));
+        let goal = kept && !held && !self.hover && self.peek_until.is_some() && self.goal_shown() && self.facts.tab != MATCHES;
         // renderer.js currentMode: an alert and a card stay under the cursor, to be clicked and read
-        let toast = self.toast_until.is_some();
         let timing = self.timer.active();
         let song = self.song.has && self.song.playing && !self.song.front && self.features.bool("mediaPill");
         // while it only works, the song keeps the notch
         let ai = self.ai_view.filter(|v| !song || v.state != ai::State::Working);
-        let next = if !self.pinned && toast && (self.facts.toast.stays || self.card.is_some()) {
+        let next = if !held && toast && (self.facts.toast.stays || self.card.is_some() || (kept && !self.hover)) {
             Mode::Toast
-        } else if !self.pinned && self.card.is_some() {
+        } else if !held && self.card.is_some() {
             Mode::Card
-        } else if self.hover || self.pinned || self.month.is_some() {
+        } else if self.hover || self.pinned || (kept && !goal) || self.month.is_some() {
             Mode::Open
         } else if toast {
             Mode::Toast
-        } else if self.peek_until.is_some() && (self.goal_shown() || !self.song.front) && (self.solid() || !self.glass_asked || self.mode == Mode::Peek) {
+        } else if self.peek_until.is_some() && (self.goal_shown() || !self.song.front) && (self.solid() || !self.glass_asked || matches!(self.mode, Mode::Peek | Mode::Open)) {
             Mode::Peek
         } else if self.facts.rec.is_some() || timing || self.facts.matches.as_ref().is_some_and(|m| m.live()) || song || ai.is_some() {
             Mode::Compact
