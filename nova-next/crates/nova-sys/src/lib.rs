@@ -257,8 +257,9 @@ pub fn start_every(emit: impl Fn(String) + Send + 'static, tick_ms: u64) -> Send
                     st.bright = brightness::get();
                 }
                 o = o.int("bright", if bright_ok { st.bright } else { -1 });
-                let fs = win::is_fullscreen();
-                o = o.bool("fs", fs).int("kl", win::keyboard_layout()).bool("caps", win::caps_lock());
+                let on = win::fullscreen_on();
+                let fs = on.is_some();
+                o = o.bool("fs", fs).int("fsOn", on.unwrap_or(0)).int("kl", win::keyboard_layout()).bool("caps", win::caps_lock());
                 let seq = win::clipboard_seq();
                 // a change is reported once it's known whether it's private: the app copying it may
                 // still hold the clipboard (the Snipping Tool does), and then it waits a tick

@@ -66,26 +66,32 @@ pub fn foreground_info() -> (String, String) {
 
 /// The window in front covers its whole monitor (the desktop and taskbar don't count).
 pub fn is_fullscreen() -> bool {
+    fullscreen_on().is_some()
+}
+
+/// The monitor that window covers (its handle's number).
+pub fn fullscreen_on() -> Option<i64> {
     let h = foreground();
     if h.is_invalid() {
-        return false;
+        return None;
     }
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
     if !may_hide_island(&class_of(h), &process_name(pid)) {
-        return false;
+        return None;
     }
     unsafe {
         let mut r = RECT::default();
         if GetWindowRect(h, &mut r).is_err() {
-            return false;
+            return None;
         }
         let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() {
-            return false;
+        let on = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        if !GetMonitorInfoW(on, &mut mi).as_bool() {
+            return None;
         }
         let m = mi.rcMonitor;
-        r.left == m.left && r.top == m.top && r.right == m.right && r.bottom == m.bottom
+        (r.left == m.left && r.top == m.top && r.right == m.right && r.bottom == m.bottom).then_some(on.0 as i64)
     }
 }
 

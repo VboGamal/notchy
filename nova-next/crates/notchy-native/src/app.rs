@@ -457,6 +457,8 @@ struct App {
     browser: Option<RECT>,
     /// hidden: something is full screen and the user wants that (taken as so until the first word from the system: no flash over a game)
     full: bool,
+    /// and it covers the island's own display: the island is hidden
+    covered: bool,
     recording: bool,
     /// this app's own recording of the screen
     take: Option<Take>,
@@ -780,7 +782,7 @@ pub fn run(trial: Trial) -> Result<()> {
             seen, seen_now: (false, true, false), bright_due: None, bright_sent: now, bright_until: now, hot_at: None,
             lists: Lists::load(Store::new(dir.clone()), Store::new(theirs())), copies: None, blinked: now, half: 0, month: None, noting: false, keys_from: 0,
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
-            mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, recording: false, take: None, phone: None, front: 0, shown: false,
+            mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, covered: true, recording: false, take: None, phone: None, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
@@ -1123,8 +1125,11 @@ impl App {
                 self.game = (0, None);
             }
         } else if self.game.0 != front.0 as isize {
-            let p = &self.place;
-            self.game = (front.0 as isize, game::in_front(front).and_then(|pid| game::Over::new(&self.kit, self.s.k, (p.left + p.width / 2, p.top), pid).ok()));
+            // on the game's own display
+            let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let _ = unsafe { GetMonitorInfoW(MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST), &mut mi) };
+            let r = mi.rcMonitor;
+            self.game = (front.0 as isize, game::in_front(front).and_then(|pid| game::Over::new(&self.kit, self.s.k, (r.left + (r.right - r.left) / 2, r.top), pid).ok()));
         }
         if let Some(g) = &mut self.game.1 {
             let _ = g.tick(&self.kit);
@@ -1162,7 +1167,7 @@ impl App {
     fn look_at_ai(&mut self, ms: f64, first: f64) {
         if !self.features.bool("aiStatus") {
             self.ai_view = None;
-        } else if !self.trial.hidden && !self.full {
+        } else if !self.trial.hidden && !self.covered {
             if (ms / 2e3) as u64 != (first / 2e3) as u64 {
                 self.ai.look(ms);
             }
@@ -1633,7 +1638,7 @@ impl App {
 
     // ---- the System tab ----
     fn run_numbers(&mut self, now: Instant) {
-        let seen = (self.facts.tab == 4 && self.mode == Mode::Open && !self.full, self.full, self.place.pose.side() && !self.full && self.features.bool("slideStats"));
+        let seen = (self.facts.tab == 4 && self.mode == Mode::Open && !self.covered, self.full, self.place.pose.side() && !self.covered && self.features.bool("slideStats"));
         if seen != self.seen_now {
             self.seen_now = seen;
             let _ = self.seen.send(seen);
@@ -1987,6 +1992,8 @@ impl App {
         }
         self.keyboard(now, v);
         self.full = v["fs"] == true && self.features.bool("hideFullscreen") && !self.trial.hidden;
+        // a film on the second display leaves the island on the first
+        self.covered = self.full && v["fsOn"].as_i64() == Some(unsafe { MonitorFromPoint(POINT { x: self.place.left, y: self.place.top }, MONITOR_DEFAULTTONEAREST) }.0 as i64);
         let rec = v["rec"] == true;
         self.dirty |= rec != self.recording;
         self.recording = rec;
@@ -2996,7 +3003,7 @@ impl App {
     // ---- drawing ----
     /// Draws what is due.
     fn step(&mut self, now: Instant) -> Result<Due> {
-        if self.full || self.away {
+        if self.covered || self.away {
             if std::mem::take(&mut self.shown) {
                 self.set_touch(false);
                 self.set_active(now, false);
