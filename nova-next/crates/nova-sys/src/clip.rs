@@ -1,6 +1,6 @@
 //! Clipboard text (Electron's clipboard.readText / writeText).
 use windows::Win32::{
-    Foundation::{HANDLE, HGLOBAL},
+    Foundation::{HANDLE, HGLOBAL, HWND},
     System::{
         DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData},
         Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE},
@@ -15,8 +15,12 @@ const MAX_PIXELS: u64 = 40_000_000;
 
 /// Opens the clipboard, retrying briefly while another app holds it.
 fn open() -> bool {
+    open_for(None)
+}
+/// The same for a window that is going to put something on it.
+pub fn open_for(owner: Option<HWND>) -> bool {
     for _ in 0..10 {
-        if unsafe { OpenClipboard(None) }.is_ok() {
+        if unsafe { OpenClipboard(owner) }.is_ok() {
             return true;
         }
         std::thread::sleep(std::time::Duration::from_millis(15));

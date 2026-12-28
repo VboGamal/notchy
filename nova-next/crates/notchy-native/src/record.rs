@@ -447,7 +447,9 @@ pub fn copy(hwnd: HWND, files: &[PathBuf]) -> Result<()> {
     let name: Vec<u16> = files.iter().flat_map(|f| f.as_os_str().encode_wide().chain([0])).chain([0]).collect();
     let head = DROPFILES { pFiles: std::mem::size_of::<DROPFILES>() as u32, fWide: true.into(), ..Default::default() };
     unsafe {
-        OpenClipboard(Some(hwnd))?;
+        if !nova_sys::clip::open_for(Some(hwnd)) {
+            return Err(windows::core::Error::from_thread());
+        }
         let done = (|| {
             EmptyClipboard()?;
             let m = GlobalAlloc(GMEM_MOVEABLE, head.pFiles as usize + name.len() * 2)?;

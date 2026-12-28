@@ -668,7 +668,9 @@ fn copy_text(hwnd: HWND, s: &str) -> Result<()> {
     use windows::Win32::System::{DataExchange::*, Memory::*};
     let t: Vec<u16> = s.encode_utf16().chain([0]).collect();
     unsafe {
-        OpenClipboard(Some(hwnd))?;
+        if !nova_sys::clip::open_for(Some(hwnd)) {
+            return Err(windows::core::Error::from_thread());
+        }
         let done = (|| {
             EmptyClipboard()?;
             let m = GlobalAlloc(GMEM_MOVEABLE, t.len() * 2)?;
