@@ -30,14 +30,23 @@ Copy-Item "$root\fonts\KFGQPC-LICENSE.txt" "$layout\licenses"
 
 Add-Type -AssemblyName System.Drawing
 $icon = [Drawing.Image]::FromFile("$root\build\icon.png")
-foreach ($i in ('StoreLogo', 50), ('Square44', 44), ('Square150', 150)) {
-    $b = New-Object Drawing.Bitmap $i[1], $i[1]
+function Save-Icon([string]$file, [int]$side) {
+    $b = New-Object Drawing.Bitmap $side, $side
     $g = [Drawing.Graphics]::FromImage($b)
     $g.InterpolationMode = 'HighQualityBicubic'
-    $g.DrawImage($icon, 0, 0, $i[1], $i[1])
+    $g.PixelOffsetMode = 'HighQuality'
+    $g.DrawImage($icon, 0, 0, $side, $side)
     $g.Dispose()
-    $b.Save("$layout\images\$($i[0]).png")
+    $b.Save("$layout\images\$file.png")
     $b.Dispose()
+}
+foreach ($i in ('StoreLogo', 50), ('Square44', 44), ('Square150', 150)) {
+    Save-Icon $i[0] $i[1]
+    foreach ($scale in 125, 150, 200, 400) { Save-Icon "$($i[0]).scale-$scale" ([Math]::Round($i[1] * $scale / 100)) }
+}
+# the taskbar's and Start's: without the unplated ones Windows shrinks the icon onto a plate of its own
+foreach ($side in 16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256) {
+    foreach ($form in '', '_altform-unplated', '_altform-lightunplated') { Save-Icon "Square44.targetsize-$side$form" $side }
 }
 $icon.Dispose()
 
@@ -49,6 +58,18 @@ foreach ($v in ('Name', $Name), ('Publisher', $Publisher), ('PublisherName', $Pu
 
 $msix = "$next\target\store\${Name}_$version.msix"
 $pack = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName | Select-Object -Last 1
+
+# the list of the icons' sizes, or Windows sees only the plain ones
+$pri = Join-Path $pack.DirectoryName 'makepri.exe'
+$config = "$next\target\store\priconfig.xml"
+& $pri createconfig /cf $config /dq en-US /pv 10.0.0 /o | Out-Null
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+# one resources.pri: by default it is split for a bundle, which this is not
+$x = [xml](Get-Content $config -Raw)
+$x.resources.SelectNodes('packaging') | ForEach-Object { [void]$x.resources.RemoveChild($_) }
+$x.Save($config)
+& $pri new /pr $layout /cf $config /mn "$layout\AppxManifest.xml" /of "$layout\resources.pri" /o | Select-Object -Last 3
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
 & $pack.FullName pack /o /d $layout /p $msix | Select-Object -Last 3
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $msix
