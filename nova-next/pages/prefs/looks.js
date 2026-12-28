@@ -21,7 +21,11 @@
     card.setAttribute('role', 'radio');
     const picture = document.createElement('img');
     [picture.src, picture.alt] = ['data:image/jpeg;base64,' + png, ''];
-    card.append(picture, name);
+    // its name stays English in Arabic too
+    const said = document.createElement('span');
+    said.dataset.noI18n = '';
+    said.textContent = name;
+    card.append(picture, said);
     card.addEventListener('click', () => {
       window.prefs.setFeatures({ closedLook: key });
       show({ closedLook: key });
