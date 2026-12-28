@@ -582,6 +582,19 @@ mod tests {
             scene.set_art(art.clone());
             // made-up crests: the real ones are the clubs' own
             for id in ["83", "86", "1", "2", "3", "4", "5", "6"] {
+                if cfg!(feature = "store") {
+                    let of = |short: &str, a, b| crate::matches::Badge { short: short.into(), colors: [a, b] };
+                    let (white, red) = (Rgba(242.0, 242.0, 246.0, 1.0), Rgba(202.0, 54.0, 36.0, 1.0));
+                    let b = match id {
+                        "83" => of("BAR", Rgba(43.0, 79.0, 163.0, 1.0), Rgba(178.0, 34.0, 68.0, 1.0)),
+                        "86" | "1" => of("RMA", white, Rgba(200.0, 176.0, 98.0, 1.0)),
+                        "2" => of("ATM", red, white),
+                        "3" => of("BET", Rgba(31.0, 154.0, 77.0, 1.0), white),
+                        _ => of("SEV", white, red),
+                    };
+                    scene.set_name(id, &b, K);
+                    continue;
+                }
                 scene.set_crest(&kit, id, &std::fs::read(format!("{dir}/crest-{id}.png")).unwrap(), K);
             }
             s.at.set(crate::app::spot_in_window(&s, &frame, 320.0, 0.0));

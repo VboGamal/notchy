@@ -265,6 +265,7 @@
     'Change': 'تغيير',
     'Club or national team, in English': 'اسم النادي أو المنتخب بالإنجليزي',
     'Leagues': 'البطولات',
+    'Team name design': 'شكل اسم الفريق',
     'La Liga': 'الدوري الإسباني',
     'Champions League': 'دوري أبطال أوروبا',
     'Premier League': 'الدوري الإنجليزي',

@@ -18,7 +18,7 @@ use windows::{
     },
 };
 
-use crate::matches::{self, Follow};
+use crate::{matches::{self, Follow}, names};
 
 pub const CLASS: PCWSTR = w!("NotchyNativeSettings");
 /// To the island: 0 read the settings again, 1 show a reminder now, 2 show it, 3 hide it, 4 back to its own place, 5 on the side, 6 off it, 7 the widgets changed.
@@ -167,6 +167,20 @@ impl Settings {
                     let l = matches::pictures(arg["leagues"] == true, &ids);
                     l.into_iter().map(|(id, b)| (id, json!(format!("data:image/png;base64,{}", nova_sys::media::base64(&b))))).collect::<serde_json::Map<_, _>>().into()
                 });
+                return None;
+            }
+            // the Store's package only: how each look shows two teams, for the page to choose from
+            "team-names" => {
+                if !cfg!(feature = "store") {
+                    return Some(Value::Null);
+                }
+                self.later(id, || json!(names::LOOKS.map(|l| {
+                    let of = |name: &str, c| {
+                        let (side, px) = names::draw(l, name, c, 90.0);
+                        json!({ "name": name, "side": side, "px": nova_sys::media::base64(&names::for_page(&px)) })
+                    };
+                    json!([l, [of("BAR", [[43.0, 79.0, 163.0], [178.0, 34.0, 68.0]]), of("RMA", [[242.0, 242.0, 246.0], [200.0, 176.0, 98.0]])]])
+                })));
                 return None;
             }
             "update-state" => return Some(json!({ "ready": null })),

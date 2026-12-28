@@ -70,6 +70,46 @@
     pictures(false, [...box.querySelectorAll('img')]);
   }
 
+  // the Store's package shows short names where the others show crests: the looks to choose from,
+  // each as the app draws it
+  async function names() {
+    const looks = await api.teamNames();
+    if (!looks) return;
+    const group = document.createElement('div');
+    group.className = 'group mt-more';
+    group.hidden = !now.on;
+    group.innerHTML = '<h2>Team name design</h2><div class="card"><div class="row looks-row"><div class="looks" id="mt-names" role="radiogroup" aria-label="Team name design"></div></div></div>';
+    // the names stay English in Arabic too
+    const NAMES = { slash: 'Broadcast', neon: 'Neon', block: '3D letters', liquid: 'Liquid glass', coin: 'Medal', scarf: 'Scarf' };
+    const cards = looks.map(([key, teams]) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'look names';
+      card.setAttribute('role', 'radio');
+      const stage = document.createElement('div');
+      stage.append(...teams.map(({ side, px }) => {
+        const c = document.createElement('canvas');
+        c.width = c.height = side;
+        c.getContext('2d').putImageData(new ImageData(Uint8ClampedArray.from(atob(px), (b) => b.charCodeAt(0)), side, side), 0, 0);
+        return c;
+      }));
+      const said = document.createElement('span');
+      said.dataset.noI18n = '';
+      said.textContent = NAMES[key];
+      card.append(stage, said);
+      card.addEventListener('click', () => {
+        api.setFeatures({ teamName: key });
+        mark({ teamName: key });
+      });
+      return [key, card];
+    });
+    const mark = (f) => cards.forEach(([key, card]) => card.setAttribute('aria-checked', String(key === (f.teamName || 'slash'))));
+    group.querySelector('.looks').append(...cards.map((c) => c[1]));
+    $('#mt-leagues').closest('.group').before(group);
+    mark(await api.features());
+    api.onFeatures(mark);
+  }
+
   $('#mt-on').addEventListener('change', (e) => set({ on: e.target.checked }));
   $('#mt-change').addEventListener('click', () => {
     find.hidden = !find.hidden;
@@ -85,6 +125,7 @@
       if (!l.some((e) => e.isIntersecting)) return;
       o.disconnect();
       team();
+      names();
       pictures(true, [...document.querySelectorAll('#mt-leagues img')]);
     }).observe(page);
   });

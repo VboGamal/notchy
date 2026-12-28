@@ -30,6 +30,7 @@ mod lists;
 mod matches;
 mod mini;
 mod motion;
+mod names;
 mod paint;
 mod phone;
 mod prayer;

@@ -25,6 +25,7 @@ New-Item -ItemType Directory -Force "$layout\images", "$layout\licenses" | Out-N
 Copy-Item target\store\build\release\notchy-native.exe "$layout\Notchy.exe"
 Copy-Item "$root\LICENSE" "$layout\licenses\LICENSE-GPL-3.0.txt"
 Copy-Item assets\fonts\OFL.txt "$layout\licenses\ArefRuqaa-OFL.txt"
+Copy-Item assets\fonts\team-letters-OFL.txt "$layout\licenses"
 Copy-Item "$root\fonts\KFGQPC-LICENSE.txt" "$layout\licenses"
 "Notchy is free software under the GNU GPL 3.0. Its source: https://github.com/VboGamal/notchy" | Set-Content "$layout\licenses\SOURCE.txt" -Encoding utf8
 

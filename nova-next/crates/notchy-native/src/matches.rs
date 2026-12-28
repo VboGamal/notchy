@@ -164,7 +164,7 @@ fn one(e: &Value, league: &Value) -> Option<Match> {
         // the scoreboard says "2", the team's own list { displayValue: "2" }
         let score = t["score"].as_str().or(t["score"]["displayValue"].as_str());
         let t = &t["team"];
-        Some(Side { id: s(&t["id"]), name: s(&t["displayName"]), short: s(&t["abbreviation"]), score: score.and_then(|v| v.parse().ok()).unwrap_or(0), colors: ["color", "alternateColor"].iter().filter_map(|c| css_color(&format!("#{}", t[*c].as_str()?))).collect() })
+        Some(Side { id: s(&t["id"]), name: s(&t["displayName"]), short: s(&t["abbreviation"]), score: score.and_then(|v| v.parse().ok()).unwrap_or(0), colors: colors(t) })
     };
     let status = &c["status"];
     let stage = match status["type"]["state"].as_str()? {
@@ -207,6 +207,44 @@ fn day(at: f64) -> i64 {
 fn on_day(slug: &str, at: f64) -> Option<Vec<Match>> {
     let (y, m, d) = nova_core::log::civil(day(at));
     Some(read(&get_json(&format!("{FEED}/{slug}/scoreboard?dates={y}{m:02}{d:02}"), 15000).ok()?))
+}
+
+/// What the Store's package shows in place of a team's crest: its short name on its colours.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Badge {
+    pub short: String,
+    pub colors: [Rgba; 2],
+}
+
+/// The feed's own colours, but for the teams whose shirts it doesn't know.
+fn badge(id: &str, short: &str, colors: &[Rgba]) -> Badge {
+    const LIGHT: Rgba = Rgba(242.0, 242.0, 246.0, 1.0);
+    let colors = match (id, colors) {
+        // Barcelona, Real Madrid, Atletico and Betis
+        ("83", _) => [Rgba(43.0, 79.0, 163.0, 1.0), Rgba(178.0, 34.0, 68.0, 1.0)],
+        ("86", _) => [LIGHT, Rgba(200.0, 176.0, 98.0, 1.0)],
+        ("1068", _) => [Rgba(202.0, 54.0, 36.0, 1.0), LIGHT],
+        ("244", _) => [Rgba(31.0, 154.0, 77.0, 1.0), LIGHT],
+        (_, [a, b, ..]) => [*a, *b],
+        (_, [a]) => [*a, LIGHT],
+        _ => [Rgba(108.0, 114.0, 128.0, 1.0), Rgba(150.0, 156.0, 168.0, 1.0)],
+    };
+    Badge { short: short.chars().take(4).collect::<String>().to_uppercase(), colors }
+}
+
+fn colors(t: &Value) -> Vec<Rgba> {
+    ["color", "alternateColor"].iter().filter_map(|c| css_color(&format!("#{}", t[*c].as_str()?))).collect()
+}
+
+/// A league's teams by their numbers, with their short names and colours: its standings don't say them.
+fn badges_of(v: &Value) -> HashMap<String, Badge> {
+    let teams = v["sports"][0]["leagues"][0]["teams"].as_array();
+    let one = |t: &Value| {
+        let (t, id) = (&t["team"], t["team"]["id"].as_str()?);
+        let name = t["abbreviation"].as_str().or(t["displayName"].as_str().map(|n| n.get(..3).unwrap_or(n)))?;
+        Some((id.to_string(), badge(id, name, &colors(t))))
+    };
+    teams.into_iter().flatten().filter_map(one).collect()
 }
 
 /// A line of a league's standings.
@@ -462,6 +500,7 @@ pub struct News {
     game: Option<(String, Detail)>,
     ours: Option<Match>,
     crests: Vec<(String, Vec<u8>)>,
+    badges: Vec<(String, Badge)>,
 }
 impl Order {
     pub fn run(self) -> News {
@@ -485,10 +524,30 @@ impl Order {
         let mut ids: Vec<String> = n.coming.iter().chain(&n.today).flatten().flat_map(|m| &m.sides).map(|s| &s.id).chain(teams).cloned().filter(|i| !self.crests.contains(i)).collect();
         ids.sort();
         ids.dedup();
-        n.crests = pictures(false, &ids);
+        if cfg!(feature = "store") {
+            n.badges = badges(&n, ids);
+        } else {
+            n.crests = pictures(false, &ids);
+        }
         n.follow = self.follow;
         n
     }
+}
+
+/// The new teams' badges: a match brings its own, a table's are asked for once.
+fn badges(n: &News, ids: Vec<String>) -> Vec<(String, Badge)> {
+    let sides = n.coming.iter().chain(&n.today).flatten().flat_map(|m| &m.sides);
+    let mut known: HashMap<String, Badge> = sides.map(|s| (s.id.clone(), badge(&s.id, &s.short, &s.colors))).collect();
+    if let (Some((slug, _)), true) = (&n.table, ids.iter().any(|i| !known.contains_key(i))) {
+        // no answer: these are asked for again with the next table
+        let Ok(v) = get_json(&format!("{FEED}/{slug}/teams"), 15000) else {
+            return ids.into_iter().filter_map(|i| Some((known.remove(&i)?, i))).map(|(b, i)| (i, b)).collect();
+        };
+        for (id, b) in badges_of(&v) {
+            known.entry(id).or_insert(b);
+        }
+    }
+    ids.into_iter().map(|i| { let b = known.remove(&i).unwrap_or_else(|| badge(&i, "", &[])); (i, b) }).collect()
 }
 
 #[derive(Default)]
@@ -521,12 +580,14 @@ pub struct Matches {
     game_at: Option<usize>,
     /// the clubs' pictures as they came
     pub crests: HashMap<String, Vec<u8>>,
+    /// or, in the Store's package, their short names and colours
+    pub badges: HashMap<String, Badge>,
 }
 impl Matches {
     /// Another choice starts over; an answer still on its way to the last one is dropped.
     pub fn follow(&mut self, f: Follow) {
         if self.follow != f {
-            *self = Matches { follow: f, asking: self.asking, crests: std::mem::take(&mut self.crests), ..Default::default() };
+            *self = Matches { follow: f, asking: self.asking, crests: std::mem::take(&mut self.crests), badges: std::mem::take(&mut self.badges), ..Default::default() };
         }
     }
 
@@ -611,13 +672,14 @@ impl Matches {
             g.2 = now + if m.stage == Stage::Over && g.1.is_some() { HOUR } else { 30e3 };
         }
         (self.asked_at, self.asking) = (now, true);
-        Some(Order { follow: self.follow.clone(), coming, today, scores, table, game, ours, known: self.coming.clone(), crests: self.crests.keys().cloned().collect(), now })
+        Some(Order { follow: self.follow.clone(), coming, today, scores, table, game, ours, known: self.coming.clone(), crests: self.crests.keys().chain(self.badges.keys()).cloned().collect(), now })
     }
 
     /// The answers. A goal is said only if the last look was a moment ago.
     pub fn news(&mut self, n: News, now: f64) -> Option<Goal> {
         self.asking = false;
         self.crests.extend(n.crests);
+        self.badges.extend(n.badges);
         if n.follow != self.follow {
             return None;
         }
@@ -742,6 +804,20 @@ mod tests {
         assert_eq!((l.len(), m.start, m.stage, m.has("83"), m.slug.as_str()), (1, 1_798_920_000_000.0, Stage::Live, true, "esp.1"));
         assert_eq!((m.sides[0].score, m.sides[1].score, m.goal.as_ref().unwrap().1.as_str()), (1, 2, "Last"));
         assert!(read(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn a_badge_has_the_teams_name_and_colours() {
+        let v = json!({ "sports": [{ "leagues": [{ "teams": [
+            { "team": { "id": "243", "abbreviation": "SEV", "color": "ffffff", "alternateColor": "d81022" } },
+            { "team": { "id": "90", "displayName": "Deportivo", "color": "3366CC" } }, { "team": { "id": "7", "abbreviation": "abcde" } }, { "team": {} }] }] }] });
+        let b = badges_of(&v);
+        assert_eq!(b.len(), 3);
+        assert_eq!(b["243"], Badge { short: "SEV".into(), colors: [Rgba(255.0, 255.0, 255.0, 1.0), Rgba(216.0, 16.0, 34.0, 1.0)] });
+        assert_eq!((b["90"].short.as_str(), b["90"].colors[0]), ("DEP", Rgba(51.0, 102.0, 204.0, 1.0)));
+        assert_eq!(b["7"].short, "ABCD");
+        // the feed gives Barcelona a red and a yellow
+        assert_eq!(badge("83", "BAR", &[Rgba(153.0, 0.0, 0.0, 1.0)]).colors[0].2, 163.0);
     }
 
     #[test]

@@ -482,6 +482,7 @@ const PATCHES: &[(&str, &str, &str)] = &[
   setMatches: (v) => ipcRenderer.invoke('matches-set', v),
   searchTeam: (q) => ipcRenderer.invoke('team-search', q),
   matchPictures: (leagues, ids) => ipcRenderer.invoke('match-pictures', { leagues, ids }),
+  teamNames: () => ipcRenderer.invoke('team-names'),
 "##),
     // my version, named Notchy
     ("index.html", "  <title>Nova Island</title>\n", "  <title>Notchy</title>\n"),

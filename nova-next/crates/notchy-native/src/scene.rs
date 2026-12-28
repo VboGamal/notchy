@@ -4,7 +4,7 @@
 use windows::{core::Result, Win32::{Foundation::RECT, Graphics::Direct2D::ID2D1Bitmap}};
 use windows_numerics::{Matrix3x2, Vector2};
 
-use crate::{ai, fx::{self, Fx}, closed, closed::{Face, Mood}, inbox, theme, blur, card, card::Card, paint::*, lists::{self, Kind}, matches::{self, Stage}, prayer, qr, sound, system, timer::{self, Phase}};
+use crate::{ai, fx::{self, Fx}, closed, closed::{Face, Mood}, inbox, theme, blur, card, card::Card, paint::*, lists::{self, Kind}, matches::{self, Stage}, names, prayer, qr, sound, system, timer::{self, Phase}};
 
 pub const WIN_W: f32 = 640.0;
 pub const WIN_H: f32 = 360.0;
@@ -1560,8 +1560,23 @@ impl Scene {
         let at = |side: f32| kit.decode_square(bytes, (side * k).round() as u32).unwrap_or_default();
         self.crests.insert(id.into(), [at(CREST), at(CREST_BIG)]);
     }
+    /// A team's short name in the look the user chose, where its crest may not be shown.
+    pub fn set_name(&mut self, id: &str, b: &matches::Badge, k: f32) {
+        let at = |side: f32| {
+            let (n, px) = names::draw(names::chosen(), &b.short, b.colors.map(|c| [c.0, c.1, c.2]), side * k);
+            Pixels { w: n, h: n, px }
+        };
+        self.crests.insert(id.into(), [at(CREST), at(CREST_BIG)]);
+    }
+    /// The names are drawn again, in another look.
+    pub fn forget_names(&mut self) {
+        self.crests.clear();
+    }
     fn crest(&self, s: &Surface, id: &str, x: f32, y: f32, big: bool) -> Result<()> {
         let side = if big { CREST_BIG } else { CREST };
+        // a name's drawing reaches past its place
+        let past = if cfg!(feature = "store") { side * (names::WIDE - 1.0) / 2.0 } else { 0.0 };
+        let (x, y, side) = (x - past, y - past, side + 2.0 * past);
         match self.crests.get(id).map(|c| &c[big as usize]).filter(|p| !p.px.is_empty()) {
             Some(p) => {
                 s.image(&s.bitmap(p)?, s.snap_rect(Rect::new(x, y, side, side)), 1.0);
@@ -2195,7 +2210,9 @@ impl Scene {
         let name = font(12.5, 600);
         for (i, side) in m.sides.iter().enumerate() {
             let c = Rect::new(if i == 0 { b.x } else { b.x + b.w - 156.0 }, b.y, 156.0, b.h);
-            self.crest(s, &side.id, c.x + (c.w - CREST_BIG) / 2.0, b.y + 16.0, true)?;
+            // a name is lower than a crest, and stays clear of the buttons in the corners
+            let y = b.y + if cfg!(feature = "store") { 26.0 } else { 16.0 };
+            self.crest(s, &side.id, c.x + (c.w - CREST_BIG) / 2.0, y, true)?;
             let room = kit.measure(&side.name, name).min(c.w - 16.0);
             s.text(kit, &side.name, name, c.x + (c.w - room) / 2.0, b.y + 72.0, 0.0, room + 0.5, false, WHITE)?;
         }

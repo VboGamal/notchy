@@ -21,7 +21,7 @@ use windows::{
     },
 };
 
-use crate::{ai, call, closed::Face, fx, game, inbox, theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, matches::{self, Matches}, mini, motion::*, paint::*, phone, prayer, prayer::Prayer, record::{self, Take}, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
+use crate::{ai, call, closed::Face, fx, game, inbox, theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, matches::{self, Matches}, mini, motion::*, names, paint::*, phone, prayer, prayer::Prayer, record::{self, Take}, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
 
 mod alerts;
 mod from_phone;
@@ -909,6 +909,7 @@ pub fn run(trial: Trial) -> Result<()> {
         let features = Features::load(Store::new(own_folder(&trial)));
         theme::set(features.get()["theme"].as_str().unwrap_or("liquid"));
         theme::wear_closed(features.bool("closedTheme"));
+        names::choose(features.get()["teamName"].as_str().unwrap_or(""));
         let kit = Kit::new(place.k)?;
         let s = Surface::new(&kit, place.size().0, place.size().1, place.k)?;
         let now = Instant::now();
@@ -1171,6 +1172,9 @@ impl App {
         self.facts.alerts = self.features.bool("prayerAlerts");
         theme::set(self.features.get()["theme"].as_str().unwrap_or("liquid"));
         theme::wear_closed(self.features.bool("closedTheme"));
+        if names::choose(self.features.get()["teamName"].as_str().unwrap_or("")) && cfg!(feature = "store") {
+            self.scene.forget_names();
+        }
         self.facts.played = Played::parse(self.features.get()["closedSong"].as_str().unwrap_or(""));
         self.facts.face = Face::parse(self.features.get()["closedLook"].as_str().unwrap_or(""));
         self.dirty = true;
@@ -1455,6 +1459,12 @@ impl App {
         for (id, b) in &self.matches.crests {
             if !self.scene.has_crest(id) {
                 self.scene.set_crest(&self.kit, id, b, self.place.k);
+                self.dirty = true;
+            }
+        }
+        for (id, b) in &self.matches.badges {
+            if !self.scene.has_crest(id) {
+                self.scene.set_name(id, b, self.place.k);
                 self.dirty = true;
             }
         }

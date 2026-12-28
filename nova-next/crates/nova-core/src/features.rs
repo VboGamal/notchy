@@ -59,6 +59,7 @@ pub fn defaults() -> Map<String, Value> {
         ("closedLook", json!("classic")), // Notchy: the look of the closed notch
         ("closedTheme", json!(false)), // Notchy: the closed notch wears the theme too (off: black under all of them)
         ("closedSong", json!("full")), // Notchy: a song on the closed notch
+        ("teamName", json!("slash")), // Notchy: the look of a team's short name, in the Store's package
         ("autoLocation", json!(true)), // Notchy: find the city from the internet address
         ("prefsLang", json!("en")),    // the Settings window in English or Arabic (1.8: "en" | "ar")
         ("clock24", json!(false)),     // times in 24 hours on the island and the widgets (1.8; off: 12 hours)
@@ -133,6 +134,8 @@ fn range(key: &str) -> Option<(f64, f64)> {
 /// Settings that are one of a fixed list.
 /// The closed notch's looks (notchy-native closed.rs).
 pub const CLOSED_LOOKS: &[&str] = &["classic", "eyes", "black", "ring", "cat", "sound", "match", "smoke", "colour"];
+/// The looks of a team's short name (notchy-native names.rs).
+pub const TEAM_NAMES: &[&str] = &["slash", "neon", "block", "liquid", "coin", "scarf"];
 pub const THEMES: &[&str] = &["liquid", "original", "bakka", "outline", "midnight", "forest", "snow", "cat", "galaxy", "aurora", "ocean", "nody", "lava", "retro", "madar", "electric", "chrome", "blackhole", "neon", "flares", "balls"];
 /// Themes without glass: no screen capture behind them.
 pub const SOLID_THEMES: &[&str] = &["bakka", "midnight", "forest", "cat", "galaxy", "aurora", "ocean", "nody", "lava", "retro", "madar", "electric", "chrome", "blackhole", "neon", "flares", "balls"];
@@ -156,6 +159,10 @@ pub fn pick(obj: &Value, defaults: &Map<String, Value>) -> Map<String, Value> {
             }
         } else if k == "closedLook" {
             if v.as_str().is_some_and(|s| CLOSED_LOOKS.contains(&s)) {
+                out.insert(k.clone(), v.clone());
+            }
+        } else if k == "teamName" {
+            if v.as_str().is_some_and(|s| TEAM_NAMES.contains(&s)) {
                 out.insert(k.clone(), v.clone());
             }
         } else if k == "closedSong" {
