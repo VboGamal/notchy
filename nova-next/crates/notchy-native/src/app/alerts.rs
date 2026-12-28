@@ -78,9 +78,27 @@ fn language(kl: i64) -> (String, String) {
         0x19 => ("Русский", "RU"),
         0x16 => ("Português", "PT"),
         0x0d => ("עברית", "HE"),
-        _ => return (format!("0x{kl:x}"), "⌨".into()),
+        _ => return by_windows(kl as u32),
     };
     (name.into(), badge.into())
+}
+
+/// Any other language: its own name and two letters, as Windows has them.
+fn by_windows(kl: u32) -> (String, String) {
+    use windows::Win32::Globalization::*;
+    let ask = |what| {
+        let mut b = [0u16; 128];
+        let n = unsafe { GetLocaleInfoW(kl, what, Some(&mut b)) } as usize;
+        String::from_utf16_lossy(&b[..n.saturating_sub(1)])
+    };
+    let (name, short) = (ask(LOCALE_SNATIVELANGUAGENAME), ask(LOCALE_SISO639LANGNAME));
+    if name.is_empty() || short.is_empty() {
+        return ("Keyboard".into(), "⌨".into());
+    }
+    // "polski" stands beside "English"
+    let mut c = name.chars();
+    let name = c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect());
+    (name, short.to_uppercase())
 }
 
 fn ago(d: Duration) -> String {
@@ -443,7 +461,8 @@ mod tests {
     #[test]
     fn words_and_pictures() {
         assert_eq!([5, 150, 5400].map(|s| ago(Duration::from_secs(s))), ["after a few seconds", "after 3 min", "after 1 h 30 min"]);
-        assert_eq!((language(0x0c01).1.as_str(), language(0x0409).0.as_str(), language(0x0411).1.as_str()), ("ع", "English", "⌨"));
+        assert_eq!((language(0x0c01).1.as_str(), language(0x0409).0.as_str(), language(0x0415).1.as_str()), ("ع", "English", "PL"));
+        assert!(language(0x0415).0.starts_with("Polski") && !language(0x0411).0.contains("0x"));
         // left half blue, right half see-through red: made smaller, and a wide one cut to its middle
         let px: Vec<u8> = (0..8 * 4).flat_map(|i| if i % 8 < 4 { [255, 0, 0, 255] } else { [0, 0, 255, 0] }).collect();
         let p = small((8, 4, px.clone()), 2, 9);
