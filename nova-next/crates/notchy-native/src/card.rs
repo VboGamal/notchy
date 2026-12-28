@@ -41,6 +41,17 @@ pub struct Item {
     pub from: String,
     quran: bool,
 }
+impl Item {
+    /// The card's label. A du'a or dhikr that is itself a verse says so: it wears a verse's brackets and
+    /// number, and with only "دعاء" over it people took the label for a mistake.
+    pub fn label(&self) -> &'static str {
+        match (self.kind, self.quran) {
+            (Kind::Dhikr, true) => "ذكر من القرآن",
+            (Kind::Dua, true) => "دعاء من القرآن",
+            (kind, _) => kind.name(),
+        }
+    }
+}
 
 /// Every text, as the page's own list has them.
 pub fn items() -> Vec<Item> {
@@ -254,8 +265,21 @@ mod tests {
     fn every_text_is_read() {
         let all = items();
         let of = |k| all.iter().filter(|i| i.kind == k).count();
-        assert_eq!((of(Kind::Ayah), of(Kind::Dhikr), of(Kind::Dua)), (57, 33, 46));
+        assert_eq!((of(Kind::Ayah), of(Kind::Dhikr), of(Kind::Dua)), (57, 31, 48));
         assert!(all.iter().all(|i| !i.text.is_empty()) && all[0].from == "الرعد ٢٨");
+    }
+
+    #[test]
+    fn labels_say_what_a_text_is() {
+        for i in items() {
+            // only the Qur'an's own texts are written in its script (with its vowels)
+            assert_eq!(i.quran, i.text.contains('\u{64E}'), "{}", i.text);
+            let from = if i.kind == Kind::Ayah { "آية" } else { "من القرآن" };
+            assert_eq!(i.quran, i.label().contains(from), "{}", i.text);
+        }
+        let of = |has: &str| items().into_iter().find(|i| i.text.contains(has)).unwrap().label();
+        let at = |from: &str| items().into_iter().find(|i| i.from == from).unwrap().label();
+        assert_eq!((at("آل عمران ١٧٣"), at("طه ١١٤"), of("اللهم أنت ربي"), of("سبحان الملك")), ("ذكر من القرآن", "دعاء من القرآن", "دعاء", "ذكر"));
     }
 
     #[test]

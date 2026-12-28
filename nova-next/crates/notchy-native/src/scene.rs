@@ -3077,10 +3077,10 @@ impl Scene {
         let color = c.item.kind.color();
         let (left, right) = (r.x + 22.0, r.x + r.w - 22.0);
         let small = font(12.0, 600);
-        let w = 37.0 + kit.measure(c.item.kind.name(), small);
+        let w = 37.0 + kit.measure(c.item.label(), small);
         s.fill(s.snap_rect(Rect::new(right - w, 13.0, w, 22.0)), 11.0, color.alpha(0.14))?;
         s.icon(kit, MOON, Rect::new(right - 22.0, 18.0, 12.0, 12.0), S, color)?;
-        self.to_right(kit, s, c.item.kind.name(), small, right - 28.0, 24.0 - kit.line(small) / 2.0, 0.0, color)?;
+        self.to_right(kit, s, c.item.label(), small, right - 28.0, 24.0 - kit.line(small) / 2.0, 0.0, color)?;
         for (target, x, icon, side, w) in [(Target::Close, left, CROSS, 12.0, 2.4), (Target::Copy, left + 28.0, if f.copied { TICK } else { COPY }, 13.0, 2.0)] {
             let h = t.hover[target.index()];
             let b = Rect::new(x, 12.0, 24.0, 24.0);
