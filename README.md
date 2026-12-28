@@ -32,11 +32,11 @@ small: about 30 MB of memory and close to no processor time while it is closed.
 
 <img src="docs/phone.png" width="560" alt="A code for the phone's camera">
 
-Press **From phone** in the Clipboard tab and point your phone's camera at the code. A page opens in the
-phone's own browser, with nothing to install, and sends photos, videos, files and text to your PC over your
-Wi-Fi. Files land in `Downloads\Notchy`.
+Press **Send and receive** in the Clipboard tab and point your phone's camera at the code. A page opens in the
+phone's own browser, with nothing to install, and works both ways over your Wi-Fi: it sends photos, videos, files
+and text to your PC, and saves on the phone what your PC sends. What comes to the PC lands in `Downloads\Notchy`.
 
-**To phone** goes the other way: choose files, or drop them on the notch, and the same page offers them to the phone.
+To send from the PC, press **Choose files** beside the code, or drop files on the notch at any time.
 
 <img src="docs/to-phone.png" width="560" alt="A code that brings the PC's files to the phone">
 
@@ -105,7 +105,7 @@ Download [`Notchy.exe`](https://github.com/VboGamal/notchy/releases/latest/downl
 a single file with no installer (every version is in the [releases](https://github.com/VboGamal/notchy/releases)). The file is not signed, so Windows may ask before it runs it the
 first time: **More info**, then **Run anyway**. To start it with Windows, turn that on in its Settings.
 
-The first time you press **From phone** or **To phone**, Windows Firewall asks whether Notchy may receive on your network.
+The first time you press **Send and receive**, Windows Firewall asks whether Notchy may receive on your network.
 Allow it for the kind of network you are on (Windows calls most home Wi-Fi public).
 
 Settings are kept in `%APPDATA%\notchy-native`.

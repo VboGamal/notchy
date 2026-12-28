@@ -447,9 +447,8 @@ pub enum Target {
     RowEnd(usize),
     RowWhole(usize),
     Clear,
-    /// "From phone", "To phone"
+    /// "Send and receive", with the phone
     Phone,
-    ToPhone,
     /// 0 the big match, 1 and 2 the rows in sight; in an opened one 3 back, 4 its lineups
     Game(usize),
     Back,
@@ -510,7 +509,6 @@ impl Target {
             Target::FormAdd => 74,
             Target::Table(i) => 76 + i.min(7),
             Target::Phone => 84,
-            Target::ToPhone => 86,
             Target::Game(i) => 87 + i.min(4),
             Target::Boost => 85,
             Target::Keep => 92,
@@ -1076,15 +1074,17 @@ fn kind_icon(k: Kind) -> &'static [&'static str] {
         Kind::File => PAGE,
     }
 }
-/// The buttons in the Clipboard tab.
-fn phone_pills(kit: &Kit, x: f32, missed: bool) -> [(Target, &'static str, Rect); 2] {
-    let mut x = x + 436.0;
-    [(Target::Phone, "From phone"), (Target::ToPhone, "To phone")].map(|(t, said)| {
-        let w = kit.measure(said, PHONE_FONT) + 39.0;
-        x -= w + 8.0;
-        (t, said, Rect::new(x, if missed { 98.5 } else { 52.5 }, w, 25.0))
-    })
+/// The button in the Clipboard tab.
+fn phone_pill(kit: &Kit, x: f32, missed: bool) -> Rect {
+    let w = kit.measure(BOTH_WAYS, PHONE_FONT) + 39.0;
+    Rect::new(x + 428.0 - w, if missed { 98.5 } else { 52.5 }, w, 25.0)
 }
+const BOTH_WAYS: &str = "Send and receive";
+/// "Choose files" beside the phone's code.
+pub fn choose_button(kit: &Kit, r: Rect) -> Rect {
+    Rect::new(r.x + 152.0, r.y + 99.0, kit.measure(CHOOSE, PILL) + 28.0, 30.0)
+}
+const CHOOSE: &str = "Choose files";
 const PHONE_FONT: Font = font(12.0, 600);
 fn stop_look(s: &Surface, b: Rect) -> Result<()> {
     s.fill(b, b.w / 2.0, ALARM)?;
@@ -1197,8 +1197,8 @@ fn lists_hit(kit: &Kit, x0: f32, clips: bool, v: &lists::View, x: f32, y: f32) -
     if clips && Rect::new(x0 + 434.0, if missed { 96.0 } else { 50.0 }, 30.0, 30.0).has(x, y) {
         return Some(Target::Clear);
     }
-    if let Some((t, ..)) = phone_pills(kit, x0, missed).into_iter().find(|(.., b)| clips && b.has(x, y)) {
-        return Some(t);
+    if clips && phone_pill(kit, x0, missed).has(x, y) {
+        return Some(Target::Phone);
     }
     if !clips && Rect::new(x0, 54.0, 468.0, 40.0).has(x, y) {
         return Some(Target::Write);
@@ -2786,11 +2786,10 @@ impl Scene {
             }
             s.text(kit, "Copied", font(12.0, 400), x + 4.0, 57.0 + down, 0.0, 1000.0, false, SOFT)?;
             button(Rect::new(x + 434.0, 50.0 + down, 30.0, 30.0), CROSS, 17.0, SOFT.mix(WHITE, hover(Target::Clear)), hover(Target::Clear))?;
-            for (t, said, b) in phone_pills(kit, x, down > 0.0) {
-                s.fill(s.snap_rect(b), 9.0, MINT.alpha(0.15 + 0.12 * hover(t)))?;
-                s.icon(kit, PHONE, Rect::new(b.x + 10.0, b.y + 6.0, 13.0, 13.0), S, MINT)?;
-                s.text(kit, said, PHONE_FONT, b.x + 29.0, b.y + (b.h - kit.line(PHONE_FONT)) / 2.0, 0.0, 1000.0, false, MINT)?;
-            }
+            let b = phone_pill(kit, x, down > 0.0);
+            s.fill(s.snap_rect(b), 9.0, MINT.alpha(0.15 + 0.12 * hover(Target::Phone)))?;
+            s.icon(kit, PHONE, Rect::new(b.x + 10.0, b.y + 6.0, 13.0, 13.0), S, MINT)?;
+            s.text(kit, BOTH_WAYS, PHONE_FONT, b.x + 29.0, b.y + (b.h - kit.line(PHONE_FONT)) / 2.0, 0.0, 1000.0, false, MINT)?;
         } else {
             panel(kit, s, s.snap_rect(Rect::new(x, 54.0, 468.0, 40.0)), 12.0)?;
             let (key, small) = ("Ctrl + Alt + N", font(12.0, 400));
@@ -2964,10 +2963,15 @@ impl Scene {
                 }
             }
             let x = r.x + 152.0;
-            s.text(kit, &t.label, font(16.0, 650), x, r.y + 28.0, 0.0, 1000.0, false, WHITE)?;
-            s.text(kit, "Point the camera at the code.\nSame Wi-Fi as this PC.", font(12.5, 400), x, r.y + 54.0, 18.0, r.w - 168.0, true, SOFT)?;
-            s.fill(Rect::new(x, r.y + 105.0, 7.0, 7.0), 3.5, MINT)?;
-            return s.text(kit, &t.value, font(12.0, 600), x + 14.0, r.y + 100.0, 0.0, 1000.0, false, MINT);
+            s.text(kit, &t.label, font(16.0, 650), x, r.y + 20.0, 0.0, 1000.0, false, WHITE)?;
+            s.text(kit, "Point the camera at the code.\nSame Wi-Fi as this PC.", font(12.5, 400), x, r.y + 46.0, 18.0, r.w - 168.0, true, SOFT)?;
+            let (b, small) = (choose_button(kit, r), font(12.0, 600));
+            s.fill(s.snap_rect(b), 10.0, MINT)?;
+            let mid = b.y + b.h / 2.0;
+            s.text(kit, CHOOSE, PILL, b.x + 14.0, mid - kit.line(PILL) / 2.0, 0.0, 1000.0, false, Rgba(6.0, 38.0, 27.0, 1.0))?;
+            let x = b.x + b.w + 14.0;
+            s.fill(Rect::new(x, mid - 3.5, 7.0, 7.0), 3.5, MINT)?;
+            return s.text(kit, &t.value, small, x + 14.0, mid - kit.line(small) / 2.0, 0.0, r.x + r.w - x - 28.0, false, MINT);
         }
         let mid = r.y + r.h / 2.0;
         let icon = if t.note == Note::Update { ARRIVE } else { kind_icon(t.kind) };

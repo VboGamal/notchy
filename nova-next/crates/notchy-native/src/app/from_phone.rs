@@ -1,5 +1,5 @@
-//! "From phone" and "To phone" in the Clipboard tab: the code for the phone's camera, what comes from
-//! it, and the files chosen for it (or dropped on the island).
+//! "Send and receive" in the Clipboard tab: the code for the phone's camera, what comes from it, and
+//! the files chosen for it beside the code (or dropped on the island). One page on the phone does both.
 use super::*;
 use crate::{lists::Kind, qr};
 
@@ -16,14 +16,19 @@ pub(super) struct Phone {
 }
 
 impl App {
-    /// The button: the code, a new one if a phone has used it.
+    /// The button: the code, a new one if a phone has used it and left.
     pub(super) fn from_phone(&mut self, now: Instant) {
+        if let Some(p) = self.phone.as_mut().filter(|p| p.joined && p.server.live()) {
+            p.until = now + STAY;
+            self.pinned = false;
+            return self.show_code(now, "Connected");
+        }
         if self.serve(now) {
             self.show_code(now, "Waiting");
         }
     }
 
-    /// "To phone": which files, asked in a process of its own (Windows' dialog leaves tens of MB behind).
+    /// "Choose files": which ones, asked in a process of its own (Windows' dialog leaves tens of MB behind).
     pub(super) fn pick_files(&mut self) {
         static ASKING: AtomicBool = AtomicBool::new(false);
         self.pinned = false;
@@ -52,9 +57,14 @@ impl App {
         if files.is_empty() {
             return self.toast(now, Toast { note: Note::Words, label: "Only files can go to the phone".into(), ..Default::default() }, 3000);
         }
-        if let Some(p) = self.phone.as_mut().filter(|p| p.joined && p.server.live()) {
+        // a phone that locked meanwhile finds them on the same page when it wakes
+        if let Some(p) = self.phone.as_mut().filter(|p| p.joined) {
             p.until = now + STAY;
             p.server.give(files);
+            if !p.server.live() {
+                self.pinned = false;
+                return self.show_code(now, "Open your phone");
+            }
             return self.toast(now, Toast { note: Note::Video, label: "Ready on your phone".into(), ..Default::default() }, 2500);
         }
         if self.serve(now) {
@@ -98,13 +108,14 @@ impl App {
 
     fn show_code(&mut self, now: Instant, state: &str) {
         let Some(p) = &self.phone else { return };
-        let label = match p.server.giving() {
-            0 => "Send from your phone".into(),
-            1 => "Get it on your phone".into(),
-            n => format!("Get {n} files on your phone"),
+        let value = match p.server.giving() {
+            1 if !p.joined => "1 file ready".into(),
+            n if n > 1 && !p.joined => format!("{n} files ready"),
+            _ => state.into(),
         };
-        let ms = if p.joined { 2500 } else { (p.until - now).as_millis() as u64 };
-        self.toast(now, Toast { note: Note::Phone, stays: true, label, value: state.into(), code: Some(p.code), ..Default::default() }, ms);
+        // long enough to reach for "Choose files"
+        let ms = if p.joined { 6000 } else { (p.until - now).as_millis() as u64 };
+        self.toast(now, Toast { note: Note::Phone, stays: true, label: "Send and receive".into(), value, code: Some(p.code), ..Default::default() }, ms);
     }
 
     /// Time passes: the code comes back after another alert took its place, and all ends in time.
@@ -165,8 +176,12 @@ impl App {
         }
     }
 
-    /// A press on the code puts it away; on what came, its buttons (anywhere else is the main one).
+    /// "Choose files" leaves the code where it is, a press beside it puts it away; on what came, its buttons (anywhere else is the main one).
     pub(super) fn press_phone(&mut self, now: Instant, (x, y): (f32, f32)) {
+        if self.facts.toast.code.is_some() && choose_button(&self.kit, self.island(now)).has(x, y) {
+            self.down = None;
+            return self.pick_files();
+        }
         (self.down, self.hover) = (None, false);
         if self.facts.toast.code.is_some() {
             self.toast_until = None;

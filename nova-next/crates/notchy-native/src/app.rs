@@ -2585,7 +2585,7 @@ impl App {
                     self.take = Some(Take { file: PathBuf::new(), since: Some(now - Duration::from_secs(m.lParam.0 as u64)), go: None, stopped: false });
                 }
                 25 => self.recorded(now, record::News::Saved),
-                // "From phone" is pressed (0), and made-up things come: a photo (1), a text (2), a link (3)
+                // "Send and receive" is pressed (0), and made-up things come: a photo (1), a text (2), a link (3)
                 // Claude works (1), waits (2), is done (3), for 134 s and on
                 27 => {
                     let state = [ai::State::Working, ai::State::Waiting, ai::State::Done].get((m.lParam.0 - 1) as usize % 100).copied();
@@ -2909,7 +2909,6 @@ impl App {
                 self.show_lists();
             }
             Target::Phone => self.from_phone(now),
-            Target::ToPhone => self.pick_files(),
             Target::Row(i) if self.lists.file(i).is_some() => self.copy_files(now, &[self.lists.file(i).unwrap()]),
             // from the full view too, the copy goes to the top of the list, which shows again as in the page
             Target::Row(_) | Target::FullCopy => {

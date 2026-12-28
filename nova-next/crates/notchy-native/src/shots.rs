@@ -482,10 +482,10 @@ mod tests {
         let clip = |text: &str, phone| lists::Clip { text: text.into(), phone, ..Default::default() };
         tab("clipboard", 6, Facts { lists: lists::View { clips: vec![clip("IMG_2041.jpg", Some(lists::Kind::Photo)), clip("See you at the station at six", Some(lists::Kind::Text)), clip("https://example.com/recipe", None)], ..Default::default() }, ..none.clone() });
         let mut alert = |name: &'static str, t: Toast| states.push((name, Frame { toast: Layer::IN, ..still(t.room()) }, Facts { toast: t, ..none.clone() }));
-        alert("phone", Toast { note: Note::Phone, label: "Send from your phone".into(), value: "Waiting".into(), code: crate::qr::code("https://github.com/VboGamal/notchy"), ..Default::default() });
+        alert("phone", Toast { note: Note::Phone, label: "Send and receive".into(), value: "Waiting".into(), code: crate::qr::code("https://github.com/VboGamal/notchy"), ..Default::default() });
         alert("came", Toast { note: Note::Phone, label: "Photo from your phone".into(), value: "IMG_2041.jpg, 2.4 MB".into(), kind: lists::Kind::Photo, ..Default::default() });
         alert("message", Toast { note: Note::App, plain: true, label: "Sara: See you at seven".into(), value: "Open".into(), color: Some(Rgba(37.0, 211.0, 102.0, 1.0)), size: (348.0, 52.0), ..Default::default() });
-        alert("to-phone", Toast { note: Note::Phone, label: "Get it on your phone".into(), value: "Waiting".into(), code: crate::qr::code("https://github.com/VboGamal/notchy"), ..Default::default() });
+        alert("to-phone", Toast { note: Note::Phone, label: "Send and receive".into(), value: "2 files ready".into(), code: crate::qr::code("https://github.com/VboGamal/notchy"), ..Default::default() });
         // its rings on their way out
         let ringing = states.iter().find(|s| s.0 == "message").unwrap().clone();
         states.push(("rings", Frame { party: Some(0.6), ..ringing.1 }, ringing.2));
