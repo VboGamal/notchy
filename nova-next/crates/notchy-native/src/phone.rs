@@ -6,7 +6,7 @@
 use std::{
     fs::File,
     io::{self, BufRead, BufReader, Read, Write},
-    net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket},
+    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
@@ -113,8 +113,53 @@ impl Drop for Server {
 }
 
 /// This computer's address in the home's network (nothing is sent to find it).
-// shortcut: the network the internet comes through; with a VPN on that may be the wrong one
+/// With a VPN on, the internet comes through that, and the phone can't: then the Wi-Fi's or the cable's.
 pub fn address() -> Option<IpAddr> {
+    let used = outward();
+    let real = real();
+    if used.is_some_and(|u| real.contains(&u)) { used } else { real.first().copied().or(used) }
+}
+
+/// The addresses of the Wi-Fi and the cables that lead to a router.
+fn real() -> Vec<IpAddr> {
+    use windows::Win32::{NetworkManagement::{IpHelper::*, Ndis::IfOperStatusUp}, Networking::WinSock::{AF_INET, SOCKADDR_IN}};
+    let mut size = 32 << 10;
+    let mut all = Vec::new();
+    for _ in 0..3 {
+        // u64: the list's own alignment
+        let mut b = vec![0u64; size as usize / 8 + 1];
+        let first = b.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH;
+        match unsafe { GetAdaptersAddresses(AF_INET.0 as u32, GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER, None, Some(first), &mut size) } {
+            0 => {}
+            // ERROR_BUFFER_OVERFLOW: `size` is what it takes
+            111 => continue,
+            _ => break,
+        }
+        let mut at = first as *const IP_ADAPTER_ADDRESSES_LH;
+        while let Some(a) = unsafe { at.as_ref() } {
+            at = a.Next;
+            // IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211
+            if !matches!(a.IfType, 6 | 71) || a.OperStatus != IfOperStatusUp || a.FirstGatewayAddress.is_null() {
+                continue;
+            }
+            let mut u = a.FirstUnicastAddress;
+            while let Some(x) = unsafe { u.as_ref() } {
+                u = x.Next;
+                if x.Address.lpSockaddr.is_null() {
+                    continue;
+                }
+                let ip = Ipv4Addr::from(unsafe { (*(x.Address.lpSockaddr as *const SOCKADDR_IN)).sin_addr.S_un.S_addr }.to_ne_bytes());
+                if ip.is_private() {
+                    all.push(IpAddr::V4(ip));
+                }
+            }
+        }
+        break;
+    }
+    all
+}
+
+fn outward() -> Option<IpAddr> {
     let s = UdpSocket::bind("0.0.0.0:0").ok()?;
     s.connect("192.0.2.1:9").ok()?;
     s.local_addr().ok().map(|a| a.ip()).filter(|a| matches!(a, IpAddr::V4(a) if a.is_private()))
