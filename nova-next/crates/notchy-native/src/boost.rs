@@ -2,7 +2,7 @@
 //! leave the user's temp folder.
 use std::{
     fs,
-    os::windows::fs::MetadataExt,
+    os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -32,9 +32,30 @@ pub fn temp_folder() -> Option<PathBuf> {
     }
 }
 
-/// Deletes what is older than a day under `dir`, which stays. Links are neither followed nor removed,
-/// and what a program holds open stays. Returns the bytes freed.
+/// Deletes what is older than a day in the temp folder `dir`, which stays. A folder with anything in use
+/// stays whole: some programs unpack themselves there and open the rest of their files later.
 pub fn sweep(dir: &Path) -> u64 {
+    clear(dir, true)
+}
+
+/// A program has it open, or runs from it.
+fn in_use(file: &Path) -> bool {
+    // to write: that is what Windows refuses for a program that runs
+    let e = fs::File::options().write(true).share_mode(0).open(file).err().and_then(|e| e.raw_os_error());
+    // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION, ERROR_USER_MAPPED_FILE
+    matches!(e, Some(32 | 33 | 1224))
+}
+
+/// The same of anything under a folder. Links are not followed.
+fn any_in_use(dir: &Path) -> bool {
+    fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
+        let Ok(m) = fs::symlink_metadata(e.path()) else { return false };
+        m.file_attributes() & REPARSE == 0 && if m.is_dir() { any_in_use(&e.path()) } else { in_use(&e.path()) }
+    })
+}
+
+/// Links are neither followed nor removed, and what a program holds open stays. Returns the bytes freed.
+fn clear(dir: &Path, top: bool) -> u64 {
     let Ok(list) = fs::read_dir(dir) else { return 0 };
     let mut freed = 0;
     for e in list.flatten() {
@@ -47,7 +68,10 @@ pub fn sweep(dir: &Path) -> u64 {
         let made = [m.modified(), m.created()].into_iter().flatten().max();
         let old = made.is_some_and(|t| SystemTime::now().duration_since(t).is_ok_and(|a| a > KEEP));
         if m.is_dir() {
-            freed += sweep(&path);
+            if top && any_in_use(&path) {
+                continue;
+            }
+            freed += clear(&path, false);
             if old {
                 // only if nothing is left in it
                 let _ = fs::remove_dir(&path);
@@ -138,7 +162,7 @@ fn trim() {
 mod tests {
     use super::*;
     use std::fs::FileTimes;
-    use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
+    use std::os::windows::fs::FileTimesExt;
 
     fn aged(p: &Path, what: &str) {
         fs::write(p, what).unwrap();
@@ -172,14 +196,19 @@ mod tests {
         fs::write(temp.join("new"), "fresh").unwrap();
         aged(&outside.join("mine"), "keep me");
         aged(&temp.join("held"), "in use");
+        // a program unpacked there, with one of its files open
+        fs::create_dir_all(temp.join("app/data")).unwrap();
+        aged(&temp.join("app/open"), "in use");
+        aged(&temp.join("app/data/later"), "not open yet");
         // a junction needs no rights, unlike a symlink
         let linked = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(temp.join("link")).arg(&outside).output().unwrap().status.success();
         // open and sharing nothing, as a program that is using it
-        let held = fs::File::options().read(true).share_mode(0).open(temp.join("held")).unwrap();
+        let held = ["held", "app/open"].map(|f| fs::File::options().read(true).share_mode(0).open(temp.join(f)).unwrap());
 
         assert_eq!(sweep(&temp), 8);
         assert!(linked && outside.join("mine").exists() && temp.join("link").exists(), "a link was followed or removed");
         assert!(temp.join("new").exists() && temp.join("held").exists() && temp.join("sub").exists());
+        assert!(temp.join("app/data/later").exists(), "a running program lost a file");
         assert!(!temp.join("old").exists() && !temp.join("sub/old").exists());
 
         drop(held);
