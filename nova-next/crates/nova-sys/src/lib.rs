@@ -175,6 +175,10 @@ pub fn start_every(emit: impl Fn(String) + Send + 'static, tick_ms: u64) -> Send
                 }
                 next = Instant::now() + Duration::from_millis(tick_ms);
                 tick += 1;
+                // Windows can be too busy to answer just after sign-in: asked again, for a minute often
+                if st.mgr.is_none() && (tick % 20 == 0 && tick <= 120 || tick % 240 == 0) {
+                    st.mgr = media::wait(media::Manager::RequestAsync(), 2000);
+                }
 
                 let mut o = Line::new();
                 let session = media::current(st.mgr.as_ref());
