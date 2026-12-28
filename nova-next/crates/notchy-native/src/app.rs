@@ -566,6 +566,8 @@ struct App {
     drawn_at: Instant,
     /// how far the last picture reached
     reach: RECT,
+    /// how many times in a row something went wrong
+    failed: u32,
 }
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -788,7 +790,7 @@ pub fn run(trial: Trial) -> Result<()> {
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
-            start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(),
+            start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), failed: 0,
         };
         app.m.side = app.place.pose.side();
         app.show_side();
@@ -849,7 +851,8 @@ impl App {
                     return self.report();
                 }
                 if msg.hwnd == self.hwnd {
-                    self.input(&msg)?;
+                    let done = self.input(&msg);
+                    self.carry_on(done)?;
                 } else if msg.message == WM_KEYDOWN && msg.wParam.0 == VK_ESCAPE.0 as usize && self.month.as_ref().is_some_and(|m| m.0 == msg.hwnd) {
                     self.close_month();
                 }
@@ -859,7 +862,8 @@ impl App {
                 }
             }
             while let Ok(e) = rx.try_recv() {
-                self.event(e)?;
+                let done = self.event(e);
+                self.carry_on(done)?;
             }
             let now = Instant::now();
             if now >= poll {
@@ -877,7 +881,8 @@ impl App {
             }
             if now >= second {
                 second = now + Duration::from_secs(1);
-                self.second(now)?;
+                let done = self.second(now);
+                self.carry_on(done)?;
             }
             self.count_down(now);
             self.run_timer(now);
@@ -895,7 +900,16 @@ impl App {
             self.facts.rec = rec;
             self.set_mode(now);
             self.lyric();
-            let due = self.step(now)?;
+            let due = match self.step(now) {
+                Ok(due) => {
+                    self.failed = 0;
+                    due
+                }
+                Err(e) => {
+                    self.carry_on(Err(e))?;
+                    continue;
+                }
+            };
             if due == Due::Now {
                 // moving: the next frame at the display's own pace
                 let t = Instant::now();
@@ -943,6 +957,22 @@ impl App {
                 MsgWaitForMultipleObjectsEx(Some(&[timer]), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             }
         }
+    }
+
+    /// Something Windows refused for a moment (a display coming or going, no memory left) doesn't end the
+    /// notch: what it draws with is made again. The same again and again does.
+    fn carry_on(&mut self, done: Result<()>) -> Result<()> {
+        let Err(e) = done else { return Ok(()) };
+        self.failed += 1;
+        if self.failed > 5 {
+            return Err(e);
+        }
+        std::thread::sleep(Duration::from_millis(50 << self.failed));
+        if self.rescale().is_err() {
+            // tried again with the next picture
+            (self.dirty, self.shown) = (true, false);
+        }
+        Ok(())
     }
 
     // ---- prayers and reminders ----
@@ -3130,7 +3160,9 @@ impl App {
             if wave || meters {
                 let r = if meters { self.scene.bars(&self.s, &fr, &Facts { sys: Default::default(), ..self.facts.clone() }) } else if self.mode == Mode::Card { self.scene.time_bar(&self.s, &fr, None) } else if self.mode == Mode::Toast { self.scene.run_words(&self.kit, &self.s, &fr, &self.facts.toast, false) } else { self.scene.wave(&self.kit, &self.s, &fr, &self.facts, None) };
                 let k = self.place.k;
-                let rc = RECT { left: at.0 + (r.x * k) as i32 - 1, top: at.1 + (r.y * k) as i32 - 1, right: at.0 + ((r.x + r.w) * k) as i32 + 2, bottom: at.1 + ((r.y + r.h) * k) as i32 + 2 };
+                let (left, top) = ((at.0 + (r.x * k) as i32 - 1).clamp(0, self.s.w - 1), (at.1 + (r.y * k) as i32 - 1).clamp(0, self.s.h - 1));
+                // never past the picture's edge
+                let rc = RECT { left, top, right: (at.0 + ((r.x + r.w) * k) as i32 + 2).clamp(left + 1, self.s.w), bottom: (at.1 + ((r.y + r.h) * k) as i32 + 2).clamp(top + 1, self.s.h) };
                 self.under = Some((rc, self.rows(rc).flat_map(|r| self.s.pixels()[r].to_vec()).collect()));
                 self.tick(now, &fr);
             }
