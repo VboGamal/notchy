@@ -566,6 +566,8 @@ struct App {
     drawn_at: Instant,
     /// how far the last picture reached
     reach: RECT,
+    /// the keyboard in use when the shortcuts were last looked at
+    layout: HKL,
     /// how many times in a row something went wrong
     failed: u32,
 }
@@ -687,6 +689,21 @@ fn copy_text(hwnd: HWND, s: &str) -> Result<()> {
     }
 }
 
+/// The shortcuts' numbers and letters, with Ctrl+Alt: the island, a note, the microphone, the recorder.
+const KEYS: [(i32, char); 4] = [(1, 'I'), (2, 'N'), (3, 'K'), (4, 'R')];
+
+/// AltGr is Ctrl+Alt to Windows, and on some keyboards it writes a letter with one of these keys (ń, í).
+fn writes(key: char, layout: HKL) -> bool {
+    let mut held = [0u8; 256];
+    for k in [VK_CONTROL, VK_LCONTROL, VK_MENU, VK_RMENU] {
+        held[k.0 as usize] = 0x80;
+    }
+    let mut b = [0u16; 8];
+    // 4: the keyboard's own state stays as it is; under 0 is an accent that waits for its letter
+    let n = unsafe { ToUnicodeEx(key as u32, MapVirtualKeyExW(key as u32, MAPVK_VK_TO_VSC, Some(layout)), &held, &mut b, 4, Some(layout)) };
+    n < 0 || (n > 0 && b[0] >= 32)
+}
+
 /// Until that process has ended (10 seconds at most).
 pub fn wait_for(pid: u32) {
     use windows::Win32::{Foundation::CloseHandle, System::Threading::*};
@@ -790,7 +807,7 @@ pub fn run(trial: Trial) -> Result<()> {
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
-            start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), failed: 0,
+            start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), layout: HKL::default(), failed: 0,
         };
         app.m.side = app.place.pose.side();
         app.show_side();
@@ -2023,6 +2040,7 @@ impl App {
             }
         }
         self.keyboard(now, v);
+        self.share_keys();
         self.full = v["fs"] == true && self.features.bool("hideFullscreen") && !self.trial.hidden;
         // a film on the second display leaves the island on the first
         self.covered = self.full && v["fsOn"].as_i64() == Some(unsafe { MonitorFromPoint(POINT { x: self.place.left, y: self.place.top }, MONITOR_DEFAULTTONEAREST) }.0 as i64);
@@ -2032,6 +2050,18 @@ impl App {
         self.take_song();
         self.keep_on_top();
         Ok(())
+    }
+
+    /// On a keyboard that writes with one of the shortcuts, that one is let go: the letter comes first.
+    fn share_keys(&mut self) {
+        let layout = unsafe { GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None)) };
+        if layout.is_invalid() || std::mem::replace(&mut self.layout, layout) == layout {
+            return;
+        }
+        for (id, key) in KEYS.into_iter().take(if self.trial.hidden { 1 } else { 4 }) {
+            // one that is held already stays
+            let _ = unsafe { if writes(key, layout) { UnregisterHotKey(Some(self.hwnd), id) } else { RegisterHotKey(Some(self.hwnd), id, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, key as u32) } };
+        }
     }
 
     /// The song's words and state to what is drawn.
