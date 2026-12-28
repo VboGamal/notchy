@@ -639,21 +639,65 @@ pub struct Over {
     through: Vec<u8>,
 }
 impl Over {
+    /// From the pixels of `at` over white and over black.
+    pub fn new(at: RECT, white: &[u8], over: Vec<u8>) -> Over {
+        Over { at, through: Self::through(white, &over).collect(), over }
+    }
+    fn through<'a>(white: &'a [u8], over: &'a [u8]) -> impl Iterator<Item = u8> + 'a {
+        white.chunks_exact(4).zip(over.chunks_exact(4)).map(|(w, b)| w[1].saturating_sub(b[1]))
+    }
+    /// Only the box `r` of it anew (inside `at`).
+    pub fn patch(&mut self, r: RECT, white: &[u8], over: &[u8]) {
+        let (all, w) = ((self.at.right - self.at.left) as usize, (r.right - r.left) as usize);
+        for (y, (white, over)) in white.chunks_exact(w * 4).zip(over.chunks_exact(w * 4)).enumerate() {
+            let at = ((r.top - self.at.top) as usize + y) * all + (r.left - self.at.left) as usize;
+            self.over[at * 4..][..w * 4].copy_from_slice(over);
+            self.through[at..at + w].iter_mut().zip(Self::through(white, over)).for_each(|(to, v)| *to = v);
+        }
+    }
+    /// The pixels of a box of the picture.
+    pub fn cut(s: &Surface, r: RECT) -> Vec<u8> {
+        let mut all = Vec::with_capacity(((r.right - r.left) * (r.bottom - r.top) * 4) as usize);
+        Self::rows(s, r).for_each(|r| all.extend_from_slice(&s.pixels()[r]));
+        all
+    }
     fn rows(s: &Surface, r: RECT) -> impl Iterator<Item = std::ops::Range<usize>> {
         let w = s.w;
         (r.top..r.bottom).map(move |y| ((y * w + r.left) * 4) as usize..((y * w + r.right) * 4) as usize)
     }
-    /// The effect with it on top, into the window's picture.
+    /// The effect with it on top, into the window's picture: all of it at every step, so four pixels at once.
     pub fn lay(&self, s: &Surface, fx: &Fx) {
+        use std::arch::x86_64::*;
         let w = (self.at.right - self.at.left) as usize;
         let px = s.pixels_mut();
         for (((row, over), through), fx) in Self::rows(s, self.at).zip(self.over.chunks_exact(w * 4)).zip(self.through.chunks_exact(w)).zip(fx.px.chunks_exact(fx.w * 4)) {
-            for (((p, o), t), f) in px[row].chunks_exact_mut(4).zip(over.chunks_exact(4)).zip(through).zip(fx.chunks_exact(4)) {
-                let t = *t as u32 * 257;
-                for i in 0..3 {
-                    p[i] = (o[i] as u32 + ((f[i] as u32 * t + 32768) >> 16)).min(255) as u8;
+            let row = &mut px[row];
+            let mut mixed = |x: usize| {
+                let (to, o, t, f) = (&mut row[x * 4..][..16], &over[x * 4..][..16], &through[x..][..4], &fx[x * 4..][..16]);
+                let t = i32::from_ne_bytes([t[0], t[1], t[2], t[3]]);
+                // SAFETY: SSE2 is part of every x86-64, and each slice is just sixteen bytes long.
+                unsafe {
+                    let o = _mm_loadu_si128(o.as_ptr() as *const _);
+                    let v = if t == 0 { o } else {
+                        // the effect's light through it, with the fourth byte left out: the picture has its own
+                        let f = _mm_and_si128(_mm_loadu_si128(f.as_ptr() as *const _), _mm_set1_epi32(0x00ff_ffff));
+                        let t = _mm_cvtsi32_si128(t);
+                        let t = _mm_unpacklo_epi8(t, t);
+                        let t = _mm_unpacklo_epi16(t, t);
+                        let no = _mm_setzero_si128();
+                        let part = |f: __m128i, t: __m128i| {
+                            let v = _mm_add_epi16(_mm_mullo_epi16(f, t), _mm_set1_epi16(128));
+                            _mm_srli_epi16::<8>(_mm_add_epi16(v, _mm_srli_epi16::<8>(v)))
+                        };
+                        let lit = _mm_packus_epi16(part(_mm_unpacklo_epi8(f, no), _mm_unpacklo_epi8(t, no)), part(_mm_unpackhi_epi8(f, no), _mm_unpackhi_epi8(t, no)));
+                        _mm_adds_epu8(o, lit)
+                    };
+                    _mm_storeu_si128(to.as_mut_ptr() as *mut _, v);
                 }
-                p[3] = o[3];
+            };
+            (0..w / 4).for_each(|i| mixed(i * 4));
+            if w % 4 > 0 {
+                mixed(w - 4);
             }
         }
     }
@@ -1566,8 +1610,8 @@ impl Scene {
     /// The effect at this moment, made when there is none; false when nothing changed.
     pub fn stage(&mut self, kind: fx::Kind, k: f32, pose: Pose, n: fx::Now) -> bool {
         if !self.fx.as_ref().is_some_and(|f| f.is(kind, k)) {
-            let b = pose.body(Rect::new(0.0, 0.0, OPEN.0, OPEN.1));
-            self.fx = Some(Fx::new(kind, k, [b.x, b.y, b.w, b.h]));
+            self.fx = Some(Self::first(kind, k, pose, n));
+            self.fx_bmp = None;
         }
         let new = self.fx.as_mut().unwrap().draw(n);
         if new {
@@ -1576,27 +1620,49 @@ impl Scene {
         new
     }
 
-    /// The picture taken apart: what lies over the effect, from the picture over white and over black.
-    /// From then on only the effect is drawn, and laid under it. None when it doesn't fit in the window.
-    pub fn lift(&mut self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: &Touch) -> Result<Option<Over>> {
-        let Some((w, h)) = self.fx.as_ref().map(|f| (f.w as i32, f.h as i32)) else { return Ok(None) };
+    /// The effect with its first picture.
+    pub fn first(kind: fx::Kind, k: f32, pose: Pose, n: fx::Now) -> Fx {
+        let b = pose.body(Rect::new(0.0, 0.0, OPEN.0, OPEN.1));
+        let mut fx = Fx::new(kind, k, [b.x, b.y, b.w, b.h]);
+        fx.draw(n);
+        fx
+    }
+    /// Where a moving theme's effect is in the window's picture; None when it doesn't fit in it.
+    pub fn over_box(&self, s: &Surface, fr: &Frame) -> Option<RECT> {
+        let (w, h) = self.fx.as_ref().map(|f| (f.w as i32, f.h as i32))?;
         let ((ax, ay), at) = (Self::fx_at(s, fr), s.at.get());
         let (x, y) = (at.0 + (ax * s.k).round() as i32, at.1 + (ay * s.k).round() as i32);
-        let rc = RECT { left: x, top: y, right: (x + w).min(s.w), bottom: (y + h).min(s.h) };
-        if x < 0 || y < 0 || rc.right <= x || rc.bottom <= y {
-            return Ok(None);
+        let r = RECT { left: x, top: y, right: (x + w).min(s.w), bottom: (y + h).min(s.h) };
+        (x >= 0 && y >= 0 && r.right > x + 4 && r.bottom > y).then_some(r)
+    }
+    /// The picture, or a box of it, with one grey (0 .. 255) in the effect's place: from white and from
+    /// black comes what lies over the effect (Over), and then only the effect is drawn.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_on(&mut self, grey: f32, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: &Touch, only: Option<Rect>) -> Result<()> {
+        self.plate = Some(Rgba(grey, grey, grey, 1.0));
+        let done = self.draw_in(kit, s, fr, f, t, only);
+        self.plate = None;
+        done
+    }
+    /// All of the picture taken apart, at once.
+    pub fn lift(&mut self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: &Touch) -> Result<Option<Over>> {
+        let Some(at) = self.over_box(s, fr) else { return Ok(None) };
+        self.draw_on(255.0, kit, s, fr, f, t, None)?;
+        let white = Over::cut(s, at);
+        self.draw_on(0.0, kit, s, fr, f, t, None)?;
+        Ok(Some(Over::new(at, &white, Over::cut(s, at))))
+    }
+    /// What the seconds change in the still open island: the song's line, or the timer.
+    pub fn ticking(&self, kit: &Kit, fr: &Frame, f: &Facts) -> Option<Rect> {
+        match f.tab {
+            0 if f.dur > 0.0 => {
+                let p = Places::new(kit, fr.rect(), f, &fr.tabs);
+                let at = p.title.0 - 2.0;
+                Some(Rect::new(at, p.progress - 1.0, p.bar.x + p.bar.w + 46.0 - at, 20.0))
+            }
+            2 => Some(self.timer_box(fr, f)),
+            _ => None,
         }
-        let mut take = |c: f32| {
-            self.plate = Some(Rgba(c, c, c, 1.0));
-            let done = self.draw(kit, s, fr, f, t);
-            self.plate = None;
-            done.map(|_| Over::rows(s, rc).flat_map(|r| s.pixels()[r].to_vec()).collect::<Vec<u8>>())
-        };
-        let (white, over) = (take(255.0)?, take(0.0)?);
-        let through = white.chunks_exact(4).zip(over.chunks_exact(4)).map(|(w, b)| w[1].saturating_sub(b[1])).collect();
-        let over = Over { at: rc, over, through };
-        over.lay(s, self.fx.as_ref().unwrap());
-        Ok(Some(over))
     }
 
     /// The picture, or only what is in the box only of it.
@@ -1613,7 +1679,10 @@ impl Scene {
             Some(b) => s.begin_in(b),
             None => s.begin(),
         }
-        self.shadows(kit, s, sr, shape, fr)?;
+        // (a box taken apart is inside the island: nothing around it)
+        if only.is_none() || self.plate.is_none() {
+            self.shadows(kit, s, sr, shape, fr)?;
+        }
         if let Some(t) = fr.party.filter(|_| fr.peek.opacity <= 0.0) {
             self.rings(kit, s, shape, fr.r, f, fr.toast, t)?;
         }
@@ -1747,7 +1816,7 @@ impl Scene {
         }
         // a moving theme shines around it
         if let Some(c) = theme::now().filter(|n| n.live.is_some() && t > 0.0).map(|n| n.glow) {
-            s.shadow(kit, r, fr.r, top, Shadow { y: 3.0, blur: 26.0, spread: 1.0, color: c.alpha(0.55 * t.min(1.0)) })?;
+            s.halo(Rect::new(shape.x - 1.0, shape.y + 2.0, shape.w + 2.0, shape.h + 2.0), fr.r + 1.0, 13.0, c.alpha(0.55 * t.min(1.0)))?;
         }
         s.shadow(kit, r, fr.r, top, Shadow { y: m(6.0, to(1.0, 2.0)), blur: m(18.0, to(3.0, 4.0)), spread: m(-6.0, 0.0), color: black(m(0.45, to(0.18, 0.2))) })
     }

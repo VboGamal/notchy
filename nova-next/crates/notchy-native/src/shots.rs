@@ -1,5 +1,5 @@
 //! The same states as ref/ref.mjs, drawn here, against the page's own pictures.
-use windows::core::Result;
+use windows::{core::Result, Win32::Foundation::RECT};
 
 use crate::{blur, card::{self, Card, Kind}, paint::*, prayer::{Row, State, View}, lists, scene::*, sound, system, timer::{self, Chip, Phase}};
 
@@ -324,6 +324,24 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
                 let (lift, at) = (at.elapsed(), std::time::Instant::now());
                 over.lay(&s, scene.fx.as_ref().unwrap());
                 println!("{name} {what}: taken apart in {:.2} ms, laid in {:.2} ms, at most {} off", lift.as_secs_f32() * 1000.0, at.elapsed().as_secs_f32() * 1000.0, whole.iter().zip(s.pixels()).map(|(a, b)| a.abs_diff(*b)).max().unwrap());
+            }
+            if scene.fx.is_some() && what == "open" {
+                // a second later only its line is taken apart again: the same as all of it anew
+                let mut over = scene.lift(&kit, &s, &fr, &f, &Touch::default())?.expect("it fits");
+                let f = Facts { pos: 84.0, ..f.clone() };
+                let b = scene.ticking(&kit, &fr, &f).expect("a song");
+                let r = RECT { left: (b.x * K) as i32, top: (b.y * K) as i32, right: ((b.x + b.w) * K) as i32, bottom: ((b.y + b.h) * K) as i32 };
+                let at = std::time::Instant::now();
+                scene.draw_on(255.0, &kit, &s, &fr, &f, &Touch::default(), Some(b.inset(-2.0)))?;
+                let white = Over::cut(&s, r);
+                scene.draw_on(0.0, &kit, &s, &fr, &f, &Touch::default(), Some(b.inset(-2.0)))?;
+                over.patch(r, &white, &Over::cut(&s, r));
+                let took = at.elapsed();
+                over.lay(&s, scene.fx.as_ref().unwrap());
+                let part = s.pixels().to_vec();
+                scene.lift(&kit, &s, &fr, &f, &Touch::default())?.expect("it fits").lay(&s, scene.fx.as_ref().unwrap());
+                println!("{name}: a second in {:.2} ms, at most {} off", took.as_secs_f32() * 1000.0, part.iter().zip(s.pixels()).map(|(a, b)| a.abs_diff(*b)).max().unwrap());
+                scene.draw(&kit, &s, &fr, &Facts { pos: 83.0, ..f }, &Touch::default())?;
             }
             kit.write_png(&format!("{out}/theme-{name}-{what}.png"), &Pixels { w: s.w as usize, h: s.h as usize, px: s.pixels().to_vec() })?;
         }

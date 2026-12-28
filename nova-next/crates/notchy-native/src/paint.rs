@@ -813,6 +813,37 @@ impl Surface {
         Ok(())
     }
 
+    /// Light all around a rounded box that covers its middle, as far as a blur of `soft`: made from how
+    /// far each pixel is, with nothing to blur, so it costs little while the box grows.
+    pub fn halo(&self, r: Rect, radius: f32, soft: f32, c: Rgba) -> Result<()> {
+        if c.3 <= 0.0 {
+            return Ok(());
+        }
+        const STEPS: usize = 256;
+        let (k, far) = (self.k, soft * 2.6);
+        // half at the edge, nothing at `far` outside
+        let light: [u8; STEPS + 1] = std::array::from_fn(|i| {
+            // as a blur's edge falls off
+            let v = i as f32 / STEPS as f32 * 2.6;
+            (127.5 * (-v * (0.717 + 0.416 * v)).exp()) as u8
+        });
+        let (x0, y0) = (((r.x - far) * k).floor().max(-(self.at.get().0 as f32)), ((r.y - far) * k).floor().max(-(self.at.get().1 as f32)));
+        let (w, h) = ((((r.x + r.w + far) * k).ceil() - x0).max(0.0) as usize, (((r.y + r.h + far) * k).ceil() - y0).max(0.0) as usize);
+        let ((mx, my), by) = (r.center(), STEPS as f32 / far);
+        let mut a = vec![0u8; w * h];
+        let across: Vec<f32> = (0..w).map(|x| ((x as f32 + x0 + 0.5) / k - mx).abs() - r.w / 2.0 + radius).collect();
+        for (y, row) in a.chunks_exact_mut(w.max(1)).enumerate() {
+            let dy = ((y as f32 + y0 + 0.5) / k - my).abs() - r.h / 2.0 + radius;
+            let dy2 = dy.max(0.0) * dy.max(0.0);
+            for (a, dx) in row.iter_mut().zip(&across) {
+                let dx = if *dx > 0.0 { *dx } else { 0.0 };
+                let d = ((dx * dx + dy2).sqrt() - radius) * by;
+                *a = light[(d.max(0.0) as usize).min(STEPS)];
+            }
+        }
+        self.stamp(&a, w, h, (x0, y0), c)
+    }
+
     /// A blurred box-shadow of a rounded box, outside the box only (as browsers paint it). `square`:
     /// the top corners are square (the docked island).
     pub fn shadow(&self, kit: &Kit, r: Rect, radius: f32, square: bool, s: Shadow) -> Result<()> {

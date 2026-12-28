@@ -88,11 +88,18 @@ pub struct Fx {
     pub px: Vec<u8>,
     noise: Vec<f32>,
     cells: Vec<C>,
-    /// near the edge: which pixel, how far inside, and where along the edge
-    rim: Vec<(u32, f32, f32)>,
+    /// near the edge: which pixel, where along the edge in half CSS px, and how lit (Electric: how far inside)
+    rim: Vec<(u32, u32, f32)>,
+    /// where the words are, how much light is left, a byte for each of the pixels' bytes; and its box
     calm: Vec<u8>,
+    calm_at: [usize; 4],
+    /// two rows of cells as wide as the picture
+    wide: [Vec<u16>; 2],
     dist: Vec<f32>,
+    /// 0, 1, 2 ... a line of pixels
+    count: Vec<f32>,
     swirl: Vec<Swirl>,
+    melt: Vec<[f32; 6]>,
     crowd: Vec<u8>,
     drawn: Option<Now>,
 }
@@ -101,7 +108,7 @@ const TILE: usize = 256;
 
 fn h1(n: f32) -> f32 {
     let v = (n * 12.9898 + 4.1414).sin() * 43758.547;
-    v - v.floor()
+    fract(v)
 }
 fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
@@ -118,17 +125,50 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let x = ((x - a) / (b - a)).clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }
+/// x.floor(), which is a call into the C library on a plain x86-64. Only for what fits in an i32.
+#[inline(always)]
+fn down(x: f32) -> f32 {
+    let i = x as i32 as f32;
+    if i > x { i - 1.0 } else { i }
+}
+/// x.sin(), to a thousandth.
+#[inline(always)]
+fn sine(x: f32) -> f32 {
+    let v = x * (1.0 / PI);
+    let n = down(v + 0.5);
+    let v = (v - n) * PI;
+    let s = v * v;
+    let y = v * (1.0 - s * (1.0 / 6.0 - s * (1.0 / 120.0 - s * (1.0 / 5040.0))));
+    if n as i32 & 1 == 0 { y } else { -y }
+}
+/// `smooth`, and x.max(0.0), without their care for NaN, which keeps a loop from doing four at once.
+#[inline(always)]
+fn step(a: f32, b: f32, x: f32) -> f32 {
+    let x = above((x - a) * (1.0 / (b - a)));
+    let x = if x < 1.0 { x } else { 1.0 };
+    x * x * (3.0 - 2.0 * x)
+}
+#[inline(always)]
+fn above(x: f32) -> f32 {
+    if x > 0.0 { x } else { 0.0 }
+}
 fn fract(x: f32) -> f32 {
-    x - x.floor()
+    x - down(x)
+}
+/// x.hypot(y), without its care for huge numbers.
+#[inline(always)]
+fn long(x: f32, y: f32) -> f32 {
+    (x * x + y * y).sqrt()
 }
 /// Light to what a screen shows (a film's curve), 0..255.
 fn film(x: f32) -> f32 {
-    let x = x.max(0.0);
-    255.0 * (x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14)).min(1.0)
+    let x = above(x);
+    let v = x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14);
+    255.0 * if v < 1.0 { v } else { 1.0 }
 }
 /// e^-x, near enough for light.
 fn fade(x: f32) -> f32 {
-    let x = 1.0 + x.max(0.0) * 0.125;
+    let x = 1.0 + above(x) * 0.125;
     let x = x * x;
     let x = x * x;
     1.0 / (x * x)
@@ -168,14 +208,16 @@ impl Fx {
             for x in 0..w {
                 let (cx, cy) = ((x as f32 + 0.5) / k, (y as f32 + 0.5) / k);
                 let (qx, qy) = ((cx - mx).abs() - body[2] / 2.0 + ROUND, (cy - my).abs() - body[3] / 2.0 + ROUND);
-                let d = ROUND - (qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0));
+                let d = ROUND - (long(qx.max(0.0), qy.max(0.0)) + qx.max(qy).min(0.0));
                 if d > -1.0 && d < far {
                     // down the left side, along the bottom, up the right side
-                    rim.push(((y * w + x) as u32, d, if cx < W / 2.0 { cy + cx } else { 2.0 * H + cx - cy }));
+                    let u = if cx < W / 2.0 { cy + cx } else { 2.0 * H + cx - cy };
+                    let lit = if kind == Kind::Electric { d } else { fade((d - 1.2).abs() * 1.1) };
+                    rim.push(((y * w + x) as u32, (u * 2.0) as u32, lit));
                 }
             }
         }
-        Fx { kind, k, w, h, px: vec![255; w * h * 4], noise: clouds(), cells: vec![], rim, calm: vec![], dist: vec![], swirl: vec![], crowd: vec![], drawn: None }
+        Fx { kind, k, w, h, px: vec![255; w * h * 4], noise: clouds(), cells: vec![], rim, calm: vec![], calm_at: [0; 4], wide: Default::default(), dist: vec![], count: (0..w).map(|x| x as f32).collect(), swirl: vec![], melt: vec![], crowd: vec![], drawn: None }
     }
     pub fn is(&self, kind: Kind, k: f32) -> bool {
         self.kind == kind && self.k == k
@@ -202,10 +244,11 @@ impl Fx {
             self.edge(n);
         }
         if !n.media {
-            self.calm.clear();
-            self.calm.resize(self.w * self.h, 105);
-            self.calmed();
-            self.calm.clear();
+            for p in self.px.chunks_exact_mut(4) {
+                for (p, c) in p.iter_mut().zip([106u16, 106, 106, 256]) {
+                    *p = (*p as u16 * c >> 8) as u8;
+                }
+            }
         }
         true
     }
@@ -226,23 +269,26 @@ impl Fx {
             Kind::Flares => 0.70,
             Kind::Balls => 0.62,
         };
-        self.calm.reserve(self.w * self.h);
-        for y in 0..self.h {
+        let at = |v: f32, most: usize| ((v * self.k).max(0.0) as usize).min(most);
+        let (x0, x1, y0, y1) = (at(290.0 - 266.0, self.w), at(290.0 + 266.0, self.w), at(116.0 - 72.0, self.h), at(116.0 + 72.0, self.h));
+        self.calm_at = [x0, x1, y0, y1];
+        for y in y0..y1 {
             let dy = (y as f32 / self.k - 116.0) / 62.0;
-            for x in 0..self.w {
+            for x in x0..x1 {
                 let dx = (x as f32 / self.k - 290.0) / 230.0;
-                let d = dx * dx + dy * dy;
-                self.calm.push(if d >= 1.33 { 255 } else { (255.0 * (1.0 - most * smooth(1.15, 0.1, d.sqrt()))) as u8 });
+                let c = (255.0 * (1.0 - most * smooth(1.15, 0.1, long(dx, dy)))) as u8;
+                self.calm.extend([c, c, c, 255]);
             }
         }
     }
     fn calmed(&mut self) {
-        for (p, c) in self.px.chunks_exact_mut(4).zip(&self.calm) {
-            if *c < 255 {
-                let c = *c as u16;
-                p[0] = (p[0] as u16 * c / 255) as u8;
-                p[1] = (p[1] as u16 * c / 255) as u8;
-                p[2] = (p[2] as u16 * c / 255) as u8;
+        let [x0, x1, y0, _] = self.calm_at;
+        if self.calm.is_empty() {
+            return;
+        }
+        for (line, calm) in self.px.chunks_exact_mut(self.w * 4).skip(y0).zip(self.calm.chunks_exact((x1 - x0) * 4)) {
+            for (p, c) in line[x0 * 4..x1 * 4].iter_mut().zip(calm) {
+                *p = (*p as u16 * (*c as u16 + 1) >> 8) as u8;
             }
         }
     }
@@ -259,36 +305,109 @@ impl Fx {
         let s = step as f32 / self.k;
         for y in 0..gh {
             for x in 0..gw {
-                cells.push(f(&self.noise, x as f32 * s, y as f32 * s).map(film));
+                cells.push(f(&self.noise, x as f32 * s, y as f32 * s));
             }
         }
         self.cells = cells;
+        self.develop(1.0);
         self.stretch(step);
     }
 
-    /// The cells over the pixels.
-    fn stretch(&mut self, step: usize) {
-        let gw = self.w / step + 2;
-        let mut row = vec![[0f32; 4]; gw];
-        // half a level of unevenness hides the steps of dark slopes
-        const D: [[f32; 4]; 4] = [[0.03, 0.53, 0.16, 0.66], [0.78, 0.28, 0.91, 0.41], [0.22, 0.72, 0.09, 0.59], [0.97, 0.47, 0.84, 0.34]];
-        for (y, line) in self.px.chunks_exact_mut(self.w * 4).enumerate() {
-            let (cy, fy) = (y / step, (y % step) as f32 / step as f32);
-            let (a, b) = (&self.cells[cy * gw..][..gw], &self.cells[(cy + 1) * gw..][..gw]);
-            for ((r, a), b) in row.iter_mut().zip(a).zip(b) {
-                *r = [mix(a[2], b[2], fy), mix(a[1], b[1], fy), mix(a[0], b[0], fy), 255.0];
+    /// Fills `gw` x `gh` cells from every eighth, for light with nothing sharp in it: `f` gives it at a cell.
+    fn soft(&mut self, gw: usize, gh: usize, f: impl Fn(&[f32], f32, f32) -> C) {
+        const N: usize = 8;
+        let across = gw / N + 2;
+        let line = |y: usize| -> Vec<C> { (0..across).map(|x| f(&self.noise, (x * N) as f32, (y * N) as f32)).collect() };
+        let mut cells = std::mem::take(&mut self.cells);
+        cells.clear();
+        let (mut up, mut low) = (vec![], line(0));
+        for y in 0..gh {
+            if y % N == 0 {
+                up = std::mem::replace(&mut low, line(y / N + 1));
             }
-            let d = &D[y % 4];
-            for (c, px) in line.chunks_mut(step * 4).enumerate() {
-                let (a, b) = (row[c], row[c + 1]);
-                let by = 1.0 / step as f32;
-                let g: [f32; 4] = std::array::from_fn(|i| (b[i] - a[i]) * by);
-                for (i, p) in px.chunks_exact_mut(4).enumerate() {
-                    let v: [f32; 4] = std::array::from_fn(|j| a[j] + g[j] * i as f32 + d[i % 4]);
-                    p.copy_from_slice(&v.map(|v| v as u8));
+            let v = (y % N) as f32 / N as f32;
+            let mut a = mix3(up[0], low[0], v);
+            for x in 1..across {
+                let b = mix3(up[x], low[x], v);
+                let by = b.map(|b| b / N as f32);
+                let by: C = std::array::from_fn(|i| by[i] - a[i] / N as f32);
+                for i in 0..N.min(gw - (x - 1) * N) {
+                    cells.push(std::array::from_fn(|j| a[j] + by[j] * i as f32));
+                }
+                a = b;
+                if x * N >= gw {
+                    break;
                 }
             }
         }
+        self.cells = cells;
+    }
+    /// The cells' light as a screen shows it, `much` times.
+    fn develop(&mut self, much: f32) {
+        for c in self.cells.as_flattened_mut() {
+            *c = film(*c * much);
+        }
+    }
+
+    /// The cells over the pixels: all of the picture, every time, so in whole numbers (256 a level)
+    /// and eight at once.
+    fn stretch(&mut self, step: usize) {
+        use std::arch::x86_64::*;
+        let gw = self.w / step + 2;
+        // of 65536: the share of the cell after
+        let share: Vec<i16> = (0..step).map(|i| (i * 65536 / step) as u16 as i16).collect();
+        let mut wide = std::mem::take(&mut self.wide);
+        // SAFETY: SSE2 is part of every x86-64, and each pointer is into a slice of just that many.
+        let fill = |to: &mut Vec<u16>, cells: &[C]| unsafe {
+            to.resize((gw - 1) * step * 4, 0);
+            let level = |c: &C| {
+                let v = _mm_cvttps_epi32(_mm_mul_ps(_mm_setr_ps(c[2], c[1], c[0], 255.0), _mm_set1_ps(128.0)));
+                _mm_slli_epi16::<1>(_mm_packs_epi32(v, v))
+            };
+            let mut a = level(&cells[0]);
+            for (to, c) in to.chunks_exact_mut(step * 4).zip(&cells[1..]) {
+                let b = level(c);
+                for (to, by) in to.chunks_exact_mut(4).zip(&share) {
+                    let by = _mm_set1_epi16(*by);
+                    let v = _mm_add_epi16(_mm_mulhi_epu16(b, by), _mm_mulhi_epu16(a, _mm_xor_si128(by, _mm_set1_epi16(-1))));
+                    _mm_storel_epi64(to.as_mut_ptr() as *mut _, v);
+                }
+                a = b;
+            }
+        };
+        // half a level of unevenness hides the steps of dark slopes
+        const D: [[u16; 4]; 4] = [[8, 136, 41, 169], [200, 72, 233, 105], [56, 184, 23, 151], [248, 120, 215, 87]];
+        fill(&mut wide[1], &self.cells[..gw]);
+        for (y, line) in self.px.chunks_exact_mut(self.w * 4).enumerate() {
+            let (cy, i) = (y / step, y % step);
+            if i == 0 {
+                wide.swap(0, 1);
+                fill(&mut wide[1], &self.cells[(cy + 1) * gw..][..gw]);
+            }
+            let d = D[y % 4].map(|d| d as i16);
+            unsafe {
+                let (b, all) = (_mm_set1_epi16(share[i]), _mm_set1_epi16(-1));
+                let a = _mm_xor_si128(b, all);
+                let d = [_mm_setr_epi16(d[0], d[0], d[0], d[0], d[1], d[1], d[1], d[1]), _mm_setr_epi16(d[2], d[2], d[2], d[2], d[3], d[3], d[3], d[3])];
+                let n = line.len();
+                let (up, low) = (wide[0][..n].as_ptr(), wide[1][..n].as_ptr());
+                let eight = |at: usize, d: __m128i| {
+                    let (up, low) = (_mm_loadu_si128(up.add(at) as *const _), _mm_loadu_si128(low.add(at) as *const _));
+                    _mm_srli_epi16::<8>(_mm_add_epi16(_mm_add_epi16(_mm_mulhi_epu16(up, a), _mm_mulhi_epu16(low, b)), d))
+                };
+                let mut sixteen = |at: usize| _mm_storeu_si128(line.as_mut_ptr().add(at) as *mut _, _mm_packus_epi16(eight(at, d[0]), eight(at + 8, d[1])));
+                let mut at = 0;
+                while at + 16 <= n {
+                    sixteen(at);
+                    at += 16;
+                }
+                // the last few pixels again, with those before them
+                if at < n {
+                    sixteen(n - 16);
+                }
+            }
+        }
+        self.wide = wide;
     }
 
     fn put(&mut self, x: i32, y: i32, c: C) {
@@ -313,11 +432,25 @@ impl Fx {
     fn block(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, c: C, a: f32) {
         let (x0, x1, y0, y1) = (x0 * self.k, x1 * self.k, y0 * self.k, y1 * self.k);
         let c = c.map(film);
-        for y in y0.floor().max(0.0) as usize..(y1.ceil().max(0.0) as usize).min(self.h) {
-            let ay = (y1.min(y as f32 + 1.0) - y0.max(y as f32)).clamp(0.0, 1.0);
-            for x in x0.floor().max(0.0) as usize..(x1.ceil().max(0.0) as usize).min(self.w) {
+        let whole = [c[2] as u8, c[1] as u8, c[0] as u8, 255];
+        let (left, right) = (x0.max(0.0) as usize, (x1.ceil().max(0.0) as usize).min(self.w));
+        // the pixels all inside it
+        let inner = (x0.ceil().max(0.0) as usize).clamp(left.min(right), right)..(x1.max(0.0) as usize).min(self.w);
+        for y in y0.max(0.0) as usize..(y1.ceil().max(0.0) as usize).min(self.h) {
+            let ay = (y1.min(y as f32 + 1.0) - y0.max(y as f32)).clamp(0.0, 1.0) * a;
+            let line = &mut self.px[y * self.w * 4..][..self.w * 4];
+            let mut part = |x: usize| {
                 let ax = (x1.min(x as f32 + 1.0) - x0.max(x as f32)).clamp(0.0, 1.0);
-                lay(&mut self.px[(y * self.w + x) * 4..][..4], c, a * ax * ay);
+                lay(&mut line[x * 4..][..4], c, ax * ay);
+            };
+            if ay < 1.0 || inner.is_empty() {
+                (left..right).for_each(part);
+                continue;
+            }
+            (left..inner.start).for_each(&mut part);
+            (inner.end..right).for_each(part);
+            for p in line[inner.start * 4..inner.end * 4].chunks_exact_mut(4) {
+                p.copy_from_slice(&whole);
             }
         }
     }
@@ -329,27 +462,34 @@ impl Fx {
         let mid = H + W / 2.0;
         // it lights up as the island lands
         let up = smooth(0.15, 0.7, n.age);
-        for &(at, d, u) in &rim {
-            let p = &mut self.px[at as usize * 4..][..4];
-            let k = fade((d - 1.2).abs() * 1.1);
-            let c = match self.kind {
-                // charge that creeps along it
-                Kind::Electric => {
-                    let off = (d - 2.5 - 6.0 * cloud(&self.noise, u * 0.05, t * 3.0) * (0.35 + hit)).abs();
-                    let v = (0.9 + hit) * (0.2 + 0.8 * smooth(0.36, 0.66, cloud(&self.noise, u * 0.012 - t * 0.9, 3.0)));
-                    let k = v * (0.85 / (off + 0.55) - 0.09).max(0.0);
-                    [0.35 * k, 0.62 * k, 1.35 * k]
-                }
-                Kind::Chrome => oil(t * 0.4 + u * 0.004).map(|c| c * k),
-                Kind::Hole => {
-                    let v = k * (0.25 + 0.6 * hit) * (0.35 + 0.65 * smooth(-0.2, 1.0, (u / all * TAU - t * 1.3).cos()));
-                    [1.4 * v, 0.56 * v, 0.18 * v]
-                }
-                Kind::City => mix3([1.4, 0.1, 0.8], [0.1, 0.9, 1.4], 0.5 + 0.5 * (u * 0.012 - t * 2.0).sin()).map(|c| c * k * (0.55 + 0.6 * hit)),
-                Kind::Flares => mix3(RED, BLUE, smooth(mid - 60.0, mid + 60.0, u)).map(|c| c * k * (0.5 + 0.7 * hit)),
-                Kind::Balls => [0.0, 0.33, 0.67].map(|o: f32| (0.5 + 0.5 * (TAU * (u * 0.0018 - t * 0.25 + o)).cos()) * k * (0.65 + 0.5 * hit)),
-            };
-            shine(p, c.map(|c| c * up));
+        // its light here and there: along the edge it changes slowly
+        let along: Vec<(C, f32)> = (0..=(all * 2.0) as usize)
+            .map(|i| {
+                let u = i as f32 * 0.5;
+                let mut wide = 0.0;
+                let c = match self.kind {
+                    // charge that creeps along it
+                    Kind::Electric => {
+                        wide = 2.5 + 6.0 * cloud(&self.noise, u * 0.05, t * 3.0) * (0.35 + hit);
+                        let v = (0.9 + hit) * (0.2 + 0.8 * smooth(0.36, 0.66, cloud(&self.noise, u * 0.012 - t * 0.9, 3.0)));
+                        [0.35 * v, 0.62 * v, 1.35 * v]
+                    }
+                    Kind::Chrome => oil(t * 0.4 + u * 0.004),
+                    Kind::Hole => {
+                        let v = (0.25 + 0.6 * hit) * (0.35 + 0.65 * smooth(-0.2, 1.0, (u / all * TAU - t * 1.3).cos()));
+                        [1.4 * v, 0.56 * v, 0.18 * v]
+                    }
+                    Kind::City => mix3([1.4, 0.1, 0.8], [0.1, 0.9, 1.4], 0.5 + 0.5 * (u * 0.012 - t * 2.0).sin()).map(|c| c * (0.55 + 0.6 * hit)),
+                    Kind::Flares => mix3(RED, BLUE, smooth(mid - 60.0, mid + 60.0, u)).map(|c| c * (0.5 + 0.7 * hit)),
+                    Kind::Balls => [0.0, 0.33, 0.67].map(|o: f32| (0.5 + 0.5 * (TAU * (u * 0.0018 - t * 0.25 + o)).cos()) * (0.65 + 0.5 * hit)),
+                };
+                (c.map(|c| c * up), wide)
+            })
+            .collect();
+        for &(at, u, d) in &rim {
+            let (c, wide) = along[(u as usize).min(along.len() - 1)];
+            let k = if self.kind == Kind::Electric { (0.85 / ((d - wide).abs() + 0.55) - 0.09).max(0.0) } else { d };
+            shine(&mut self.px[at as usize * 4..][..4], c.map(|c| c * k));
         }
         self.rim = rim;
     }
@@ -359,13 +499,13 @@ impl Fx {
         let (t, hit) = (n.t, n.hit);
         let (px, py) = HEART;
         let near = 0.35 + hit;
-        self.light(4, |nz, x, y| {
+        self.light(6, |nz, x, y| {
             let (qx, qy) = (x * 0.012, y * 0.012);
             let warp = cloud(nz, qx * 1.7 - t * 0.1, qy * 1.7 - t * 0.1);
             let a = cloud(nz, qx + t * 0.12 + warp, qy - t * 0.08 + warp);
             let b = cloud(nz, qx * 1.6 - t * 0.25, qy * 1.6 + t * 0.1);
             let b = b * b * b * b * 3.0 * (0.6 + 2.2 * hit);
-            let r = fade((x - px).hypot(y - py) * 0.045) * near;
+            let r = fade(long(x - px, y - py) * 0.045) * near;
             let a = a * a * 1.8;
             [0.012 + 0.10 * a + 0.05 * b + 0.2 * r, 0.010 + 0.02 * a + 0.12 * b + 0.4 * r, 0.035 + 0.24 * a + 0.42 * b + r]
         });
@@ -390,7 +530,7 @@ impl Fx {
             return;
         }
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let len = dx.hypot(dy);
+        let len = long(dx, dy);
         let (dx, dy) = (dx / len, dy / len);
         let (st, k) = (tick + id * 17.0, self.k);
         // its way, a corner every 4 CSS px, in device pixels
@@ -423,21 +563,33 @@ impl Fx {
             for y in py {
                 let qy = y as f32 - y0;
                 let row = &mut self.dist[(y - ys.start) * wide..][px.start - xs.start..px.end - xs.start];
-                for (d, x) in row.iter_mut().zip(px.start..) {
-                    let qx = x as f32 - x0;
-                    let t = ((qx * ex + qy * ey) * by).clamp(0.0, 1.0);
+                for (d, x) in row.iter_mut().zip(&self.count[px.start..px.end]) {
+                    let qx = x - x0;
+                    let t = ((qx * ex + qy * ey) * by).max(0.0).min(1.0);
                     let (ox, oy) = (qx - ex * t, qy - ey * t);
-                    *d = d.min(ox * ox + oy * oy);
+                    let v = ox * ox + oy * oy;
+                    *d = if v < *d { v } else { *d };
                 }
             }
         }
         let power = power * (0.55 + 0.45 * h1(st));
-        for (y, row) in ys.zip(self.dist.chunks_exact(wide.max(1))) {
+        // its light at every twelfth of a CSS px away
+        const FINE: f32 = 12.0;
+        let light: [[u8; 4]; (FAR * FINE) as usize + 1] = std::array::from_fn(|i| {
+            let g = power * (1.0 / ((i as f32 + 0.5) / FINE + 0.4) - 1.0 / (FAR + 0.4)).max(0.0);
+            let white = g * g * 0.28;
+            let [r, g, b] = c.map(|c| ((c * g + white) * 255.0) as u8);
+            [b, g, r, 0]
+        });
+        for (y, row) in ys.zip(self.dist.chunks_exact_mut(wide.max(1))) {
+            for d in row.iter_mut() {
+                *d = d.sqrt() * (FINE / k);
+            }
             for (d, p) in row.iter().zip(self.px[(y * self.w + xs.start) * 4..].chunks_exact_mut(4)) {
-                if *d < far * far {
-                    let g = power * (1.0 / (d.sqrt() / k + 0.4) - 1.0 / (FAR + 0.4));
-                    let white = g * g * 0.28;
-                    shine(p, [c[0] * g + white, c[1] * g + white, c[2] * g + white]);
+                if let Some(l) = light.get(*d as usize) {
+                    for i in 0..4 {
+                        p[i] = p[i].saturating_add(l[i]);
+                    }
                 }
             }
         }
@@ -451,7 +603,7 @@ impl Fx {
         for y in 0..self.h {
             let dy = y as f32 / self.k - py;
             for x in 0..self.w {
-                let d = (x as f32 / self.k - px).hypot(dy) - r;
+                let d = long(x as f32 / self.k - px, dy) - r;
                 if d.abs() < wide * 2.0 {
                     let v = 1.0 - (d / (wide * 2.0)).powi(2);
                     shine(&mut self.px[(y * self.w + x) * 4..][..4], c.map(|c| c * v * v * power));
@@ -473,68 +625,97 @@ impl Fx {
         let strong = 0.10 + 0.22 * n.loud;
         let wave = |r: f32, age: f32, speed: f32, much: f32, die: f32| {
             let d = r - age * speed;
-            if d.abs() > 80.0 { 0.0 } else { much * fade(age * die) * (d * 0.13).sin() * fade(d * d / 1156.0) }
+            if d.abs() > 80.0 { 0.0 } else { much * fade(age * die) * sine(d * 0.13) * fade(d * d / 1156.0) }
         };
+        // the lumps' corners, looked up once each
+        const L: i32 = 32;
+        let a = t * 0.22;
+        let from = (down(a) as i32 - L / 2, down(a) as i32 - L / 2);
+        let corner: Vec<f32> = (0..L * L).map(|i| h1((from.0 + i % L) as f32 + (from.1 + i / L) as f32 * 57.0)).collect();
+        let corner = |x: f32, y: f32| corner[(((y as i32 - from.1) & (L - 1)) * L + ((x as i32 - from.0) & (L - 1))) as usize];
         let high: Vec<f32> = (0..gw * gh)
             .map(|i| {
                 let (x, y) = ((i % gw) as f32 * s - 2.0 * s, (i / gw) as f32 * s - 2.0 * s);
-                let a = t * 0.22;
                 let (mut qx, mut qy) = (x * 0.0066, y * 0.0066);
-                (qx, qy) = (qx + 0.55 * (qy * 2.1 + a * 2.0).sin(), qy + 0.55 * (qx * 1.7 - a * 1.6).cos());
-                (qx, qy) = (qx + 0.32 * (qy * 3.9 - a * 2.3).sin(), qy + 0.32 * (qx * 3.3 + a * 2.0).cos());
-                let r = (x - px).hypot(y - py);
-                0.5 + 0.5 * (qx * 2.3 + qy * 1.6 + a).sin() + 0.4 * lump(qx * 1.6 + a, qy * 1.6 + a) + wave(r, beat[0], 210.0, strong, 3.2) + wave(r, beat[1], 210.0, strong, 3.2) + wave(r, n.age, 430.0, 0.5, 1.4)
+                (qx, qy) = (qx + 0.55 * sine(qy * 2.1 + a * 2.0), qy + 0.55 * sine(qx * 1.7 - a * 1.6 + PI / 2.0));
+                (qx, qy) = (qx + 0.32 * sine(qy * 3.9 - a * 2.3), qy + 0.32 * sine(qx * 3.3 + a * 2.0 + PI / 2.0));
+                let r = long(x - px, y - py);
+                0.5 + 0.5 * sine(qx * 2.3 + qy * 1.6 + a) + 0.4 * lump(qx * 1.6 + a, qy * 1.6 + a, corner) + wave(r, beat[0], 210.0, strong, 3.2) + wave(r, beat[1], 210.0, strong, 3.2) + wave(r, n.age, 430.0, 0.5, 1.4)
             })
             .collect();
-        // smooth between the cells, so that no facet shows: each value from the three around it
+        // smooth between the cells, so that no facet shows: each value from the three around it. A line
+        // at a time and each step of it for all of the line, so that the compiler does four at once
         const F: usize = 3;
         let (cw, ch) = (self.w / F + 2, self.h / F + 2);
+        let spline = |v: f32| ([(0.5 - v) * (0.5 - v) * 0.5, 0.75 - v * v, (0.5 + v) * (0.5 + v) * 0.5], [v - 0.5, -2.0 * v, v + 0.5]);
+        let across: Vec<(usize, [f32; 3], [f32; 3])> = (0..cw)
+            .map(|x| {
+                let gx = (x * F) as f32 / S as f32 + 2.0;
+                let (w, s) = spline(gx - gx.round());
+                (gx.round() as usize - 1, w, s)
+            })
+            .collect();
+        // the film's colours all the way round, and the light of the beat by how far it is
+        const ROUND: usize = 1024;
+        let film_of: Vec<C> = (0..=ROUND).map(|i| oil(i as f32 / ROUND as f32 / 0.55)).collect();
         let mut cells = std::mem::take(&mut self.cells);
         cells.clear();
-        let spline = |v: f32| ([(0.5 - v) * (0.5 - v) * 0.5, 0.75 - v * v, (0.5 + v) * (0.5 + v) * 0.5], [v - 0.5, -2.0 * v, v + 0.5]);
-        let sheen = [-0.31f32, -0.487, 0.80];
-        for y in 0..ch {
+        cells.resize(cw * ch, [0.0; 3]);
+        let mut line = [const { vec![] }; 7].map(|mut v: Vec<f32>| {
+            v.resize(cw.max(gw), 0.0);
+            v
+        });
+        for (y, cells) in cells.chunks_exact_mut(cw).enumerate() {
+            let [up, slope, h, nx, ny, env, lit] = &mut line;
             let gy = (y * F) as f32 / S as f32 + 2.0;
-            let iy = gy.round();
-            let (wy, sy) = spline(gy - iy);
-            let iy = iy as usize;
+            let (wy, sy) = spline(gy - gy.round());
+            let iy = gy.round() as usize - 1;
+            let row = |j: usize| &high[(iy + j).min(gh - 1) * gw..][..gw];
+            for ((((up, slope), a), b), c) in up.iter_mut().zip(slope.iter_mut()).zip(row(0)).zip(row(1)).zip(row(2)) {
+                *up = a * wy[0] + b * wy[1] + c * wy[2];
+                *slope = a * sy[0] + b * sy[1] + c * sy[2];
+            }
+            for ((((ix, wx, sx), h), nx), ny) in across.iter().zip(h.iter_mut()).zip(nx.iter_mut()).zip(ny.iter_mut()) {
+                let (u, v) = (&up[*ix..*ix + 3], &slope[*ix..*ix + 3]);
+                *h = u[0] * wx[0] + u[1] * wx[1] + u[2] * wx[2];
+                *nx = -50.0 / s * (u[0] * sx[0] + u[1] * sx[1] + u[2] * sx[2]);
+                *ny = -50.0 / s * (v[0] * wx[0] + v[1] * wx[1] + v[2] * wx[2]);
+            }
             let cy = (y * F) as f32 / self.k;
-            for x in 0..cw {
-                let gx = (x * F) as f32 / S as f32 + 2.0;
-                let ix = gx.round();
-                let (wx, sx) = spline(gx - ix);
-                let ix = ix as usize;
-                let (mut h, mut dx, mut dy) = (0.0, 0.0, 0.0);
-                for j in 0..3 {
-                    let v = &high[((iy + j - 1).min(gh - 1)) * gw + ix - 1..][..3];
-                    let (a, b) = (v[0] * wx[0] + v[1] * wx[1] + v[2] * wx[2], v[0] * sx[0] + v[1] * sx[1] + v[2] * sx[2]);
-                    h += a * wy[j];
-                    dx += b * wy[j];
-                    dy += a * sy[j];
-                }
-                let (nx, ny) = (-dx / s * 50.0, -dy / s * 50.0);
-                let nz = 1.0 / (nx * nx + ny * ny + 1.0).sqrt();
-                let (nx, ny) = (nx * nz, ny * nz);
+            let by = F as f32 / self.k;
+            let far = (cy - py) * (cy - py);
+            for (x, ((((h, nx), ny), env), lit)) in h.iter_mut().zip(nx.iter_mut()).zip(ny.iter_mut()).zip(env.iter_mut()).zip(lit.iter_mut()).enumerate().take(cw) {
+                let nz = 1.0 / (*nx * *nx + *ny * *ny + 1.0).sqrt();
+                let (ax, ay) = (*nx * nz, *ny * nz);
                 // what it mirrors: a bright horizon, a lamp above, a window at the side
-                let (rx, ry) = (nz * nx + 0.5, nz * ny + 0.5);
-                let env = (smooth(0.30, 0.46, ry) * smooth(0.62, 0.52, ry) + smooth(0.74, 0.9, ry) * 0.9 + 0.55 * smooth(0.62, 0.70, rx) * smooth(0.86, 0.74, rx) + 0.08) * 0.72;
+                let (rx, ry) = (nz * ax + 0.5, nz * ay + 0.5);
+                *env = (step(0.30, 0.46, ry) * step(0.62, 0.52, ry) + step(0.74, 0.9, ry) * 0.9 + 0.55 * step(0.62, 0.70, rx) * step(0.86, 0.74, rx) + 0.08) * 0.72;
                 let side = 1.0 - nz;
-                let cx = (x * F) as f32 / self.k;
-                let f = oil(h * 1.05 + side * 1.7 + cx * 0.0011 + t * 0.05);
-                let sp = (nx * sheen[0] + ny * sheen[1] + nz * sheen[2]).max(0.0);
+                let cx = x as i32 as f32 * by;
+                *h = *h * 1.05 + side * 1.7 + cx * 0.0011 + t * 0.05;
+                let sp = above(ax * -0.31 + ay * -0.487 + nz * 0.80);
                 let sp = sp * sp;
                 let sp = sp * sp;
                 let sp = sp * sp;
-                let sp = (sp * sp * sp * sp) * (sp * sp * sp * sp) * 1.1;
-                let lit = 0.74 + 0.4 * n.hit * fade((cx - px).hypot(cy - py) * 0.012);
+                *nx = (sp * sp * sp * sp) * (sp * sp * sp * sp) * 1.1;
+                *ny = side;
+                let v = 1.0 + ((cx - px) * (cx - px) + far).sqrt() * (0.012 * 0.125);
+                let v = v * v;
+                let v = v * v;
+                *lit = 0.74 + 0.4 * n.hit / (v * v);
+            }
+            for (x, c) in cells.iter_mut().enumerate() {
+                let f = &film_of[(fract(h[x] * 0.55) * ROUND as f32) as usize & (ROUND - 1)];
+                let (env, side, sp, lit) = (env[x], ny[x], nx[x], lit[x]);
                 const INK: [(f32, f32, f32); 3] = [(0.015, 1.0, 0.043), (0.012, 1.0, 0.017), (0.05, 1.08, 0.077)];
-                cells.push(std::array::from_fn(|i| {
+                for i in 0..3 {
                     let (dark, lamp, more) = INK[i];
-                    film(((dark + (lamp - dark) * env) * (0.28 + 1.08 * f[i]) + f[i] * (side * 0.55 + 0.05) + more + sp) * lit)
-                }));
+                    c[i] = ((dark + (lamp - dark) * env) * (0.28 + 1.08 * f[i]) + f[i] * (side * 0.55 + 0.05) + more + sp) * lit;
+                }
             }
         }
         self.cells = cells;
+        self.develop(1.0);
         self.stretch(F);
         self.calmed();
         // glitter
@@ -563,13 +744,13 @@ impl Fx {
         if self.swirl.is_empty() {
             for i in 0..gw * gh {
                 let (qx, qy) = turned((i % gw) as f32 * s, (i / gw) as f32 * s);
-                let away = qx.hypot(qy);
+                let away = long(qx, qy);
                 // the disc lies nearly flat: its far side is behind the hole
                 let (dx, dy) = (qx, qy / 0.24);
-                let r = dx.hypot(dy);
+                let r = long(dx, dy);
                 let seen = if qy < 0.0 { smooth(R - 2.0, R + 3.0, away) } else { smooth(R - 6.0, R + 2.0, away) };
                 let m = smooth(38.0, 50.0, r) * (-(r - 54.0).max(0.0) * 0.0125).exp() * seen;
-                if m < 0.004 {
+                if m < 0.008 {
                     continue;
                 }
                 let a = dy.atan2(dx);
@@ -580,27 +761,36 @@ impl Fx {
             }
         }
         let beat = 0.8 + 0.95 * hit;
-        let mut cells = std::mem::take(&mut self.cells);
-        cells.clear();
-        for i in 0..gw * gh {
-            let (x, y) = ((i % gw) as f32 * s, (i / gw) as f32 * s);
-            let v = self.cloud(x * 0.011 + t * 0.03, y * 0.011);
+        self.soft(gw, gh, |nz, x, y| {
+            let (x, y) = (x * s, y * s);
+            let v = cloud(nz, x * 0.011 + t * 0.03, y * 0.011);
             let v = v * v * 1.8;
-            let (qx, qy) = turned(x, y);
-            let r = qx.hypot(qy);
             let mut c = [0.008 + 0.05 * v, 0.008 + 0.02 * v, 0.02 + 0.10 * v];
-            if r < 110.0 {
-                // the light bent over its top, and the ring of light at its edge
+            add3(&mut c, [0.9, 0.35, 0.12], fade(long(x - px, y - py) * 0.022) * 0.28 * beat);
+            c
+        });
+        let mut cells = std::mem::take(&mut self.cells);
+        // near the hole: the light bent over its top, and the ring of light at its edge
+        const NEAR: f32 = 66.0;
+        for iy in ((py - NEAR) / s) as usize..(((py + NEAR) / s) as usize + 1).min(gh) {
+            for ix in ((px - NEAR) / s) as usize..(((px + NEAR) / s) as usize + 1).min(gw) {
+                let (qx, qy) = turned(ix as f32 * s, iy as f32 * s);
+                let r = long(qx, qy);
+                if r >= NEAR {
+                    continue;
+                }
+                let c = &mut cells[iy * gw + ix];
                 let d = (r - R - 9.0) / 5.5;
                 let halo = fade(d * d) * (0.55 + 0.45 * self.cloud(qx.abs() * 0.08 + t * 1.5, r * 0.12)) * if qy < 0.0 { 1.25 } else { 0.55 } * beat;
-                add3(&mut c, [1.7, 0.85, 0.32], halo);
+                add3(c, [1.7, 0.85, 0.32], halo);
                 let dark = smooth(R - 2.5, R + 0.5, r);
-                c = c.map(|c| c * dark);
+                *c = c.map(|c| c * dark);
                 let d = (r - R - 1.0) / 1.5;
-                add3(&mut c, [1.9, 1.5, 1.1], fade(d * d) * beat);
+                add3(c, [1.9, 1.5, 1.1], fade(d * d) * beat);
+                if r < R + 1.0 {
+                    add3(c, [0.9, 0.35, 0.12], fade(r * 0.022) * 0.28 * beat * (1.0 - dark));
+                }
             }
-            add3(&mut c, [0.9, 0.35, 0.12], fade(r * 0.022) * 0.28 * beat);
-            cells.push(c);
         }
         // the disc turns faster inside than outside. Two turns, each fading as it is wound up, so
         // that it never winds into thin lines
@@ -617,10 +807,8 @@ impl Fx {
             let v = v * 1.42;
             add3(&mut cells[w.at as usize], w.c, v * v * v.sqrt() * beat);
         }
-        for c in &mut cells {
-            *c = c.map(|c| film(c * 1.1));
-        }
         self.cells = cells;
+        self.develop(1.1);
         self.stretch(S);
         // stars drawn in, and bent round the hole
         for i in 0..150 {
@@ -642,11 +830,11 @@ impl Fx {
         let (t, hit) = (n.t, n.hit);
         let base = H - 44.0;
         let sun = (408.0, base - 92.0);
-        self.light(4, |_, x, y| {
+        self.light(8, |_, x, y| {
             let v = (y / base).clamp(0.0, 1.0);
             let v = v * v * v.sqrt();
             let mut c = mix3([0.02, 0.012, 0.07], [0.34, 0.04, 0.30], v);
-            add3(&mut c, [0.9, 0.08, 0.55], fade((x - sun.0).hypot(y - sun.1) * 0.02) * 0.32 * (1.0 + hit));
+            add3(&mut c, [0.9, 0.08, 0.55], fade(long(x - sun.0, y - sun.1) * 0.02) * 0.32 * (1.0 + hit));
             c.map(|c| c * (1.0 + 0.8 * (-n.age * 4.0).exp()))
         });
         // the sun, cut by dark lines near its foot
@@ -730,11 +918,21 @@ impl Fx {
             let (above, below) = self.px.split_at_mut(from * self.w * 4);
             let line = &mut below[(y - from) * self.w * 4..][..self.w * 4];
             let dark = fade(d * 0.018);
-            for x in 0..self.w {
+            // how far it bends and how much it gives back, every eighth pixel: between them it is even
+            let sway = (d * 1.1 - t * 7.0).sin() * 0.8;
+            let ripple = |x: usize| {
                 let cx = x as f32 / k;
-                let bend = (cloud(&self.noise, cx * 0.05, d * 0.55 - t * 3.0) - 0.47) * d * 1.1 + (d * 1.1 - t * 7.0).sin() * 0.8;
-                let sx = (x as f32 + bend * k).clamp(0.0, self.w as f32 - 1.0) as usize;
-                let v = dark * (0.42 + 0.75 * cloud(&self.noise, cx * 0.03, d * 0.3 - t * 2.0));
+                (((cloud(&self.noise, cx * 0.05, d * 0.55 - t * 3.0) - 0.47) * d * 1.1 + sway) * k, dark * (0.42 + 0.75 * cloud(&self.noise, cx * 0.03, d * 0.3 - t * 2.0)))
+            };
+            let (mut from, mut to) = ((0.0, 0.0), ripple(0));
+            for x in 0..self.w {
+                if x % 8 == 0 {
+                    from = to;
+                    to = ripple(x + 8);
+                }
+                let part = (x % 8) as f32 * 0.125;
+                let sx = (x as f32 + mix(from.0, to.0, part)).clamp(0.0, self.w as f32 - 1.0) as usize;
+                let v = mix(from.1, to.1, part);
                 let a = &above[(up * self.w + sx) * 4..][..4];
                 let p = &mut line[x * 4..][..4];
                 for i in 0..3 {
@@ -767,7 +965,7 @@ impl Fx {
         const AT: [f32; 4] = [-205.0, -60.0, 92.0, 212.0];
         let flare = |i: usize| (AT[i], -34.0 - 6.0 * (t * 2.0 + i as f32 * 2.0).sin() - 7.0 * hit);
         let shake: [f32; 4] = std::array::from_fn(|i| 0.75 + 0.5 * self.cloud(t * 22.0, i as f32 * 3.3));
-        self.light(4, |nz, x, y| {
+        self.light(6, |nz, x, y| {
             let (qx, qy) = (x - 250.0, y - H);
             let up = -qy;
             let mut c = [0.0; 3];
@@ -791,7 +989,7 @@ impl Fx {
             for i in 0..4 {
                 let (fx, fy) = flare(i);
                 let hue = if i < 2 { RED } else { BLUE };
-                let g = fade((qx - fx).hypot(qy - fy) * 0.055) * shake[i] * (0.5 + 0.8 * hit);
+                let g = fade(long(qx - fx, qy - fy) * 0.055) * shake[i] * (0.5 + 0.8 * hit);
                 add3(&mut c, [hue[0] * 2.2 + 0.5, hue[1] * 2.2 + 0.5, hue[2] * 2.2 + 0.5], g);
             }
             c.map(|c| c * (1.05 + 0.7 * (-n.age * 4.0).exp()))
@@ -853,18 +1051,18 @@ impl Fx {
                     // from the middle of the head, up
                     let (x, y) = ((i % bw) as f32 * one - 23.0, 36.0 - (i / bw) as f32 * one);
                     let h = [0.2, 0.42, 0.5, 0.62, 0.7, 0.78, 0.9, 0.96][who];
-                    let mut m = x.hypot(y * 0.86) - 4.6;
-                    m = m.min(x.hypot((y + 17.0) * 0.92) - 10.5);
+                    let mut m = long(x, y * 0.86) - 4.6;
+                    m = m.min(long(x, (y + 17.0) * 0.92) - 10.5);
                     let sw = (sway as f32 - 2.0) * 1.25;
                     let line = |a: (f32, f32), b: (f32, f32), thick: f32, thin: f32| {
                         let (px, py, bx, by) = (x - a.0, y - a.1, b.0 - a.0, b.1 - a.1);
                         let t = ((px * bx + py * by) / (bx * bx + by * by)).clamp(0.0, 1.0);
-                        (px - bx * t).hypot(py - by * t) - mix(thick, thin, t)
+                        long(px - bx * t, py - by * t) - mix(thick, thin, t)
                     };
                     for side in [-1.0, 1.0] {
                         if h > 0.35 && (side < 0.0 || h > 0.55) {
                             let hand = (side * (11.0 + 4.0 * fract(h * 7.0)) + sw, 9.0 + 5.0 * fract(h * 5.0));
-                            m = m.min(line((side * 8.5, -9.0), hand, 2.6, 1.7)).min((x - hand.0).hypot(y - hand.1) - 2.3);
+                            m = m.min(line((side * 8.5, -9.0), hand, 2.6, 1.7)).min(long(x - hand.0, y - hand.1) - 2.3);
                         }
                     }
                     if h > 0.92 {
@@ -889,15 +1087,22 @@ impl Fx {
                 let c = mix3(RED, BLUE, right).map(|c| film(c * (0.10 + 0.16 * n.hit) * (1.0 - f)) + 2.0);
                 let (ox, oy) = (((x - 23.0) * self.k).round() as i32, ((H - up - 36.0) * self.k).round() as i32);
                 let sprite = &self.crowd[(who * 5 + sway.min(4)) * bw * bh..][..bw * bh];
+                let c = [c[2] as u16, c[1] as u16, c[0] as u16, 255];
                 for (y, row) in sprite.chunks_exact(bw).enumerate() {
                     let y = y as i32 + oy;
                     if y < 0 || y >= self.h as i32 {
                         continue;
                     }
-                    for (x, a) in row.iter().enumerate() {
-                        let x = x as i32 + ox;
-                        if *a > 0 && x >= 0 && x < self.w as i32 {
-                            lay(&mut self.px[(y as usize * self.w + x as usize) * 4..][..4], c, *a as f32 / 255.0);
+                    let (from, to) = ((-ox).clamp(0, bw as i32) as usize, (self.w as i32 - ox).clamp(0, bw as i32) as usize);
+                    if from >= to {
+                        continue;
+                    }
+                    let line = &mut self.px[(y as usize * self.w + (ox + from as i32) as usize) * 4..][..(to - from) * 4];
+                    for (p, a) in line.chunks_exact_mut(4).zip(&row[from..to]) {
+                        let a = *a as u16;
+                        for i in 0..4 {
+                            let v = p[i] as u16 * (255 - a) + c[i] * a + 128;
+                            p[i] = (v + (v >> 8) >> 8) as u8;
                         }
                     }
                 }
@@ -909,13 +1114,15 @@ impl Fx {
 
     // ---- 6: glossy balls that melt into each other ----
     fn balls(&mut self, n: Now) {
-        const S: usize = 2;
+        const S: usize = 3;
         let (t, hit) = (n.t, n.hit);
         let step = S as f32 / self.k;
         let (gw, gh) = (self.w / S + 2, self.h / S + 2);
         let (x0, y0) = (-W / 2.0, -H / 2.0);
         // how much ball there is, its slope and its colour: each ball only where it reaches
-        let mut f = vec![[0f32; 6]; gw * gh];
+        let mut f = std::mem::take(&mut self.melt);
+        f.clear();
+        f.resize(gw * gh, [0f32; 6]);
         const HUE: [C; 4] = [[1.5, 0.16, 0.55], [1.6, 0.62, 0.10], [0.36, 0.12, 1.6], [1.55, 0.30, 0.26]];
         for i in 0..11 {
             let k = i as f32;
@@ -954,21 +1161,23 @@ impl Fx {
                 }
             }
         }
-        let mut cells = std::mem::take(&mut self.cells);
-        cells.clear();
+        self.soft(gw, gh, |_, x, y| {
+            let (cx, cy) = (x0 + x * step, y0 + y * step);
+            let y = y / gh as f32;
+            let glow = fade(long((cx - 74.0) * 0.7, cy - 60.0) * 0.012) * (0.35 + 0.45 * hit);
+            [0.03 + 0.08 * y + 0.35 * glow, 0.012 + 0.018 * y + 0.08 * glow, 0.07 + 0.10 * y + 0.5 * glow]
+        });
         let light = [-0.419f32, -0.698, 0.581];
-        for (i, q) in f.iter().enumerate() {
-            let (x, y) = (x0 + (i % gw) as f32 * step, (i / gw) as f32 / gh as f32);
-            let glow = fade((((x - 74.0) * 0.7).powi(2) + (y0 + (i / gw) as f32 * step - 60.0).powi(2)).sqrt() * 0.012) * (0.35 + 0.45 * hit);
-            let mut c = [0.03 + 0.08 * y + 0.35 * glow, 0.012 + 0.018 * y + 0.08 * glow, 0.07 + 0.10 * y + 0.5 * glow];
+        for (cell, q) in self.cells.iter_mut().zip(&f) {
             if q[0] > 0.02 {
+                let mut c = *cell;
                 let sum = (q[3] + q[4] + q[5]) / 3.0;
                 let hue = [q[3], q[4], q[5]].map(|v| v / sum.max(1e-5) * 0.62);
                 let near = q[0].min(1.0);
                 c = c.map(|c| c * (1.0 - 0.35 * smooth(0.45, 1.0, near)));
                 add3(&mut c, hue, 0.16 * near * near * near);
                 // how sharp its edge is, by the slope there: about a cell and a half
-                let slope = q[1].hypot(q[2]);
+                let slope = long(q[1], q[2]);
                 let m = ((q[0] - 1.0) / (slope * step * 1.5).max(1e-4) + 0.5).clamp(0.0, 1.0);
                 if m > 0.0 {
                     // round like a drop: steep at its edge, level in its middle
@@ -988,10 +1197,11 @@ impl Fx {
                     let b: C = std::array::from_fn(|i| hue[i] * (0.16 + 0.95 * df) + hue[i] * hue[i] * under + sky[i] * fr + window + sp);
                     c = mix3(c, b, m);
                 }
+                *cell = c;
             }
-            cells.push(c.map(|c| film(c * 1.05)));
         }
-        self.cells = cells;
+        self.melt = f;
+        self.develop(1.05);
         self.stretch(S);
         self.calmed();
         self.ring(n.age * 430.0, 8.0, (-n.age * 2.4).exp() * 0.6, [0.9, 0.35, 1.0]);
@@ -1001,20 +1211,21 @@ impl Fx {
 const RED: C = [1.35, 0.03, 0.17];
 const BLUE: C = [0.03, 0.22, 1.25];
 
+#[inline(always)]
 fn cloud(n: &[f32], x: f32, y: f32) -> f32 {
+    let n: &[f32; TILE * TILE] = n.try_into().unwrap();
     let (x, y) = (x * 16.0, y * 16.0);
-    let (ix, iy) = (x.floor(), y.floor());
+    let (ix, iy) = (down(x), down(y));
     let (fx, fy) = (x - ix, y - iy);
     let (ix, iy) = (ix as i32 as usize, iy as i32 as usize);
     let at = |x: usize, y: usize| n[(y & (TILE - 1)) * TILE + (x & (TILE - 1))];
     mix(mix(at(ix, iy), at(ix.wrapping_add(1), iy), fx), mix(at(ix, iy.wrapping_add(1)), at(ix.wrapping_add(1), iy.wrapping_add(1)), fx), fy)
 }
-/// Smooth lumps, about one a unit.
-fn lump(x: f32, y: f32) -> f32 {
-    let (ix, iy) = (x.floor(), y.floor());
+/// Smooth lumps, about one a unit; `h1` of each corner from `at`.
+fn lump(x: f32, y: f32, at: impl Fn(f32, f32) -> f32) -> f32 {
+    let (ix, iy) = (down(x), down(y));
     let ease = |v: f32| v * v * v * (v * (v * 6.0 - 15.0) + 10.0);
     let (fx, fy) = (ease(x - ix), ease(y - iy));
-    let at = |x: f32, y: f32| h1(x + y * 57.0);
     mix(mix(at(ix, iy), at(ix + 1.0, iy), fx), mix(at(ix, iy + 1.0), at(ix + 1.0, iy + 1.0), fx), fy)
 }
 /// The colours of a film of oil, round and round.
@@ -1071,7 +1282,7 @@ pub fn flow(px: &mut [u8], (w, h, row): (usize, usize, usize), k: f32, gap: [f32
                 let veil = if cy * at[i] > 0.0 && cy.abs() < at[i].abs() { 0.10 + 0.42 * cy.abs() / at[i].abs() } else { 0.0 };
                 add3(&mut c, hue[i], line + veil);
             }
-            let away = ((cx - gx).abs() - gap[2] / 2.0 + 6.0).max(0.0).hypot((cy + mid - gy).abs().max(gap[3] / 2.0 - 6.0) - gap[3] / 2.0 + 6.0) - 6.0;
+            let away = long(((cx - gx).abs() - gap[2] / 2.0 + 6.0).max(0.0), (cy + mid - gy).abs().max(gap[3] / 2.0 - 6.0) - gap[3] / 2.0 + 6.0) - 6.0;
             let v = ends * (0.45 + 0.55 * loud.sqrt()) * if gap[2] <= 0.0 { 1.0 } else if cx < gx { 0.0 } else { smooth(0.0, 5.0, away) };
             let p = &mut px[y * row + x * 4..][..4];
             // outside its round corners nothing shows

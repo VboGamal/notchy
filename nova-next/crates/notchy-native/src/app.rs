@@ -583,6 +583,9 @@ struct App {
     /// it was drawn, and what lies over it
     fx: Moving,
     over_fx: Option<Over>,
+    /// the first picture of the effect, on its way; and how far the still picture is taken apart
+    fx_first: Option<std::thread::JoinHandle<fx::Fx>>,
+    lifting: Option<Lifting>,
     drawn_bar: (u32, i32),
     drawn_at: Instant,
     /// how far the last picture reached
@@ -591,6 +594,13 @@ struct App {
     layout: HKL,
     /// how many times in a row something went wrong
     failed: u32,
+}
+
+/// The still island over its effect is drawn twice more (over white, over black), each at a wave's step
+/// of its own: both at once would be a long frame just as it lands.
+enum Lifting {
+    White,
+    Black(RECT, Vec<u8>),
 }
 
 struct Moving {
@@ -837,7 +847,7 @@ pub fn run(trial: Trial) -> Result<()> {
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
-            start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, fx: Moving { t: 3.0, age: 0.0, rate: 0.0, beat: fx::Beat::default(), at: now }, over_fx: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), layout: HKL::default(), failed: 0,
+            start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, fx: Moving { t: 3.0, age: 0.0, rate: 0.0, beat: fx::Beat::default(), at: now }, over_fx: None, fx_first: None, lifting: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), layout: HKL::default(), failed: 0,
         };
         app.m.side = app.place.pose.side();
         app.show_side();
@@ -3205,12 +3215,27 @@ impl App {
     /// Its effect as it is now, in the scene; true when that is a new picture.
     fn stage(&mut self, now: Instant) -> bool {
         let Some(kind) = theme::now().and_then(|t| t.live) else {
-            self.over_fx = None;
+            (self.over_fx, self.lifting, self.fx_first) = (None, None, None);
             (self.scene.fx, self.scene.fx_bmp) = (None, None);
             return false;
         };
-        if self.scene.fx.is_none() {
+        let k = self.place.k;
+        let fits = |f: &fx::Fx| f.is(kind, k);
+        if !self.scene.fx.as_ref().is_some_and(fits) {
+            // the first picture takes as long as a few frames: made beside them, and black until then
             (self.fx.age, self.fx.rate, self.fx.at) = (0.0, 1.0, now);
+            match self.fx_first.take() {
+                Some(made) if made.is_finished() => self.scene.fx = made.join().ok().filter(fits),
+                Some(made) => self.fx_first = Some(made),
+                None => {
+                    let (pose, n) = (self.spot().pose, fx::Now { t: self.fx.t, media: self.facts.tab == 0 && self.song.has, open: true, ..Default::default() });
+                    self.fx_first = std::thread::Builder::new().spawn(move || Scene::first(kind, k, pose, n)).ok();
+                }
+            }
+            self.scene.fx_bmp = None;
+            if self.scene.fx.is_none() {
+                return false;
+            }
         }
         let open = self.mode == Mode::Open || self.mode < Mode::Peek;
         let n = fx::Now { t: self.fx.t, hit: self.fx.beat.hit, loud: self.fx.beat.loud, age: self.fx.age, media: open && self.facts.tab == 0 && self.song.has, open };
@@ -3302,6 +3327,21 @@ impl App {
         let meters = self.mode == Mode::Open && self.facts.tab == 4;
         // a moving theme goes on under all of it
         let live = self.fx_runs();
+        if self.fx_first.as_ref().is_some_and(|f| f.is_finished()) && self.mode >= Mode::Peek {
+            self.dirty = true;
+        }
+        if moving || self.dirty || !self.shown {
+            self.lifting = None;
+        } else if self.lifting.is_some() {
+            if now - self.drawn_at >= WAVE_STEP {
+                self.lift(now)?;
+            }
+            return Ok(Due::Wave);
+        } else if self.over_fx.is_some() && bar != self.drawn_bar && !meters {
+            self.relift(now)?;
+            self.drawn_bar = bar;
+            return Ok(if wave || live { Due::Wave } else { Due::Later });
+        }
         if meters && !moving && self.shown && !self.dirty && bar != self.drawn_bar && self.under.is_some() {
             self.draw_wave(now);
             self.drawn_bar = bar;
@@ -3340,11 +3380,7 @@ impl App {
         // a second of the timer in a still picture: only its own box, in the picture and on the screen
         let still = !moving && self.over_fx.is_none() && self.shown && !self.dirty && !wave && !meters && (self.timer.active() || (self.mode == Mode::Compact && self.facts.ai_shown().is_some())) && self.facts.rec.is_none() && self.facts.face != Face::Ring;
         let only = still.then(|| self.scene.timer_box(&fr, &self.facts));
-        // the wheel's volume, for a moment where the clock is
-        let clock = self.vol_shown.map(|_| {
-            let vol = if self.facts.muted { "Muted".into() } else { format!("{:.0}%", self.facts.vol * 100.0) };
-            (std::mem::replace(&mut self.facts.time, vol), self.facts.temp.replace("Volume".into()))
-        });
+        let clock = self.say_volume();
         // (while the island grows its effect stands still: nothing more to draw then)
         if self.mode >= Mode::Peek || moving {
             if fr.open == Layer::IN && fr.w == OPEN.0 && fr.h == OPEN.1 {
@@ -3358,8 +3394,10 @@ impl App {
             self.facts.beat = self.hear_closed();
         }
         self.over_fx = None;
-        let drawn = if !moving && only.is_none() && self.mode == Mode::Open && self.scene.fx.is_some() { self.scene.lift(&self.kit, &self.s, &fr, &self.facts, &t) } else { Ok(None) };
-        let drawn = drawn.and_then(|over| if over.is_some() { self.over_fx = over; Ok(()) } else { self.scene.draw_in(&self.kit, &self.s, &fr, &self.facts, &t, only) });
+        let drawn = self.scene.draw_in(&self.kit, &self.s, &fr, &self.facts, &t, only);
+        if !moving && only.is_none() && self.mode == Mode::Open && self.scene.over_box(&self.s, &fr).is_some() {
+            self.lifting = Some(Lifting::White);
+        }
         if let Some(c) = clock {
             (self.facts.time, self.facts.temp) = c;
         }
@@ -3374,9 +3412,6 @@ impl App {
         self.under = None;
         if !moving {
             self.scene.settle(self.mode < Mode::Peek && self.inside.is_none());
-            if self.over_fx.is_some() {
-                self.scene.fx_bmp = None;
-            }
             // one that is only covered, by an alert or the island opened over it, comes back with its words
             if self.card.is_none() {
                 self.scene.set_card(None);
@@ -3410,7 +3445,70 @@ impl App {
             }
         }
         self.film(now, t_draw.as_secs_f32() * 1000.0, moving)?;
-        Ok(if moving { Due::Now } else if wave || live { Due::Wave } else { Due::Later })
+        Ok(if moving { Due::Now } else if wave || live || self.lifting.is_some() || self.fx_first.is_some() { Due::Wave } else { Due::Later })
+    }
+
+    /// The wheel's volume, for a moment where the clock is; what was there before.
+    fn say_volume(&mut self) -> Option<(String, Option<String>)> {
+        self.vol_shown?;
+        let vol = if self.facts.muted { "Muted".into() } else { format!("{:.0}%", self.facts.vol * 100.0) };
+        Some((std::mem::replace(&mut self.facts.time, vol), self.facts.temp.replace("Volume".into())))
+    }
+    /// The still picture, or a box of it, over one grey in the effect's place. It stays off the screen.
+    fn draw_on(&mut self, grey: f32, now: Instant, only: Option<Rect>) -> Result<()> {
+        let fr = self.frame(now, None);
+        let t = Touch { hover: self.m.hover.map(|a| a.get(now)), press: self.m.press.map(|a| a.get(now)) };
+        let clock = self.say_volume();
+        let drawn = self.scene.draw_on(grey, &self.kit, &self.s, &fr, &self.facts, &t, only);
+        if let Some(c) = clock {
+            (self.facts.time, self.facts.temp) = c;
+        }
+        drawn
+    }
+    /// The next part of taking the still picture apart; after the last one only the effect is drawn.
+    fn lift(&mut self, now: Instant) -> Result<()> {
+        match self.lifting.take() {
+            Some(Lifting::White) => {
+                let Some(at) = self.scene.over_box(&self.s, &self.frame(now, None)) else { return Ok(()) };
+                self.draw_on(255.0, now, None)?;
+                self.lifting = Some(Lifting::Black(at, Over::cut(&self.s, at)));
+                self.drawn_at = now;
+            }
+            Some(Lifting::Black(at, white)) => {
+                self.draw_on(0.0, now, None)?;
+                self.over_fx = Some(Over::new(at, &white, Over::cut(&self.s, at)));
+                self.scene.fx_bmp = None;
+                self.draw_wave(now);
+                self.kit.trim();
+            }
+            None => {}
+        }
+        Ok(())
+    }
+    /// A second went by over a moving theme: only its box is taken apart again.
+    fn relift(&mut self, now: Instant) -> Result<()> {
+        let (fr, k, at) = (self.frame(now, None), self.place.k, self.s.at.get());
+        let Some((b, all)) = self.scene.ticking(&self.kit, &fr, &self.facts).zip(self.over_fx.as_ref().map(|o| o.at)) else {
+            self.dirty = true;
+            return Ok(());
+        };
+        // two pixels less than what is drawn, on each side: a clip's own edge is never taken
+        let r = RECT {
+            left: (at.0 + (b.x * k) as i32).max(all.left),
+            top: (at.1 + (b.y * k) as i32).max(all.top),
+            right: (at.0 + ((b.x + b.w) * k) as i32).min(all.right),
+            bottom: (at.1 + ((b.y + b.h) * k) as i32).min(all.bottom),
+        };
+        let more = Some(b.inset(-2.0));
+        self.draw_on(255.0, now, more)?;
+        let white = Over::cut(&self.s, r);
+        self.draw_on(0.0, now, more)?;
+        let over = Over::cut(&self.s, r);
+        if let Some(o) = &mut self.over_fx {
+            o.patch(r, &white, &over);
+        }
+        self.draw_wave(now);
+        Ok(())
     }
 
     /// A trial's frame: its times, and its picture where asked.
@@ -3503,6 +3601,9 @@ impl App {
     /// Only the wave moves: its little box is put back and drawn again.
     /// The sound line moves half as often as the wave: it is wider.
     fn wave_step(&self) -> Duration {
+        if self.lifting.is_some() || self.fx_first.is_some() {
+            return WAVE_STEP;
+        }
         if self.over_fx.is_some() {
             return self.fx_step();
         }
