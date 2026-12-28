@@ -43,7 +43,7 @@ const PATCHES: &[(&str, &str, &str)] = &[
     (
         "prefs/index.html",
         "<label class=\"row\"><b>Mic &amp; camera dots</b><input type=\"checkbox\" class=\"sw\" data-feature=\"privacyDots\"></label>\n",
-        "<label class=\"row\"><b>Mic &amp; camera dots</b><input type=\"checkbox\" class=\"sw\" data-feature=\"privacyDots\"></label>\n            <label class=\"row\"><div class=\"txt\"><b>App notifications on the island</b><small>WhatsApp, Telegram and other apps. Turn off Windows' own banners to see each one once</small></div><input type=\"checkbox\" class=\"sw\" data-feature=\"appNotify\"></label>\n",
+        "<label class=\"row\"><b>Mic &amp; camera dots</b><input type=\"checkbox\" class=\"sw\" data-feature=\"privacyDots\"></label>\n            <label class=\"row\"><div class=\"txt\"><b>App notifications on the island</b><small>WhatsApp, Telegram and other apps. Turn off Windows' own banners to see each one once</small></div><input type=\"checkbox\" class=\"sw\" data-feature=\"appNotify\"></label>\n            <label class=\"row\"><div class=\"txt\"><b>Number on the closed notch</b><small>How many notifications are new. It goes after five minutes, and while a song plays</small></div><input type=\"checkbox\" class=\"sw\" data-feature=\"notifyCount\"></label>\n            <label class=\"row\"><div class=\"txt\"><b>Alerts tab</b><small>Lists the notifications that came. Press one to open its app</small></div><input type=\"checkbox\" class=\"sw\" data-feature=\"notifyTab\"></label>\n",
     ),
     // Apps tab: the open apps first (1.8)
     (

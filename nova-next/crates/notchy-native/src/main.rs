@@ -23,6 +23,7 @@ mod card;
 #[allow(dead_code)]
 mod files;
 mod grab;
+mod inbox;
 mod leveldb;
 mod lists;
 mod matches;

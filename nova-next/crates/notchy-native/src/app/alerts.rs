@@ -17,6 +17,19 @@ pub enum Act {
     Missed,
 }
 
+/// A notification on one line.
+fn said(v: &Value) -> String {
+    let s = |k: &str| v[k].as_str().unwrap_or("");
+    let head = if s("title").is_empty() { s("app") } else { s("title") };
+    if s("body").is_empty() { head.into() } else { format!("{head}: {}", s("body")) }
+}
+
+/// The picture of the app that sent it.
+fn icon(kit: &Kit, v: &Value, side: f32) -> Option<Pixels> {
+    let (_, b) = v["icon"].as_str()?.split_once(',')?;
+    kit.decode_square(&song::unbase64(b), side.round() as u32).ok()
+}
+
 /// A message longer than the island: it moves from its start to its end, and stands while the
 /// cursor is on it.
 pub struct Reading {
@@ -311,20 +324,36 @@ impl App {
 
     /// Another app's notification; one that comes while the user focuses waits for the end.
     fn notified(&mut self, now: Instant, v: &Value) {
-        let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
-        let head = if s("title").is_empty() { s("app") } else { s("title") };
-        let mut text = if s("body").is_empty() { head } else { format!("{head}: {}", s("body")) };
-        if self.timer.focusing() {
-            self.facts.lists.missed.insert(0, (s("app"), text));
-            self.dirty = true;
+        let mut text = said(v);
+        // the ones that came with it first
+        let all: Vec<&Value> = v["others"].as_array().into_iter().flatten().chain([v]).collect();
+        let focusing = self.timer.focusing();
+        for v in &all {
+            let app = v["app"].as_str().unwrap_or("");
+            if let Some(l) = &mut self.facts.inbox {
+                l.add(v, now_ms());
+                if !self.scene.has_app(app) {
+                    if let Some(p) = icon(&self.kit, v, 24.0 * self.place.k) {
+                        self.scene.set_app(app, p);
+                    }
+                }
+                self.scene.keep_apps(l);
+                self.held_back += focusing as usize;
+            } else if focusing {
+                self.facts.lists.missed.insert(0, (app.into(), said(v)));
+            }
+        }
+        self.count.came(now, all.len());
+        self.tell_count(now);
+        self.dirty = true;
+        if focusing {
             return;
         }
         if let Some(n) = v["more"].as_u64().filter(|n| *n > 0) {
             text += &format!(" (+{n})");
         }
-        let icon = v["icon"].as_str().and_then(|i| i.split_once(',')).and_then(|(_, b)| self.kit.decode_square(&song::unbase64(b), (30.0 * self.place.k).round() as u32).ok());
-        let rgb: Vec<f32> = v["rgb"].as_array().map_or(vec![], |a| a.iter().filter_map(|c| c.as_f64()).map(|c| c as f32).collect());
-        let color = if let [r, g, b] = rgb[..] { Some(Rgba(r, g, b, 1.0)) } else { None };
+        let icon = icon(&self.kit, v, 30.0 * self.place.k);
+        let color = inbox::color(v);
         let mut t = Toast { note: Note::App, stays: true, label: text, value: "Open".into(), color, plain: icon.is_none(), ..Default::default() };
         self.scene.set_pic(icon);
         let words = self.kit.measure(&t.label, NOTE_TEXT);
@@ -344,8 +373,9 @@ impl App {
     pub(super) fn read_note(&mut self, now: Instant) {
         // what came during a focus session is said at its end
         let focus = self.timer.focusing();
-        if std::mem::replace(&mut self.focused, focus) && !focus && !self.facts.lists.missed.is_empty() {
-            let n = self.facts.lists.missed.len();
+        let n = self.held_back + self.facts.lists.missed.len();
+        if std::mem::replace(&mut self.focused, focus) && !focus && n > 0 {
+            self.held_back = 0;
             let label = format!("{n} notification{} while you focused", if n > 1 { "s" } else { "" });
             self.toast(now, Toast { note: Note::App, stays: true, label, value: "Show".into(), plain: true, size: (440.0, 52.0), ..Default::default() }, 8000);
             (self.note_h, self.act) = (52.0, Some(Act::Missed));
@@ -411,13 +441,22 @@ impl App {
                 }
             }
             Act::App(id) => {
+                if let Some(i) = self.facts.inbox.as_mut().and_then(|v| v.items.iter_mut().find(|i| i.id == id)) {
+                    i.new = false;
+                }
+                self.count.opened();
+                self.tell_count(now);
+                self.dirty = true;
+                if self.trial.hidden {
+                    self.sent.push(format!("open the app of {id}"));
+                }
                 if let Some(n) = &self.notes {
                     n.open(id);
                 }
             }
             Act::Missed => {
                 self.pinned = true;
-                self.select(now, 6);
+                self.select(now, if self.facts.inbox.is_some() { ALERTS } else { 6 });
             }
         }
     }

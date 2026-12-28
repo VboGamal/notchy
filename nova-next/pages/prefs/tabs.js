@@ -47,7 +47,7 @@
     ]],
     ['alerts', [
       group('When something changes', '', ['hudVolume', 'hudBrightness', 'battery', 'kbdToast', 'capsToast', 'slowNetToast', 'screenshotToast'].map(f)),
-      group('Apps and calendar', '', [f('appNotify'), ...calRows]),
+      group('Apps and calendar', '', [f('appNotify'), f('notifyCount'), f('notifyTab'), ...calRows]),
       group('Privacy', '', [f('privacyDots'), f('clipboardHistory')]),
     ]],
     ['connections', [

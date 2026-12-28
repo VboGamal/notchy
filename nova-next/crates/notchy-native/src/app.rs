@@ -21,7 +21,7 @@ use windows::{
     },
 };
 
-use crate::{ai, call, closed::Face, game, theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, matches::{self, Matches}, mini, motion::*, paint::*, phone, prayer, prayer::Prayer, record::{self, Take}, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
+use crate::{ai, call, closed::Face, game, inbox, theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, matches::{self, Matches}, mini, motion::*, paint::*, phone, prayer, prayer::Prayer, record::{self, Take}, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
 
 mod alerts;
 mod from_phone;
@@ -47,7 +47,7 @@ const PICKED: u32 = WM_APP + 3; // a day in the calendar, year << 16 | month << 
 const MENU: u32 = WM_APP + 6; // the icon by the clock was pressed
 const WOKE: u32 = WM_APP + 7; // the computer is back from sleep
 const TASKBAR: u32 = WM_APP + 8; // Windows' taskbar started again, without the icon
-const TRY: u32 = WM_APP + 2; // hidden runs only: 1 a card now, 2 a prayer's alert now, 3 to 9 a tab, 10 the timer ends in lParam ms, 11 the microphone, 12 the volume, 13 made-up apps, 14 the microphone (1) and camera (2) in use, 15 the graphics card at lParam °C, 16 five made-up copies, 17 a notification (long when lParam is 1), 18 song lParam plays, 19 the internet goes (0) or is back (1), 20 the keyboard is lParam, 21 a copied address (0), sum (1), colour (2)
+const TRY: u32 = WM_APP + 2; // hidden runs only: 1 a card now, 2 a prayer's alert now, 3 to 9 a tab, 10 the timer ends in lParam ms, 11 the microphone, 12 the volume, 13 made-up apps, 14 the microphone (1) and camera (2) in use, 15 the graphics card at lParam °C, 16 five made-up copies, 17 a notification (long when lParam is 1), 18 song lParam plays, 19 the internet goes (0) or is back (1), 20 the keyboard is lParam, 21 a copied address (0), sum (1), colour (2), 29 the Alerts tab, 30 lParam notifications at once
 
 enum Event {
     System(String),
@@ -286,6 +286,11 @@ impl Moves {
     }
 }
 
+/// Whether other apps' notifications have their own tab.
+fn listed(f: &Features) -> bool {
+    f.bool("appNotify") && f.bool("notifyTab")
+}
+
 /// The island's own display: its pixels and scale.
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Place {
@@ -495,6 +500,9 @@ struct App {
     note_h: f32,
     heard: Heard,
     focused: bool,
+    /// how many came while the user focuses, and how many nobody has seen
+    held_back: usize,
+    count: inbox::Count,
     notes: Option<std::sync::Arc<AppNotify>>,
     ctx: Ctx,
     weather: std::sync::Arc<System>,
@@ -798,7 +806,7 @@ pub fn run(trial: Trial) -> Result<()> {
         let now = Instant::now();
         let dir = own_folder(&trial);
         prayer::H24.store(features.bool("clock24"), std::sync::atomic::Ordering::Relaxed);
-        let facts = Facts { face: Face::parse(features.get()["closedLook"].as_str().unwrap_or("")), time: clock(), temp: temperature(&dir), alerts: features.bool("prayerAlerts"), ..Default::default() };
+        let facts = Facts { face: Face::parse(features.get()["closedLook"].as_str().unwrap_or("")), time: clock(), temp: temperature(&dir), alerts: features.bool("prayerAlerts"), inbox: listed(&features).then(Default::default), ..Default::default() };
         let mut known = Matches::default();
         known.follow(matches::Follow::load(&Store::new(dir.clone())));
         // a new version is looked for a minute after start
@@ -810,7 +818,7 @@ pub fn run(trial: Trial) -> Result<()> {
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, screened: false, aside: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, covered: true, recording: false, take: None, phone: None, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
-            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
+            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), layout: HKL::default(), failed: 0,
         };
@@ -1005,6 +1013,9 @@ impl App {
 
     /// Other apps' notifications, from when they are first wanted.
     fn listen(&mut self) {
+        if let Some(n) = &self.notes {
+            n.set_enabled(self.features.bool("appNotify"));
+        }
         if self.notes.is_none() && !self.trial.hidden && self.features.bool("appNotify") {
             nova_sys::notify::request();
             let n = AppNotify::new(self.ctx.clone());
@@ -1071,6 +1082,18 @@ impl App {
             self.weather.refresh_now();
         }
         self.load_prayer();
+        match (listed(&self.features), self.facts.inbox.is_some()) {
+            (true, false) => self.facts.inbox = Some(Default::default()),
+            (false, true) => {
+                if self.facts.tab == ALERTS {
+                    self.select(now, 0);
+                }
+                self.facts.inbox = None;
+                self.scene.keep_apps(&Default::default());
+            }
+            _ => {}
+        }
+        self.tell_count(now);
         self.listen();
         self.pop_ups(true);
         self.read_calendar();
@@ -1155,6 +1178,7 @@ impl App {
         }
         self.hear(now);
         self.look_for_update(now);
+        self.tell_count(now);
         self.meet(now, ms);
         // apps that sent their first notification since: their pop-ups off too
         if (ms / 60e3) as u64 != (first / 60e3) as u64 && self.features.bool("appNotify") {
@@ -1261,6 +1285,13 @@ impl App {
 
     /// The Prayer tab's words and the Timer tab's days, worked out only while they are seen.
     fn show_times(&mut self) {
+        // its own tab was looked at; without that tab, the open island is enough
+        if self.mode == Mode::Open && (self.facts.tab == ALERTS || self.facts.inbox.is_none()) {
+            self.count.seen();
+            if self.facts.inbox.as_mut().is_some_and(|v| v.tell(now_ms())) {
+                self.dirty = true;
+            }
+        }
         if self.facts.tab == 2 && self.mode == Mode::Open {
             let t = unsafe { GetLocalTime() };
             let chips = timer::chips(&self.days, timer::days(t.wYear as i64, t.wMonth as i64, t.wDay as i64));
@@ -1275,6 +1306,15 @@ impl App {
             if v != self.facts.prayer {
                 (self.facts.prayer, self.dirty) = (v, true);
             }
+        }
+    }
+
+    /// The number on the closed notch, by what is new and what Settings says.
+    fn tell_count(&mut self, now: Instant) {
+        let n = self.count.shown(now);
+        let n = if self.features.bool("notifyCount") && self.features.bool("appNotify") { n } else { 0 };
+        if n != self.facts.count {
+            (self.facts.count, self.dirty) = (n, true);
         }
     }
 
@@ -2431,6 +2471,12 @@ impl App {
                 v.scroll = (v.scroll - (m.wParam.0 >> 16) as i16 as f32 / 1.2).clamp(0.0, most);
                 self.dirty = true;
             }
+            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == ALERTS => {
+                if let Some(v) = &mut self.facts.inbox {
+                    v.scroll((m.wParam.0 >> 16) as i16 <= 0);
+                    self.dirty = true;
+                }
+            }
             WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == 6 && self.facts.lists.missed_open => {
                 let v = &mut self.facts.lists;
                 v.missed_at = if (m.wParam.0 >> 16) as i16 > 0 { v.missed_at.saturating_sub(2) } else { (v.missed_at + 2).min(v.missed.len().saturating_sub(6)) };
@@ -2580,6 +2626,14 @@ impl App {
                     self.show_goal(now, g);
                 }
                 24 => self.select(now, MATCHES),
+                29 => self.select(now, ALERTS),
+                // lParam notifications at once
+                30 => {
+                    let one = |i: isize| json!({ "id": 100 + i, "app": (["WhatsApp", "Outlook"][i as usize % 2]), "title": (["Sara", "Weekly report"][i as usize % 2]), "body": format!("Message {i}"), "more": 0, "icon": "", "rgb": [37, 211, 102] });
+                    let mut v = one(m.lParam.0);
+                    v["others"] = (1..m.lParam.0).map(one).collect();
+                    self.service(now, "app-notify", &v);
+                }
                 // the screen is recorded since lParam seconds, or was (-1)
                 25 if m.lParam.0 >= 0 => {
                     self.take = Some(Take { file: PathBuf::new(), since: Some(now - Duration::from_secs(m.lParam.0 as u64)), go: None, stopped: false });
@@ -2896,6 +2950,18 @@ impl App {
                 }
                 (self.facts.copied, self.copied_until, self.dirty) = (true, Some(now + Duration::from_millis(1600)), true);
             }
+            Target::Row(i) if self.facts.tab == ALERTS => {
+                if let Some(id) = self.facts.inbox.as_ref().and_then(|v| v.items.get(i)).map(|i| i.id) {
+                    self.act(now, Act::App(id));
+                    // out of the app's way
+                    (self.pinned, self.hover) = (false, false);
+                }
+            }
+            Target::Clear if self.facts.tab == ALERTS => {
+                self.facts.inbox = Some(Default::default());
+                self.scene.keep_apps(&Default::default());
+                self.dirty = true;
+            }
             Target::Row(i) if self.facts.tab == 5 => {
                 if let Some(t) = self.facts.lists.notes.get(i).cloned() {
                     if self.put_copy(&t) {
@@ -2964,8 +3030,17 @@ impl App {
         }
     }
 
+    /// What was new in the Alerts tab was seen.
+    fn leave_alerts(&mut self) {
+        if let Some(v) = self.facts.inbox.as_mut().filter(|_| self.facts.tab == ALERTS && self.mode == Mode::Open) {
+            v.old();
+            v.at = 0;
+        }
+    }
+
     fn select(&mut self, now: Instant, tab: usize) {
         if tab != self.facts.tab {
+            self.leave_alerts();
             (self.facts.tab, self.dirty) = (tab, true);
             self.facts.sound.menu = None;
             if tab != 5 {
@@ -3062,6 +3137,7 @@ impl App {
             } else if next != Mode::Toast {
                 self.party = None;
             }
+            self.leave_alerts();
             self.mode = next;
             self.dirty = true;
             self.show_times();

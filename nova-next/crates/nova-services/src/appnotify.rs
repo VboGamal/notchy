@@ -1,9 +1,9 @@
 //! Other apps' notifications on the island (new in 1.8; "appNotify", off by default). The
 //! notification center is read when Windows wrote in it (about 5 s a read, outside the Store); whatever is new
 //! since the last read goes to the island as "app-notify". What was there when it was turned on is
-//! not shown. Nothing is kept or logged.
+//! not shown. Nothing is written to the disk or logged.
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -12,10 +12,13 @@ use serde_json::json;
 
 use crate::ctx::{Ctx, Wake};
 
+/// How many can still be opened: more than the island's list holds.
+const KEPT: usize = 100;
+
 pub struct AppNotify {
     ctx: Ctx,
-    /// the app of each notification shown lately (id -> AppUserModelId), for "Open"
-    apps: Mutex<HashMap<u32, String>>,
+    /// the app of each of the last notifications (id -> AppUserModelId), for "Open"
+    apps: Mutex<BTreeMap<u32, String>>,
     enabled: Mutex<bool>,
     wake: Wake,
 }
@@ -23,7 +26,7 @@ pub struct AppNotify {
 impl AppNotify {
     pub fn new(ctx: Ctx) -> Arc<AppNotify> {
         let on = ctx.on("appNotify");
-        Arc::new(AppNotify { ctx, apps: Mutex::new(HashMap::new()), enabled: Mutex::new(on), wake: Wake::new() })
+        Arc::new(AppNotify { ctx, apps: Mutex::new(BTreeMap::new()), enabled: Mutex::new(on), wake: Wake::new() })
     }
 
     pub fn start(self: &Arc<Self>) {
@@ -54,18 +57,25 @@ impl AppNotify {
                     // one read at a time: Windows refuses reads that overlap
                     if let Some((ids, mut new)) = nova_sys::notify::read(seen.as_ref()) {
                         new.retain(|n| n.app != "Nova Island");
-                        // the newest one, and how many more came with it
-                        if let Some(n) = new.iter().max_by_key(|n| n.id) {
-                            let icon = icons.entry(n.app.clone()).or_insert_with(|| nova_sys::notify::icon(n)).clone();
-                            let (icon, rgb) = icon.map(|(i, c)| (json!(i), json!(c))).unwrap_or((json!(""), json!(null)));
-                            {
+                        new.sort_by_key(|n| n.id);
+                        let mut said: Vec<_> = new
+                            .iter()
+                            .map(|n| {
+                                let icon = icons.entry(n.app.clone()).or_insert_with(|| nova_sys::notify::icon(n)).clone();
+                                let (icon, rgb) = icon.map(|(i, c)| (json!(i), json!(c))).unwrap_or((json!(""), json!(null)));
                                 let mut apps = me.apps.lock().unwrap();
-                                if apps.len() > 50 {
-                                    apps.clear();
-                                }
                                 apps.insert(n.id, nova_sys::notify::aumid(n));
-                            }
-                            me.ctx.send("app-notify", json!({ "id": n.id, "app": n.app, "title": n.title, "body": n.body, "more": new.len() - 1, "icon": icon, "rgb": rgb }));
+                                while apps.len() > KEPT {
+                                    apps.pop_first();
+                                }
+                                json!({ "id": n.id, "app": n.app, "title": n.title, "body": n.body, "more": 0, "icon": icon, "rgb": rgb })
+                            })
+                            .collect();
+                        // the newest one is shown; the ones that came with it are counted, and go to the list
+                        if let Some(mut n) = said.pop() {
+                            n["more"] = json!(said.len());
+                            n["others"] = json!(said);
+                            me.ctx.send("app-notify", n);
                         }
                         seen = Some(ids);
                     }

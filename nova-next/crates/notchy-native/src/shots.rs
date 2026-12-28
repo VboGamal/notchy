@@ -481,6 +481,16 @@ mod tests {
         tab("notes", 5, Facts { lists: lists::View { notes: ["Buy a cable for the monitor", "اشتري هدية يوم الجمعة", "Water the plants"].map(String::from).to_vec(), ..Default::default() }, ..none.clone() });
         let clip = |text: &str, phone| lists::Clip { text: text.into(), phone, ..Default::default() };
         tab("clipboard", 6, Facts { lists: lists::View { clips: vec![clip("IMG_2041.jpg", Some(lists::Kind::Photo)), clip("See you at the station at six", Some(lists::Kind::Text)), clip("https://example.com/recipe", None)], ..Default::default() }, ..none.clone() });
+        let mut inbox = crate::inbox::View::default();
+        for (i, (app, title, body, rgb)) in [("Mail", "Weekly report", "The numbers are ready", [47, 127, 224]), ("Chat", "Omar", "الماتش الساعة كام؟", [102, 115, 240]), ("WhatsApp", "Sara", "See you at seven", [37, 211, 102]), ("WhatsApp", "Mona", "Call me when you can", [37, 211, 102])].into_iter().enumerate() {
+            inbox.add(&serde_json::json!({ "id": i, "app": app, "title": title, "body": body, "rgb": rgb }), NOW + i as f64 * 6e5);
+        }
+        inbox.tell(NOW + 18e5);
+        tab("alerts", ALERTS, Facts { inbox: Some(inbox), ..none.clone() });
+        tab("alerts-none", ALERTS, Facts { inbox: Some(Default::default()), ..none.clone() });
+        for (name, count) in [("count", 3), ("count-many", 24)] {
+            states.push((name, Frame { info: Layer::IN, ..still(crate::scene::IDLE) }, Facts { count, matches: None, ..none.clone() }));
+        }
         let mut alert = |name: &'static str, t: Toast| states.push((name, Frame { toast: Layer::IN, ..still(t.room()) }, Facts { toast: t, ..none.clone() }));
         alert("phone", Toast { note: Note::Phone, label: "Send and receive".into(), value: "Waiting".into(), code: crate::qr::code("https://github.com/VboGamal/notchy"), ..Default::default() });
         alert("came", Toast { note: Note::Phone, label: "Photo from your phone".into(), value: "IMG_2041.jpg, 2.4 MB".into(), kind: lists::Kind::Photo, ..Default::default() });

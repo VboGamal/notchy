@@ -90,6 +90,18 @@ pub fn cat(kit: &Kit, s: &Surface, x: f32, mid: f32, mood: Mood) -> Result<()> {
     Ok(())
 }
 
+/// How many notifications are new, as a phone says it: a green circle that ends at `right`.
+pub fn count(kit: &Kit, s: &Surface, right: f32, mid: f32, n: usize) -> Result<()> {
+    if n == 0 {
+        return Ok(());
+    }
+    let (said, f) = (n.to_string(), Font { size: 11.0, weight: 700, spacing: 0.0, tabular: true, mono: false });
+    let w = kit.measure(&said, f);
+    let b = s.snap_rect(Rect::new(right - (w + 9.0).max(17.0), mid - 8.5, (w + 9.0).max(17.0), 17.0));
+    s.fill(b, 8.5, Rgba(37.0, 211.0, 102.0, 1.0))?;
+    s.text(kit, &said, f, b.x + (b.w - w) / 2.0, b.y + (b.h - kit.line(f)) / 2.0, 0.0, 100.0, false, Rgba(0.0, 28.0, 12.0, 1.0))
+}
+
 /// A ring filled clockwise from the top: dots close enough to be one line.
 pub fn ring(s: &Surface, x: f32, y: f32, part: f32, c: Rgba) -> Result<()> {
     const DOTS: usize = 60;

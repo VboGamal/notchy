@@ -70,6 +70,9 @@ pub fn defaults() -> Map<String, Value> {
         ("privacyDots", json!(true)),
         // other apps' notifications on the island (1.8; they hold messages, so off until asked)
         ("appNotify", json!(true)), // my version: on (Ahmad wants other apps' notifications on the island)
+        // Notchy: how many are new, on the closed notch, and the tab that lists them
+        ("notifyCount", json!(true)),
+        ("notifyTab", json!(true)),
         // Apps tab: apps with a window open come first (1.8)
         ("appsRunningFirst", json!(true)),
         // companion

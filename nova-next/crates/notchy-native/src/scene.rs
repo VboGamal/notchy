@@ -4,7 +4,7 @@
 use windows::{core::Result, Win32::Graphics::Direct2D::ID2D1Bitmap};
 use windows_numerics::{Matrix3x2, Vector2};
 
-use crate::{ai, closed, closed::{Face, Mood}, theme, blur, card, card::Card, paint::*, lists::{self, Kind}, matches::{self, Stage}, prayer, qr, sound, system, timer::{self, Phase}};
+use crate::{ai, closed, closed::{Face, Mood}, inbox, theme, blur, card, card::Card, paint::*, lists::{self, Kind}, matches::{self, Stage}, prayer, qr, sound, system, timer::{self, Phase}};
 
 pub const WIN_W: f32 = 640.0;
 pub const WIN_H: f32 = 360.0;
@@ -110,11 +110,13 @@ const CROSS: &[&str] = &["M18 6 6 18M6 6l12 12"];
 // the prayer card's moon: a 90 px circle less the same circle 14 px up and to the left (104 px box)
 const CRESCENT: &[&str] = &["M19.1633 4.8367A10.3846 10.3846 0 1 1 4.8367 19.1633A10.3846 10.3846 0 0 0 19.1633 4.8367Z"];
 const S: Option<f32> = Some(1.9);
-pub const TABS: usize = 8;
-pub const TAB_NAMES: [&str; TABS] = ["Media", "Prayer", "Timer", "Sound", "System", "Notes", "Clipboard", "Matches"];
+pub const TABS: usize = 9;
+pub const TAB_NAMES: [&str; TABS] = ["Media", "Prayer", "Timer", "Sound", "System", "Notes", "Clipboard", "Matches", "Alerts"];
 /// The Matches tab: second in the row, once the matches are known.
 pub const MATCHES: usize = 7;
-const ROW: [usize; TABS] = [0, MATCHES, 1, 2, 3, 4, 5, 6];
+/// Other apps' notifications: last in the row, unless Settings has it off.
+pub const ALERTS: usize = 8;
+const ROW: [usize; TABS] = [0, MATCHES, 1, 2, 3, 4, 5, 6, ALERTS];
 /// A tab's name: one that is closing is smaller at once.
 pub fn tab_font(open: bool) -> Font {
     font(if open { 14.0 } else { 12.0 }, 600)
@@ -220,7 +222,11 @@ pub struct Facts {
     pub lists: lists::View,
     /// None: not known yet, and no tab for them
     pub matches: Option<matches::View>,
-    /// the open tab, 0 Media .. 6 Clipboard, 7 Matches
+    /// None: turned off, and no tab for them
+    pub inbox: Option<inbox::View>,
+    /// how many notifications are new, on the closed notch; 0: nothing
+    pub count: usize,
+    /// the open tab, 0 Media .. 6 Clipboard, 7 Matches, 8 Alerts
     pub tab: usize,
     /// None: the times are not known yet
     pub prayer: Option<prayer::View>,
@@ -407,7 +413,7 @@ impl Default for Touch {
         Self { hover: [0.0; TARGETS], press: [0.0; TARGETS] }
     }
 }
-pub const TARGETS: usize = 93;
+pub const TARGETS: usize = 94;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
     Tab(usize), // 0 Media .. 6 Clipboard, 7 Matches
@@ -469,6 +475,7 @@ impl Target {
     pub fn index(self) -> usize {
         match self {
             Target::Tab(MATCHES) => 75,
+            Target::Tab(ALERTS) => 93,
             Target::Tab(i) => i,
             Target::Settings => 7,
             Target::PopOut => 8,
@@ -636,6 +643,8 @@ pub struct Scene {
     strip: Option<Pixels>,
     /// the clubs' pictures, in the notch and larger
     crests: std::collections::HashMap<String, [Pixels; 2]>,
+    /// the icons of the apps in the Alerts tab, each once
+    apps: std::collections::HashMap<String, Pixels>,
     /// where a layer on its way in or out is drawn first
     aside: Option<Surface>,
 }
@@ -746,9 +755,9 @@ impl Places {
         // the tabs: icons, the open one with its name
         let mut x = left + 3.0;
         let mut tabs = [Rect::new(0.0, 0.0, 0.0, 0.0); TABS];
-        // eight stand closer than seven
+        // the more there are, the closer they stand
         let (more, pad) = (f.matches.is_some(), 2.0 * tab_pad(f));
-        for i in ROW.into_iter().filter(|i| more || *i != MATCHES) {
+        for i in ROW.into_iter().filter(|i| (more || *i != MATCHES) && (f.inbox.is_some() || *i != ALERTS)) {
             let l = looks[i];
             let name = if l.room > 0.0 { l.room.min(kit.measure(TAB_NAMES[i], tab_font(i == f.tab))) } else { 0.0 };
             let w = if i == f.tab { 24.0 } else { pad } + 16.0 + l.gap + name;
@@ -762,7 +771,7 @@ impl Places {
         let hour = f.time.split(' ').next().unwrap_or_default();
         let clock_at = |t: &str| keep.x - 10.0 - kit.measure(t, TIME);
         // where the row ends once the open tab has its whole name
-        let end = left + 3.0 + (TABS - if more { 1 } else { 2 }) as f32 * (pad + 18.0) + 47.0 + kit.measure(TAB_NAMES[f.tab], tab_font(true)) + 3.0;
+        let end = left + 3.0 + (tabs_shown(f) - 1) as f32 * (pad + 18.0) + 47.0 + kit.measure(TAB_NAMES[f.tab], tab_font(true)) + 3.0;
         let time_len = if clock_at(&f.time) >= end + 8.0 { f.time.len() } else { hour.len() };
         let clock_x = clock_at(&f.time[..time_len]);
         let temp_x = clock_x - 12.0 - f.temp.as_deref().map_or(0.0, |t| kit.measure(t, font(13.0, 600)));
@@ -838,6 +847,9 @@ impl Places {
             // one league has nothing to choose from
             return hit.filter(|t| *t != Target::Table(2) || v.table.as_ref().is_some_and(|t| t.many));
         }
+        if f.tab == ALERTS {
+            return inbox_hit(self.art.x, f.inbox.as_ref()?, x, y);
+        }
         if f.tab == 1 {
             return (f.prayer.is_some() && self.bell().has(x, y)).then_some(Target::Bell);
         }
@@ -874,7 +886,14 @@ impl Places {
 
 /// How far a closed tab's icon is from its edges.
 fn tab_pad(f: &Facts) -> f32 {
-    if f.matches.is_some() { 7.0 } else { 9.0 }
+    match tabs_shown(f) {
+        TABS => 5.0,
+        8 => 7.0,
+        _ => 9.0,
+    }
+}
+fn tabs_shown(f: &Facts) -> usize {
+    TABS - f.matches.is_none() as usize - f.inbox.is_none() as usize
 }
 
 pub const PRESETS: [u32; 4] = [1, 5, 10, 25];
@@ -1166,6 +1185,22 @@ impl Rows {
         self.over > 0.0 && self.b.h > 100.0
     }
 }
+/// The Alerts tab: a row's box, by its place in sight.
+fn inbox_row(x: f32, i: usize, bar: bool) -> Rect {
+    Rect::new(x, 82.0 + i as f32 * 48.0, 468.0 - if bar { BAR + 5.0 } else { 0.0 }, 42.0)
+}
+fn inbox_clear(x: f32) -> Rect {
+    Rect::new(x + 400.0, 50.0, 68.0, 28.0)
+}
+fn inbox_hit(x0: f32, v: &inbox::View, x: f32, y: f32) -> Option<Target> {
+    if v.items.is_empty() {
+        return None;
+    }
+    if inbox_clear(x0).has(x, y) {
+        return Some(Target::Clear);
+    }
+    (v.at..v.items.len().min(v.at + inbox::ROWS)).find(|i| inbox_row(x0, i - v.at, v.last() > 0).has(x, y)).map(Target::Row)
+}
 /// How far a list goes, when the mouse is over it: its last first row.
 pub fn rows_over(clips: bool, v: &lists::View, x: f32, y: f32) -> usize {
     let r = Rows::new((WIN_W - OPEN.0) / 2.0 + 16.0, clips, v);
@@ -1353,7 +1388,7 @@ fn about(x: f32, y: f32, sx: f32, sy: f32) -> Matrix3x2 {
 
 impl Scene {
     pub fn new() -> Scene {
-        Scene { crests: Default::default(), glass: None, glass_bmp: None, art: Art::default(), card: None, art_bmp: [None, None], pic: None, strip: None, aside: None }
+        Scene { crests: Default::default(), apps: Default::default(), glass: None, glass_bmp: None, art: Art::default(), card: None, art_bmp: [None, None], pic: None, strip: None, aside: None }
     }
     /// What belongs to a surface that is gone is made again.
     pub fn renew(&mut self) {
@@ -1404,6 +1439,16 @@ impl Scene {
             }
             None => Ok(()),
         }
+    }
+    pub fn has_app(&self, app: &str) -> bool {
+        self.apps.contains_key(app)
+    }
+    pub fn set_app(&mut self, app: &str, p: Pixels) {
+        self.apps.insert(app.into(), p);
+    }
+    /// Only the icons of the apps still in the list are kept.
+    pub fn keep_apps(&mut self, v: &inbox::View) {
+        self.apps.retain(|a, _| v.items.iter().any(|i| i.app == *a));
     }
     pub fn set_pic(&mut self, p: Option<Pixels>) {
         self.pic = p;
@@ -1694,11 +1739,17 @@ impl Scene {
         let side = fr.pose.side();
         let r = if which < 2 && !side { between(r, f) } else { r };
         match which {
-            0 if side => self.side_idle(kit, s, r, f),
+            0 if side => {
+                self.side_idle(kit, s, r, f)?;
+                closed::count(kit, s, r.x + r.w - 6.0, r.y + 17.0, f.count)
+            }
             1 if side => self.side_compact(kit, s, r, fr, f),
             2 if matches!(f.toast.note, Note::Phone | Note::Update) => self.from_phone(kit, s, r, &f.toast),
             2 if side => self.side_toast(kit, s, r, f),
-            0 => self.idle(kit, s, r, f),
+            0 => {
+                self.idle(kit, s, r, f)?;
+                closed::count(kit, s, r.x + r.w - 11.0, r.y + r.h / 2.0, f.count)
+            }
             1 => self.compact(kit, s, r, fr, f),
             2 if f.toast.note == Note::App => self.notification(kit, s, r, fr.r, &f.toast, !f.toast.moves || fr.wave.is_some(), fr.pose, bell(fr.party)),
             2 => {
@@ -1781,7 +1832,7 @@ impl Scene {
             Face::Match => match &f.today {
                 Some((said, colors)) => {
                     closed::ball(kit, s, r.x + 12.0, mid)?;
-                    for (i, c) in colors.iter().enumerate() {
+                    for (i, c) in colors.iter().enumerate().filter(|_| f.count == 0) {
                         s.fill(Rect::new(r.x + r.w - 20.0 + i as f32 * 4.0, mid - 6.0, 4.0, 12.0), 0.0, *c)?;
                     }
                     closed::words(kit, s, r, said, WHITE)
@@ -2183,7 +2234,7 @@ impl Scene {
         let th = Rect { x: th.x + fr.thumb.0, ..th };
         s.shadow(kit, th, 11.0, false, Shadow { y: 2.0, blur: 8.0, spread: 0.0, color: black(0.25) })?;
         s.fill(th, 11.0, white(0.92))?;
-        for (i, icon) in [NOTE, MOON, CLOCK, SPEAKER, PULSE, PAGE, CLIP, BALL].into_iter().enumerate().filter(|(i, _)| p.tabs[*i].w > 0.0) {
+        for (i, icon) in [NOTE, MOON, CLOCK, SPEAKER, PULSE, PAGE, CLIP, BALL, BELL].into_iter().enumerate().filter(|(i, _)| p.tabs[*i].w > 0.0) {
             let b = p.tabs[i];
             let l = fr.tabs[i];
             let c = SOFT.mix(WHITE, t.hover[Target::Tab(i).index()] * (1.0 - l.ink)).mix(INK, l.ink);
@@ -2240,6 +2291,9 @@ impl Scene {
         }
         if f.tab == 3 {
             return self.sound(kit, s, r, f, t);
+        }
+        if f.tab == ALERTS {
+            return f.inbox.as_ref().map_or(Ok(()), |v| self.inbox(kit, s, r, v, t));
         }
         if f.tab >= 5 {
             return self.lists(kit, s, r, f.tab == 6, &f.lists, t);
@@ -2728,6 +2782,64 @@ impl Scene {
         s.text(kit, &who.join(" · "), font(13.0, 500), at + 16.0, line.1 - 8.79, 0.0, x + 448.0 - at, false, WHITE)
     }
 
+    /// What other apps said, the newest first; a press on one opens its app.
+    fn inbox(&self, kit: &Kit, s: &Surface, r: Rect, v: &inbox::View, t: &Touch) -> Result<()> {
+        let x = r.x + 16.0;
+        let small = font(13.0, 400);
+        if v.items.is_empty() {
+            let b = Rect::new(x, 54.0, 468.0, 190.0);
+            s.icon(kit, BELL, Rect::new(x + 222.0, 116.0, 24.0, 24.0), S, DIM)?;
+            return self.middle(kit, s, b, "New notifications show up here", small, 150.0, DIM);
+        }
+        let n = if v.new() > 0 { v.new() } else { v.items.len() };
+        let said = n.to_string();
+        s.text(kit, &said, font(13.0, 600), x + 4.0, 56.0, 0.0, 1000.0, false, MINT)?;
+        let what = if v.new() > 0 { "new" } else if n == 1 { "notification" } else { "notifications" };
+        s.text(kit, what, small, x + 8.0 + kit.measure(&said, font(13.0, 600)), 56.0, 0.0, 1000.0, false, SOFT)?;
+        let all = font(12.5, 600);
+        self.to_right(kit, s, "Clear all", all, x + 464.0, 56.5, 0.0, SOFT.mix(WHITE, t.hover[Target::Clear.index()]))?;
+        let name = font(14.0, 600);
+        for (i, m) in v.items.iter().enumerate().skip(v.at).take(inbox::ROWS) {
+            let b = s.snap_rect(inbox_row(x, i - v.at, v.last() > 0));
+            let over = t.hover[Target::Row(i).index()];
+            let c = m.color.unwrap_or(MINT);
+            s.fill(b, 12.0, white(0.07 + 0.06 * over))?;
+            s.ring(kit, b, 12.0, b.inset(1.0), 11.0, white(0.1))?;
+            let a = s.snap_rect(Rect::new(b.x + 10.0, b.y + 9.0, 24.0, 24.0));
+            match self.apps.get(&m.app).filter(|p| !p.px.is_empty()) {
+                Some(p) => s.image_rounded(&s.bitmap(p)?, a, 6.5)?,
+                None => s.icon(kit, BELL, a.inset(3.0), S, c)?,
+            }
+            // how long ago, and in its place under the mouse, Open
+            let (w, end) = (kit.measure("Open", PILL) + 24.0, b.x + b.w - 10.0);
+            if over < 1.0 {
+                self.to_right(kit, s, &m.ago, font(12.0, 400), end - 2.0, b.y + 13.0, 0.0, DIM.alpha(1.0 - over))?;
+            }
+            if over > 0.0 {
+                let p = Rect::new(end - w, b.y + 8.0, w, 26.0);
+                s.fill(s.snap_rect(p), 13.0, MINT.alpha(0.95 * over))?;
+                s.text(kit, "Open", PILL, p.x + 12.0, p.y + 13.0 - kit.line(PILL) / 2.0, 0.0, 1000.0, false, PLAY_INK.alpha(over))?;
+            }
+            let (mut at, right) = (b.x + 44.0, end - w - 10.0);
+            for (words, f, c, most) in [(&m.title, name, WHITE, if m.words.is_empty() { right - at } else { 190.0 }), (&m.words, WRITTEN, SOFT, right)] {
+                let room = most.min(right - at);
+                if words.is_empty() || room < 12.0 {
+                    continue;
+                }
+                let (long, y) = (kit.measure(words, f), b.y + (b.h - kit.line(f)) / 2.0);
+                if rtl(words) && long <= room {
+                    self.to_right(kit, s, words, f, at + long, y, 0.0, c)?;
+                } else {
+                    s.text(kit, words, f, at, y, 0.0, room, false, c)?;
+                }
+                at += long.min(room) + 9.0;
+            }
+        }
+        // as the other lists: how much there is, and where these are in it
+        let seen = Rect::new(x, 82.0, 468.0, 138.0);
+        scrollbar(s, seen, v.last() as f32 * 48.0, v.at as f32 * 48.0)
+    }
+
     fn lists(&self, kit: &Kit, s: &Surface, r: Rect, clips: bool, v: &lists::View, t: &Touch) -> Result<()> {
         let x = r.x + 16.0;
         let hover = |t_: Target| t.hover[t_.index()];
@@ -3173,7 +3285,7 @@ mod tests {
         unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
         let kit = Kit::new(1.25).unwrap();
         for tab in 0..TABS {
-            let f = Facts { tab, time: "12:44 PM".into(), temp: Some("-17°".into()), matches: Some(Default::default()), ..Default::default() };
+            let f = Facts { tab, time: "12:44 PM".into(), temp: Some("-17°".into()), matches: Some(Default::default()), inbox: Some(Default::default()), ..Default::default() };
             let p = Places::new(&kit, Rect::new(0.0, 0.0, OPEN.0, OPEN.1), &f, &tab_looks(tab));
             let end = p.seg.x + p.seg.w;
             assert!(p.temp.unwrap_or(p.clock) >= end + 7.0, "{}: {} {:?} {}", TAB_NAMES[tab], end, p.temp, p.clock);
