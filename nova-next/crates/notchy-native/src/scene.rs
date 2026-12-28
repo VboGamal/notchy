@@ -1393,6 +1393,9 @@ impl Scene {
     pub fn set_card(&mut self, c: Option<Card>) {
         self.card = c;
     }
+    pub fn take_card(&mut self) -> Option<Card> {
+        self.card.take()
+    }
     /// The card's words as plain text, and where they are from.
     pub fn card_text(&self) -> String {
         self.card.as_ref().map_or(String::new(), |c| if c.item.from.is_empty() { c.plain.clone() } else { format!("{}\n{}", c.plain, c.item.from) })

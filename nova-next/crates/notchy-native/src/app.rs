@@ -1788,11 +1788,18 @@ impl App {
             self.bag = all;
         }
         let Some(item) = self.bag.pop() else { return Ok(()) };
+        self.lay_card(item)?;
+        let whole = self.features.get()["remindFor"].as_f64().filter(|v| *v > 0.0).unwrap_or(30.0) as f32;
+        (self.card, self.card_cursor, self.counted) = (Some((whole, whole)), self.cursor(), now);
+        (self.facts.copied, self.facts.paused, self.dirty) = (false, false, true);
+        Ok(())
+    }
+
+    /// The card's words and its height, at the display's scale.
+    fn lay_card(&mut self, item: card::Item) -> Result<()> {
         let k = self.place.k;
         let c = Card::new(&self.kit, item, k, (self.s.snap((WIN_W - card::WIDTH) / 2.0) + 22.0).mul_add(k, 0.0).fract())?;
-        let whole = self.features.get()["remindFor"].as_f64().filter(|v| *v > 0.0).unwrap_or(30.0) as f32;
-        (self.card, self.card_h, self.card_cursor, self.counted) = (Some((whole, whole)), c.h, self.cursor(), now);
-        (self.facts.copied, self.facts.paused, self.dirty) = (false, false, true);
+        self.card_h = c.h;
         self.scene.set_card(Some(c));
         Ok(())
     }
@@ -2540,6 +2547,7 @@ impl App {
     fn rescale(&mut self) -> Result<()> {
         self.kit = Kit::new(self.place.k)?;
         self.s = Surface::new(&self.kit, self.place.size().0, self.place.size().1, self.place.k)?;
+        let card = self.scene.take_card();
         self.scene = Scene::new();
         if !self.front_glass.is_empty() {
             self.scene.set_glass(Some(self.front_glass.clone()));
@@ -2547,6 +2555,10 @@ impl App {
         // the cover at the new scale comes with the song, asked for as new
         self.song = Song::default();
         (self.dirty, self.shown) = (true, false);
+        // a card that is there stays, its words made for the new scale
+        if let Some(c) = card {
+            self.lay_card(c.item)?;
+        }
         Ok(())
     }
 
@@ -3101,7 +3113,8 @@ impl App {
         self.under = None;
         if !moving {
             self.scene.settle(self.mode < Mode::Peek);
-            if self.mode != Mode::Card {
+            // one that is only covered, by an alert or the island opened over it, comes back with its words
+            if self.card.is_none() {
                 self.scene.set_card(None);
             }
             self.kit.trim();
