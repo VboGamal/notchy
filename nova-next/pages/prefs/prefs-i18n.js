@@ -51,6 +51,7 @@
     'A new version of Nova Island is ready to install': 'إصدار جديد من Nova Island جاهز للتثبيت',
     'Update now': 'حدّث الآن',
     'Check for updates': 'البحث عن تحديثات',
+    'Updated by the Microsoft Store': 'يحدّثه متجر Microsoft تلقائيًا',
     'Check now': 'ابحث الآن',
     'Checking…': 'جارٍ البحث…',
     'Version': 'الإصدار',

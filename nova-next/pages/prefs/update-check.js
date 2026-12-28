@@ -1,7 +1,8 @@
 // Settings › General › Check for updates (1.8.6): a check at once, and what it found, under
 // Auto-update. A newer version is downloaded first; then the button becomes "Update now" (the
-// island counts down, installs and reopens Nova), as the bar at the top of the page does. Hidden
-// in the Store version, which the Store updates. Text is English; prefs-i18n.js adds the Arabic.
+// island counts down, installs and reopens Nova), as the bar at the top of the page does. In the
+// Store version, which the Store updates, the row only says which version it is. Text is English;
+// prefs-i18n.js adds the Arabic.
 (() => {
   const row = document.getElementById('update-check-row');
   const btn = document.getElementById('upd-check');
@@ -57,7 +58,10 @@
   const general = (g) => {
     if (!g) return;
     current = g.version || current;
-    row.hidden = !!g.store;
+    if (g.store) {
+      btn.hidden = true;
+      row.querySelector('b').textContent = 'Updated by the Microsoft Store';
+    }
     if (!ready && !row.dataset.tone) say('Version', current, '');
   };
   window.prefs.general().then(general);
