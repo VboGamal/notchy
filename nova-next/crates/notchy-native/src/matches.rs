@@ -525,7 +525,7 @@ impl Order {
         ids.sort();
         ids.dedup();
         if cfg!(feature = "store") {
-            n.badges = badges(&n, ids);
+            n.badges = badges(&n, ids, |l| get_json(&format!("{FEED}/{l}/teams"), 15000).ok());
         } else {
             n.crests = pictures(false, &ids);
         }
@@ -534,22 +534,27 @@ impl Order {
     }
 }
 
-/// The new teams' badges: a match brings its own, a table's are asked for once.
-fn badges(n: &News, ids: Vec<String>) -> Vec<(String, Badge)> {
-    let sides = n.coming.iter().chain(&n.today).flatten().flat_map(|m| &m.sides);
-    let mut known: HashMap<String, Badge> = sides.map(|s| (s.id.clone(), badge(&s.id, &s.short, &s.colors))).collect();
-    if let (Some((slug, _)), true) = (&n.table, ids.iter().any(|i| !known.contains_key(i))) {
-        // no answer: these are asked for again with the next table
-        let Ok(v) = get_json(&format!("{FEED}/{slug}/teams"), 15000) else {
-            return ids.into_iter().filter_map(|i| Some((known.remove(&i)?, i))).map(|(b, i)| (i, b)).collect();
-        };
-        for (id, b) in badges_of(&v) {
-            known.entry(id).or_insert(b);
+/// The new teams' badges. A match on its day brings its own; a coming one says no colours and a table
+/// no names: their league's list (`ask`) does.
+fn badges(n: &News, ids: Vec<String>, ask: impl Fn(&str) -> Option<Value>) -> Vec<(String, Badge)> {
+    let matches = || n.coming.iter().chain(&n.today).flatten();
+    let sides = || matches().flat_map(|m| &m.sides);
+    let told = |id: &str| sides().any(|s| s.id == id && !s.colors.is_empty());
+    let mut known: HashMap<String, Badge> = sides().map(|s| (s.id.clone(), badge(&s.id, &s.short, &s.colors))).collect();
+    let table = n.table.iter().filter(|_| ids.iter().any(|i| !known.contains_key(i))).map(|t| t.0);
+    let mut leagues: Vec<&str> = table.chain(matches().filter(|m| m.sides.iter().any(|s| ids.contains(&s.id) && !told(&s.id))).map(|m| m.slug.as_str())).collect();
+    leagues.sort();
+    leagues.dedup();
+    let mut missed = false;
+    for l in leagues {
+        match ask(l) {
+            Some(v) => known.extend(badges_of(&v).into_iter().filter(|(id, _)| !told(id))),
+            None => missed = true,
         }
     }
-    ids.into_iter().map(|i| { let b = known.remove(&i).unwrap_or_else(|| badge(&i, "", &[])); (i, b) }).collect()
+    // no answer: a table's are asked for again with the next one
+    ids.into_iter().filter_map(|i| known.remove(&i).or_else(|| (!missed).then(|| badge(&i, "", &[]))).map(|b| (i, b))).collect()
 }
-
 #[derive(Default)]
 pub struct Matches {
     follow: Follow,
@@ -818,6 +823,21 @@ mod tests {
         assert_eq!(b["7"].short, "ABCD");
         // the feed gives Barcelona a red and a yellow
         assert_eq!(badge("83", "BAR", &[Rgba(153.0, 0.0, 0.0, 1.0)]).colors[0].2, 163.0);
+    }
+
+    #[test]
+    fn a_coming_match_takes_its_colours_from_the_league() {
+        let side = |id: &str, colors: &[Rgba]| Side { id: id.into(), short: format!("T{id}"), colors: colors.to_vec(), ..Default::default() };
+        let (red, blue) = (Rgba(200.0, 0.0, 0.0, 1.0), Rgba(51.0, 102.0, 204.0, 1.0));
+        let coming = Match { slug: "esp.1".into(), sides: [side("88", &[]), side("5", &[])], ..Default::default() };
+        let today = Match { slug: "eng.1".into(), sides: [side("5", &[red, red]), side("6", &[red, red])], ..Default::default() };
+        let n = News { coming: Some(vec![coming]), today: Some(vec![today]), ..Default::default() };
+        let ids = || ["5", "6", "88"].map(String::from).to_vec();
+        let list = json!({ "sports": [{ "leagues": [{ "teams": [{ "team": { "id": "88", "abbreviation": "ESP", "color": "3366CC", "alternateColor": "C8142F" } }, { "team": { "id": "5", "abbreviation": "T5", "color": "3366CC" } }] }] }] });
+        let got: HashMap<_, _> = badges(&n, ids(), |l| { assert_eq!(l, "esp.1"); Some(list.clone()) }).into_iter().collect();
+        assert_eq!((got["88"].short.as_str(), got["88"].colors[0], got["5"].colors[0], got.len()), ("ESP", blue, red, 3));
+        // no answer: the name is there, in grey
+        assert_eq!(badges(&n, ids(), |_| None).len(), 3);
     }
 
     #[test]
