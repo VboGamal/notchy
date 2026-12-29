@@ -460,7 +460,7 @@ const PATCHES: &[(&str, &str, &str)] = &[
           <div class="card">
             <label class="row"><b>Follow matches</b><input type="checkbox" class="sw" id="mt-on"></label>
             <div class="row mt-more"><img id="mt-pic" width="28" height="28" alt=""><div class="txt mt-team"><b id="mt-name" data-no-i18n></b><small>Your team</small></div><button class="btn" id="mt-change">Change</button></div>
-            <div class="row field" id="mt-find" hidden><input type="text" id="mt-q" placeholder="Club or national team, in English" spellcheck="false" autocomplete="off" maxlength="60"><button class="btn" id="mt-go">Search</button></div>
+            <div class="row field" id="mt-find" hidden><input type="text" id="mt-q" placeholder="Club or national team, in English (Egypt's clubs in Arabic too)" spellcheck="false" autocomplete="off" maxlength="60"><button class="btn" id="mt-go">Search</button></div>
             <div class="loc-results" id="mt-results" hidden></div>
           </div>
         </div>

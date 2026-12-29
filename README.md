@@ -22,7 +22,7 @@ small: about 30 MB of memory and close to no processor time while it is closed.
 
 | | |
 |---|---|
-| <img src="docs/matches.png" alt="A live match"><br>**Live matches.** The score, the minute and an alert at every goal. Follow one team and any of 12 leagues. | <img src="docs/table.png" alt="The standings of a league"><br>**Standings.** The whole table of each league you follow, with your team marked. |
+| <img src="docs/matches.png" alt="A live match"><br>**Live matches.** The score, the minute and an alert at every goal. Follow one team and any of 13 leagues, the Egyptian one among them. | <img src="docs/table.png" alt="The standings of a league"><br>**Standings.** The whole table of each league you follow, with your team marked. |
 | <img src="docs/events.png" alt="The goals, cards and changes of a match"><br>**What happened.** Open a match for its goals, cards and changes by the minute. | <img src="docs/lineups.png" alt="The two elevens"><br>**Lineups.** Who plays, their numbers and the formation. |
 | <img src="docs/clipboard.png" alt="The Clipboard tab"><br>**Clipboard.** The last things you copied, one click from being copied again. | <img src="docs/prayer.png" alt="The day's prayer times"><br>**Prayer times.** The day's times, an alert before and at the adhan, and dhikr, du'a and Qur'an verses. |
 | <img src="docs/timer.png" alt="A focus session"><br>**Timer.** Timers, focus sessions and countdowns to your own days. | <img src="docs/sound.png" alt="The volume of each app"><br>**Sound.** The volume of every app, the speaker and the microphone in use, and a mute key. |
@@ -120,7 +120,7 @@ Notchy has no account, no server of its own, and sends nothing about you anywher
 features need:
 
 - the weather and your rough place when none is saved: open-meteo.com, geojs.io, ipapi.co, ipwho.is
-- matches, standings and crests: ESPN's public feed
+- matches, standings and crests: ESPN's public feed, and 365Scores' for the Egyptian league and its clubs
 - lyrics: lrclib.net, with the song's title and artist
 - the mini player: YouTube, when you open it
 - whether the internet works: Microsoft's own check
@@ -162,5 +162,5 @@ included unmodified under its own licence, see [fonts/KFGQPC-LICENSE.txt](fonts/
 Ruqaa font in `nova-next/assets/fonts/` is under the SIL Open Font License, see
 [OFL.txt](nova-next/assets/fonts/OFL.txt).
 
-The names and crests of clubs and leagues belong to their owners. Notchy is not connected to them or to ESPN.
+The names and crests of clubs and leagues belong to their owners. Notchy is not connected to them, to ESPN or to 365Scores.
 Everything in the pictures above is made up.

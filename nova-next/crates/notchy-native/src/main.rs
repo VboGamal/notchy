@@ -10,6 +10,7 @@
 mod adhan;
 mod ai;
 mod closed;
+mod egypt;
 mod fx;
 mod game;
 mod app;

@@ -1,4 +1,5 @@
 //! Live matches: the chosen team's in every competition, and the day's in the chosen leagues.
+//! The Egyptian league and its clubs come from another feed (egypt.rs); their numbers begin with an x.
 //! Barcelona, the Spanish league and the Champions League until Settings says otherwise.
 //! shortcut: ESPN's own page feed, free and without a key but not a promised one; a paid source if it stops
 use std::{collections::HashMap, sync::Arc};
@@ -6,17 +7,18 @@ use std::{collections::HashMap, sync::Arc};
 use nova_core::{http::{encode_component, get_json, request}, settings::Store};
 use serde_json::{json, Value};
 
-use crate::{paint::Rgba, prayer::hour, scene::css_color, timer::days};
+use crate::{egypt, paint::Rgba, prayer::hour, scene::css_color, timer::days};
 
 const FILE: &str = "matches.json";
 /// The feed's name for each league offered in Settings, its name there and its picture's number.
-const LEAGUES: [(&str, &str, &str); 12] = [
+const LEAGUES: [(&str, &str, &str); 13] = [
     ("esp.1", "La Liga", "15"),
     ("uefa.champions", "Champions League", "2"),
     ("eng.1", "Premier League", "23"),
     ("ita.1", "Serie A", "12"),
     ("ger.1", "Bundesliga", "10"),
     ("fra.1", "Ligue 1", "9"),
+    (egypt::LEAGUE, "Egyptian League", egypt::LEAGUE),
     ("ksa.1", "Saudi League", "2488"),
     ("caf.champions", "CAF Champions", "2391"),
     ("uefa.europa", "Europa League", "2310"),
@@ -55,8 +57,9 @@ impl Follow {
         if let Some(on) = v["on"].as_bool() {
             self.on = on;
         }
-        if let (Some(id), Some(name)) = (v["team"][0].as_str().filter(|i| number(i)), v["team"][1].as_str()) {
-            self.team = (id.into(), name.into());
+        if let (Some(id), Some(name)) = (v["team"][0].as_str().filter(|i| known(i)), v["team"][1].as_str()) {
+            // chosen before Egypt's league was here
+            self.team = egypt::twin(id).map_or((id.into(), name.into()), |(id, name)| (id.into(), name.into()));
         }
         if let Some(l) = v["leagues"].as_array() {
             self.leagues = LEAGUES.iter().map(|(slug, ..)| *slug).filter(|s| l.iter().any(|v| v == s)).collect();
@@ -73,6 +76,11 @@ fn number(id: &str) -> bool {
     !id.is_empty() && id.len() < 12 && id.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// A number of either feed's.
+fn known(id: &str) -> bool {
+    number(id) || egypt::number(id).is_some()
+}
+
 /// Clubs' or leagues' pictures by their numbers; one that doesn't come is left out.
 pub fn pictures(leagues: bool, ids: &[String]) -> Vec<(String, Vec<u8>)> {
     // none in the Store's package: badges and logos are their owners'
@@ -80,14 +88,27 @@ pub fn pictures(leagues: bool, ids: &[String]) -> Vec<(String, Vec<u8>)> {
         return Vec::new();
     }
     let from = if leagues { "leaguelogos/soccer/500-dark" } else { "teamlogos/soccer/500" };
-    let one = |id: &String| request("GET", &format!("https://a.espncdn.com/combiner/i?img=/i/{from}/{id}.png&w=96&h=96"), "", None, 10000).ok().filter(|r| r.ok()).map(|r| (id.clone(), r.body));
-    let ids: Vec<_> = ids.iter().filter(|i| number(i)).collect();
+    let at = |id: &String| egypt::picture(leagues, id).unwrap_or_else(|| format!("https://a.espncdn.com/combiner/i?img=/i/{from}/{id}.png&w=96&h=96"));
+    let one = |id: &String| request("GET", &at(id), "", None, 10000).ok().filter(|r| r.ok()).map(|r| (id.clone(), r.body));
+    let ids: Vec<_> = ids.iter().filter(|i| known(i)).collect();
     // six at a time
     ids.chunks(6).flat_map(|c| std::thread::scope(|s| c.iter().map(|id| s.spawn(|| one(id))).collect::<Vec<_>>().into_iter().filter_map(|t| t.join().ok()?).collect::<Vec<_>>())).collect()
 }
 
-/// Clubs and national teams by name, as [number, name, where it plays]. None: no answer.
+/// Clubs and national teams by name, as [number, name, where it plays]; Egypt's clubs first. None: no answer.
 pub fn search(name: &str) -> Option<Vec<[String; 3]>> {
+    let (egypt, all) = std::thread::scope(|s| {
+        let egypt = s.spawn(|| egypt::search(name));
+        let all = teams(name);
+        (egypt.join().ok().flatten(), all)
+    });
+    if egypt.is_none() && all.is_none() {
+        return None;
+    }
+    let all = all.into_iter().flatten().filter(|t| egypt::twin(&t[0]).is_none());
+    Some(egypt.into_iter().flatten().take(4).chain(all).take(6).collect())
+}
+fn teams(name: &str) -> Option<Vec<[String; 3]>> {
     let v = get_json(&format!("https://site.web.api.espn.com/apis/search/v2?query={}&limit=12&type=team", encode_component(name)), 15000).ok()?;
     let teams = v["results"].as_array().into_iter().flatten().flat_map(|r| r["contents"].as_array().into_iter().flatten());
     let one = |t: &Value| {
@@ -95,7 +116,7 @@ pub fn search(name: &str) -> Option<Vec<[String; 3]>> {
         let id = t["uid"].as_str()?.strip_prefix("s:600~t:").filter(|i| number(i))?;
         Some([id.into(), t["displayName"].as_str()?.into(), t["subtitle"].as_str().unwrap_or("").into()])
     };
-    Some(teams.filter_map(one).take(6).collect())
+    Some(teams.filter_map(one).collect())
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -140,7 +161,7 @@ impl Match {
     }
     /// Its page has something to say: from an hour before it, when the lineups are known.
     fn told(&self, now: f64) -> bool {
-        number(&self.id) && (self.stage != Stage::Soon || now > self.start - 1.25 * HOUR)
+        known(&self.id) && (self.stage != Stage::Soon || now > self.start - 1.25 * HOUR)
     }
     fn total(&self) -> u32 {
         self.sides[0].score + self.sides[1].score
@@ -148,7 +169,7 @@ impl Match {
 }
 
 /// "2027-01-02T20:00Z"
-fn ms(date: &str) -> Option<f64> {
+pub fn ms(date: &str) -> Option<f64> {
     let (d, t) = date.strip_suffix('Z')?.split_once('T')?;
     let n = |s: &str, by: char| s.split(by).map(|v| v.parse::<i64>().ok()).collect::<Option<Vec<_>>>();
     let (d, t) = (n(d, '-')?, n(t, ':')?);
@@ -164,7 +185,9 @@ fn one(e: &Value, league: &Value) -> Option<Match> {
         // the scoreboard says "2", the team's own list { displayValue: "2" }
         let score = t["score"].as_str().or(t["score"]["displayValue"].as_str());
         let t = &t["team"];
-        Some(Side { id: s(&t["id"]), name: s(&t["displayName"]), short: s(&t["abbreviation"]), score: score.and_then(|v| v.parse().ok()).unwrap_or(0), colors: colors(t) })
+        // the same club, whichever feed says it
+        let (id, name) = t["id"].as_str().and_then(egypt::twin).map_or_else(|| (s(&t["id"]), s(&t["displayName"])), |(id, name)| (id.into(), name.into()));
+        Some(Side { id, name, short: s(&t["abbreviation"]), score: score.and_then(|v| v.parse().ok()).unwrap_or(0), colors: colors(t) })
     };
     let status = &c["status"];
     let stage = match status["type"]["state"].as_str()? {
@@ -193,18 +216,24 @@ fn read(v: &Value) -> Vec<Match> {
 
 /// The team's coming matches, soonest first. None: no answer.
 fn coming(team: &str) -> Option<Vec<Match>> {
+    if egypt::number(team).is_some() {
+        return egypt::coming(team);
+    }
     let mut l = read(&get_json(&format!("{FEED}/all/teams/{team}/schedule?fixture=true"), 15000).ok()?);
     l.sort_by(|a, b| a.start.total_cmp(&b.start));
     Some(l)
 }
 
 /// The feed's days are New York's.
-fn day(at: f64) -> i64 {
+pub fn day(at: f64) -> i64 {
     ((at - 5.0 * HOUR) / (24.0 * HOUR)).floor() as i64
 }
 
 /// One league's matches on the day `at` is in.
 fn on_day(slug: &str, at: f64) -> Option<Vec<Match>> {
+    if egypt::number(slug).is_some() {
+        return egypt::on_day(slug, at);
+    }
     let (y, m, d) = nova_core::log::civil(day(at));
     Some(read(&get_json(&format!("{FEED}/{slug}/scoreboard?dates={y}{m:02}{d:02}"), 15000).ok()?))
 }
@@ -269,7 +298,9 @@ fn places(v: &Value) -> Vec<Line> {
     let groups = v["children"].as_array().map_or(&[][..], |g| g);
     let one = |e: &Value| {
         let stat = |name: &str| e["stats"].as_array()?.iter().find(|s| s["name"] == name)?["displayValue"].as_str().map(String::from);
-        let (id, name) = (e["team"]["id"].as_str()?.to_string(), e["team"]["displayName"].as_str()?.to_string());
+        let (id, name) = (e["team"]["id"].as_str()?, e["team"]["displayName"].as_str()?);
+        let (id, name) = egypt::twin(id).unwrap_or((id, name));
+        let (id, name) = (id.to_string(), name.to_string());
         let of = ["gamesPlayed", "wins", "ties", "losses", "pointDifferential", "points"].map(|n| stat(n).unwrap_or_default());
         Some(Place { id, name, rank: stat("rank")?.parse().ok()?, of })
     };
@@ -285,6 +316,9 @@ fn places(v: &Value) -> Vec<Line> {
 
 /// A league's standings. None: no answer.
 fn standings(slug: &str) -> Option<Vec<Line>> {
+    if egypt::number(slug).is_some() {
+        return egypt::standings(slug);
+    }
     Some(places(&get_json(&format!("https://site.api.espn.com/apis/v2/sports/soccer/{slug}/standings"), 15000).ok()?))
 }
 
@@ -485,6 +519,8 @@ pub struct Order {
     /// the opened one
     game: Option<Match>,
     ours: Option<Match>,
+    /// the team's own, as last seen
+    was: Option<Match>,
     /// the team's coming matches as they are known
     known: Vec<Match>,
     crests: Vec<String>,
@@ -518,14 +554,21 @@ impl Order {
         if let Some(m) = self.ours {
             n.ours = on_day(&m.slug, m.start).and_then(|l| l.into_iter().find(|x| x.id == m.id));
         }
+        // Egypt's lists don't say who scored: its page does, asked for when the followed team's match has a new goal
+        if let Some(was) = self.was.filter(|m| egypt::number(&m.id).is_some() && m.stage != Stage::Over) {
+            let mut same: Vec<&mut Match> = n.today.iter_mut().flatten().chain(n.scores.iter_mut().flat_map(|s| &mut s.1)).chain(&mut n.ours).filter(|m| m.id == was.id && m.total() > was.total()).collect();
+            let goal = same.last().and_then(|m| egypt::scorer(m));
+            same.iter_mut().for_each(|m| m.goal = goal.clone());
+        }
         n.table = self.table.and_then(|s| Some((s, standings(s)?)));
-        n.game = self.game.and_then(|m| Some((detail(&get_json(&format!("{FEED}/{}/summary?event={}", m.slug, m.id), 15000).ok()?), m.id))).map(|(d, id)| (id, d));
+        let page = |m: &Match| if egypt::number(&m.id).is_some() { egypt::page(&m.id) } else { Some(detail(&get_json(&format!("{FEED}/{}/summary?event={}", m.slug, m.id), 15000).ok()?)) };
+        n.game = self.game.and_then(|m| Some((m.id.clone(), page(&m)?)));
         let teams = n.table.iter().flat_map(|t| &t.1).filter_map(|l| if let Line::Place(p) = l { Some(&p.id) } else { None });
         let mut ids: Vec<String> = n.coming.iter().chain(&n.today).flatten().flat_map(|m| &m.sides).map(|s| &s.id).chain(teams).cloned().filter(|i| !self.crests.contains(i)).collect();
         ids.sort();
         ids.dedup();
         if cfg!(feature = "store") {
-            n.badges = badges(&n, ids, |l| get_json(&format!("{FEED}/{l}/teams"), 15000).ok());
+            n.badges = badges(&n, ids, |l| if egypt::number(l).is_some() { egypt::teams(l) } else { get_json(&format!("{FEED}/{l}/teams"), 15000).ok() });
         } else {
             n.crests = pictures(false, &ids);
         }
@@ -677,7 +720,7 @@ impl Matches {
             g.2 = now + if m.stage == Stage::Over && g.1.is_some() { HOUR } else { 30e3 };
         }
         (self.asked_at, self.asking) = (now, true);
-        Some(Order { follow: self.follow.clone(), coming, today, scores, table, game, ours, known: self.coming.clone(), crests: self.crests.keys().chain(self.badges.keys()).cloned().collect(), now })
+        Some(Order { follow: self.follow.clone(), coming, today, scores, table, game, ours, was: self.ours.clone(), known: self.coming.clone(), crests: self.crests.keys().chain(self.badges.keys()).cloned().collect(), now })
     }
 
     /// The answers. A goal is said only if the last look was a moment ago.
@@ -712,6 +755,9 @@ impl Matches {
             self.today.retain(|m| m.slug != slug);
             self.today.extend(l);
         }
+        // Africa's cups come from both feeds for Egypt's clubs: one of the two is enough
+        let ours: Vec<(String, f64)> = self.today.iter().filter(|m| egypt::number(&m.id).is_some()).flat_map(|m| m.sides.iter().map(|s| (s.id.clone(), m.start))).collect();
+        self.today.retain(|m| egypt::number(&m.id).is_some() || !ours.iter().any(|(id, start)| m.has(id) && (m.start - start).abs() < 3.0 * HOUR));
         if let Some(m) = n.ours {
             self.today.iter_mut().chain(&mut self.coming).filter(|x| x.id == m.id).for_each(|x| *x = m.clone());
         }
@@ -951,6 +997,44 @@ mod tests {
         assert!(g.view(now, "Africa/Cairo").unwrap().big.has("88"));
         g.follow(Follow { on: false, ..f });
         assert!(g.order(now, true).is_none() && g.view(now, "Africa/Cairo").is_none());
+    }
+
+    #[test]
+    fn egypts_clubs_are_one_club_in_both_feeds() {
+        // Al Ahly, chosen when only the other feed had it
+        let f = Follow::default().with(&json!({ "team": ["10207", "Al Ahly SC"], "leagues": ["caf.champions", "x552"] }));
+        assert_eq!((f.team.0.as_str(), f.team.1.as_str(), &f.leagues[..]), ("x8200", "Al Ahly", &["x552", "caf.champions"][..]));
+        let team = |id: &str, which: &str| json!({ "homeAway": which, "team": { "id": id, "displayName": "Al Ahly SC" } });
+        let theirs = one(&json!({ "date": "2027-01-02T20:00Z", "competitions": [{ "status": { "type": { "state": "pre" } }, "competitors": [team("10207", "home"), team("9", "away")] }] }), &Value::Null).unwrap();
+        assert_eq!(theirs.sides.map(|s| s.id), ["x8200", "9"]);
+        let cup = |id: &str, slug: &str, team: &str| Match { id: id.into(), slug: slug.into(), start: 1e12, sides: [Side { id: team.into(), ..Default::default() }, Side { id: format!("9{id}"), ..Default::default() }], ..Default::default() };
+        let mut g = Matches::default();
+        g.follow(f.clone());
+        g.news(News { follow: f.clone(), coming: Some(vec![]), today: Some(vec![cup("5", "caf.champions", "x8200"), cup("6", "caf.champions", "9"), cup("x7", "x624", "x8200")]), ..Default::default() }, 1e12);
+        assert_eq!(g.today.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["6", "x7"]);
+        assert!(g.ours.as_ref().is_some_and(|m| m.id == "x7"));
+    }
+
+    /// Al Ahly from both feeds: `cargo test -- --ignored real_ahly --nocapture`
+    #[test]
+    #[ignore]
+    fn real_ahly() {
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as f64;
+        let f = Follow::default().with(&json!({ "team": ["x8200", "Al Ahly"], "leagues": ["x552", "caf.champions"] }));
+        let mut g = Matches::default();
+        g.follow(f);
+        let n = g.order(at, true).unwrap().run();
+        g.news(n, at);
+        let v = g.view(at, "Africa/Cairo").unwrap();
+        println!("{} - {} {:?} {:?}", v.big.sides[0].name, v.big.sides[1].name, v.when, v.big);
+        println!("{:#?}", v.rows.iter().map(|(m, w)| format!("{} {} {} {}-{} {} {w}", m.league, m.clock, m.sides[0].name, m.sides[0].score, m.sides[1].score, m.sides[1].name)).collect::<Vec<_>>());
+        g.press(1);
+        let n = g.order(at, true).unwrap().run();
+        g.news(n, at);
+        let t = g.view(at, "Africa/Cairo").unwrap().table.unwrap();
+        println!("{} from line {}: {:#?}", t.name, t.at, t.lines.unwrap());
+        println!("crests {:?}", g.crests.iter().map(|c| (c.0, c.1.len())).collect::<Vec<_>>());
+        assert!(v.big.has("x8200") && g.crests.len() >= 20);
     }
 
     /// The real feed: `cargo test -- --ignored real_feed --nocapture`
