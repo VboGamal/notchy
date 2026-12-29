@@ -3501,7 +3501,7 @@ impl App {
             Mode::Card => !self.facts.paused,
             Mode::Peek => self.song.playing && !self.goal_shown(),
             Mode::Toast => self.facts.toast.moves && !self.m.side,
-            Mode::Compact => !self.is_line() && !self.facts.timer.notch && !self.facts.taken() && self.facts.face != Face::Black,
+            Mode::Compact => !self.is_line() && !self.facts.timer.notch && !self.facts.taken(),
             Mode::Open => self.song.playing && self.facts.tab == 0,
             _ => false,
         };

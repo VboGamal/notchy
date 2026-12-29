@@ -512,7 +512,9 @@ mod tests {
             let idle = Facts { face, gaze: 1, ring: Some((0.76, Rgba(138.0, 180.0, 255.0, 1.0), String::new())), today: Some(("BAR - RMA 10:00 PM".into(), [Rgba(43.0, 98.0, 217.0, 1.0), Rgba(226.0, 226.0, 232.0, 1.0)])), ..none.clone() };
             let played = Facts { face, beat: 0.8, ..song.clone() };
             states.push((format!("look-{name}").leak(), Frame { info: Layer::IN, ..still(crate::scene::IDLE) }, idle.clone()));
-            states.push((format!("look-{name}-song").leak(), Frame { compact: Layer::IN, wave: Some(0.3), ..still(crate::scene::COMPACT) }, played));
+            states.push((format!("look-{name}-song").leak(), Frame { compact: Layer::IN, wave: Some(0.3), ..still(crate::scene::COMPACT) }, played.clone()));
+            states.push((format!("look-{name}-song-count").leak(), Frame { compact: Layer::IN, wave: Some(0.3), ..still(crate::scene::COMPACT) }, Facts { count: 3, ..played }));
+            states.push((format!("look-{name}-count").leak(), Frame { info: Layer::IN, ..still(crate::scene::IDLE) }, Facts { count: 3, ..idle.clone() }));
             if matches!(face, Face::Eyes | Face::Cat) {
                 states.push((format!("look-{name}-asleep").leak(), Frame { info: Layer::IN, ..still(crate::scene::IDLE) }, Facts { asleep: true, ..idle }));
             }

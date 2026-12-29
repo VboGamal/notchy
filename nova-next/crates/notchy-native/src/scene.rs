@@ -1259,6 +1259,16 @@ fn between(r: Rect, f: &Facts) -> Rect {
     let (left, right) = (if f.mic_off { 24.0 } else { 0.0 }, if f.sys.used.iter().any(|u| !u.is_empty()) { 22.0 } else { 0.0 });
     Rect { x: r.x + left, w: r.w - left - right, ..r }
 }
+/// The same while a song plays: the number of new notifications stands beside it.
+fn song_room(r: Rect, f: &Facts) -> Rect {
+    let r = between(r, f);
+    let digits = if f.count > 9 { 7.0 } else { 0.0 };
+    if f.count > 0 { Rect { w: r.w - 26.0 - digits, ..r } } else { r }
+}
+/// The sound line's room, beside the cover.
+fn line_room(r: Rect) -> Rect {
+    Rect { x: r.x + 26.0, w: r.w - 26.0, ..r }
+}
 fn score(m: &matches::Match) -> String {
     format!("{} - {}", m.sides[0].score, m.sides[1].score)
 }
@@ -2019,11 +2029,11 @@ impl Scene {
     /// and for five bars 60 times a second that was most of a core.
     pub fn wave(&self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: Option<f32>) -> Rect {
         let r = Rect { x: s.snap(fr.rect().x), ..fr.rect() };
-        if (f.taken() || f.face == Face::Black) && fr.compact == Layer::IN {
+        if f.taken() && fr.compact == Layer::IN {
             return Rect::new(r.x, r.y, 0.0, 0.0);
         }
         if f.face == Face::Sound && fr.compact == Layer::IN && !fr.pose.side() {
-            let r = between(r, f);
+            let r = line_room(song_room(r, f));
             if let Some(t) = t {
                 closed::line_over(s, r, f.beat, t);
             }
@@ -2034,7 +2044,7 @@ impl Scene {
                 return Rect::new(r.x, r.y, 0.0, 0.0);
             }
             if f.played == Played::Full {
-                let r = between(r, f);
+                let r = song_room(r, f);
                 if let Some(t) = t {
                     let (x, y) = ((r.x * s.k).round() as i32 + s.at.get().0, (r.y * s.k).round() as i32 + s.at.get().1);
                     let (w, h) = (((r.w * s.k).round() as i32).min(s.w - x), ((r.h * s.k).round() as i32).min(s.h - y));
@@ -2046,7 +2056,7 @@ impl Scene {
             }
         }
         let n = if fr.pose.side() && fr.open != Layer::IN && fr.peek != Layer::IN { 4 } else { 5 };
-        let ((x, y), size) = if n == 4 { (side_eq(r), SMALL) } else if fr.open == Layer::IN { (Places::new(kit, r, f, &fr.tabs).eq, BIG) } else if fr.peek == Layer::IN { ((r.x + r.w - 49.0, 29.0), BIG) } else { let r = between(r, f); ((r.x + r.w - 14.0 - 20.5, r.y + r.h / 2.0 - 6.5), SMALL) };
+        let ((x, y), size) = if n == 4 { (side_eq(r), SMALL) } else if fr.open == Layer::IN { (Places::new(kit, r, f, &fr.tabs).eq, BIG) } else if fr.peek == Layer::IN { ((r.x + r.w - 49.0, 29.0), BIG) } else { let r = song_room(r, f); ((r.x + r.w - 14.0 - 20.5, r.y + r.h / 2.0 - 6.5), SMALL) };
         if t.is_some() {
             for (b, k) in bars(s, x, y, size, t).into_iter().take(n) {
                 s.pill(Rect { y: b.y + b.h / 2.0 * (1.0 - k), h: b.h * k, ..b }, (b.w / 2.0, 2.0 * k), MINT);
@@ -2150,14 +2160,10 @@ impl Scene {
             return if v.state == ai::State::Waiting { Ok(()) } else { self.to_right(kit, s, &fmt(v.secs as f32), small, r.x + r.w - 14.0, mid - kit.line(small) / 2.0, 0.0, DIM) };
         }
         let mid = r.y + r.h / 2.0;
+        closed::count(kit, s, r.x + r.w - 11.0, mid, f.count)?;
+        // (`r` is without the dots already)
+        let r = song_room(r, &Facts { count: f.count, ..Default::default() });
         match f.face {
-            Face::Black => return Ok(()),
-            Face::Sound => {
-                if let Some(t) = fr.wave {
-                    closed::line(s, r, f.beat, t)?;
-                }
-                return Ok(());
-            }
             Face::Cat => closed::cat(kit, s, r.x + 10.0, mid, Mood::Happy)?,
             Face::Eyes => closed::eyes(kit, s, r, Mood::Happy, 0)?,
             _ => {}
@@ -2167,6 +2173,9 @@ impl Scene {
             let [_, small, ..] = self.arts(s, fr.compact != Layer::IN)?;
             s.ring(kit, a.inset(-0.5), 6.5, a, 6.0, white(0.15))?;
             s.image_rounded(&small, a, 6.0)?;
+        }
+        if f.face == Face::Sound {
+            return fr.wave.map_or(Ok(()), |t| closed::line(s, line_room(r), f.beat, t));
         }
         if f.face.has_room() && f.played != Played::Small {
             if f.played == Played::Cover {
@@ -2468,6 +2477,7 @@ impl Scene {
             spark(kit, s, r.x + r.w / 2.0, mid - 14.0, v, c)?;
             return if v.state == ai::State::Waiting { Ok(()) } else { self.middle(kit, s, r, &fmt(v.secs as f32), Font { size: 11.5, ..TIME }, mid + 6.0, ink) };
         }
+        closed::count(kit, s, r.x + r.w - 6.0, r.y + 17.0, f.count)?;
         let a = s.snap_rect(Rect::new(r.x + 12.0, mid - 20.5, 20.0, 20.0));
         if !self.art.small.px.is_empty() {
             let [_, small, ..] = self.arts(s, fr.compact != Layer::IN)?;
@@ -3580,6 +3590,20 @@ mod tests {
     }
 
     /// The pin made the top row fuller: the widest hour stays off the tabs, whichever is open.
+    #[test]
+    fn a_song_shows_on_every_closed_look() {
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
+        let kit = Kit::new(1.25).unwrap();
+        let s = Surface::new(&kit, (WIN_W * 1.25) as i32, (WIN_H * 1.25) as i32, 1.25).unwrap();
+        let fr = Frame { compact: Layer::IN, ..crate::shots::still(COMPACT) };
+        for look in ["classic", "eyes", "black", "ring", "cat", "sound", "match", "smoke", "colour"] {
+            let f = Facts { face: Face::parse(look), has: true, playing: true, ..Default::default() };
+            let (alone, beside) = (Scene::new().wave(&kit, &s, &fr, &f, None), Scene::new().wave(&kit, &s, &fr, &Facts { count: 12, ..f }, None));
+            assert!(alone.w > 20.0, "{look}");
+            // the number of new notifications is never drawn over
+            assert!(beside.w > 20.0 && beside.x + beside.w <= fr.rect().x + fr.rect().w - 11.0 - 22.0, "{look}");
+        }
+    }
     #[test]
     fn the_clock_has_room_beside_the_pin() {
         unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
