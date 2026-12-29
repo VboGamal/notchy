@@ -329,8 +329,8 @@ impl Moves {
         Moves { side: false, touched: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, pull: z, ring: z, level: z, loads: [z; 4], dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
     }
     /// Where everything goes for this mode (style.css's transitions). `own`: the alert's or the card's size.
-    fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, own: (f32, f32, f32), alert: bool, (mark, dots): (bool, bool)) {
-        let open = mode >= Mode::Peek;
+    fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, own: (f32, f32, f32), (alert, clear): (bool, bool), (mark, dots): (bool, bool)) {
+        let open = mode >= Mode::Peek || (mode == Mode::Toast && clear);
         let touched = self.touched && mode <= Mode::Compact && !line;
         let size = match mode {
             // (the page keeps another size here, wider and lower: this one is what its tabs were made for)
@@ -620,7 +620,6 @@ struct App {
     times_file: Option<std::sync::Arc<nova_services::prayer::Prayer>>,
     /// what a click on the alert does
     act: Option<Act>,
-    reading: Option<Reading>,
     /// how tall the notification is when it is shown whole
     note_h: f32,
     heard: Heard,
@@ -988,7 +987,7 @@ pub fn run(trial: Trial) -> Result<()> {
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, screened: false, aside: false, inside: None, pace: Pace::default(), lit_last: Vec::new(), lit_only: false, look: now, closing: false, far: true, line: false, line_off: None, browser: None, full: true, covered: true, recording: false, take: None, phone: None, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
-            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
+            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, note_h: 0.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, fx: Moving { t: 3.0, age: 0.0, rate: 0.0, beat: fx::Beat::default(), at: now }, over_fx: None, fx_first: None, lifting: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), layout: HKL::default(), failed: 0,
         };
@@ -1123,7 +1122,7 @@ impl App {
                 continue;
             }
             let mut until = self.look.min(second);
-            for t in [self.toast_until, self.vol_shown, self.copied_until, self.oops_until, self.peek_until, self.phone.as_ref().map(|p| p.until), self.next_read(now)].into_iter().flatten() {
+            for t in [self.toast_until, self.vol_shown, self.copied_until, self.oops_until, self.peek_until, self.phone.as_ref().map(|p| p.until)].into_iter().flatten() {
                 until = until.min(t);
             }
             if let Some(t) = self.out_at {
@@ -1577,7 +1576,11 @@ impl App {
         self.party = t.matters().then_some(now);
         (self.facts.toast, self.dirty) = (t, true);
         self.toast_until = Some(now + Duration::from_millis(ms));
-        (self.act, self.reading) = (None, None);
+        self.act = None;
+        // it comes with its glass
+        if self.facts.toast.clear() && !self.glass_asked && !self.solid() && !self.covered && !self.away {
+            self.ask_glass(now);
+        }
     }
 
     // ---- recording the screen ----
@@ -2163,11 +2166,11 @@ impl App {
             Event::Glass(g) => {
                 self.glass_asked = false;
                 if let Some(g) = g {
-                    if self.front_glass.is_empty() || self.mode < Mode::Peek {
+                    if self.front_glass.is_empty() || !self.clear() {
                         self.front_glass = g;
                         self.fade = 0;
                         self.scene.set_glass(Some(self.front_glass.clone()));
-                        self.dirty |= self.mode >= Mode::Peek || (theme::now().is_some() && !theme::black_closed());
+                        self.dirty |= self.clear() || (theme::now().is_some() && !theme::black_closed());
                     } else {
                         self.next_glass = g;
                         // the page's ten steps at 240 Hz are 42 ms: as long in three
@@ -2442,7 +2445,7 @@ impl App {
         self.set_over(now, over);
         // the glass is taken as the cursor arrives, so it is ready when the island opens
         // (closed, only another theme lets it through: less often)
-        let seen = self.mode >= Mode::Peek || self.inside.is_some();
+        let seen = self.clear() || self.inside.is_some();
         if (seen || (theme::now().is_some() && !theme::black_closed() && !self.is_line())) && !self.solid() && !self.glass_asked && self.glass_at.is_none_or(|t| now - t >= if seen { GLASS_EVERY } else { 3 * GLASS_EVERY }) {
             self.ask_glass(now);
         }
@@ -3291,6 +3294,11 @@ impl App {
         self.recording || theme::now().is_some_and(|t| !t.glass)
     }
 
+    /// Its glass is seen: open, or a notification.
+    fn clear(&self) -> bool {
+        self.mode >= Mode::Peek || (self.mode == Mode::Toast && self.facts.toast.clear())
+    }
+
     fn is_line(&self) -> bool {
         self.line && self.mode < Mode::Toast
     }
@@ -3318,7 +3326,9 @@ impl App {
     }
 
     fn set_mode(&mut self, now: Instant) {
-        let (kept, toast) = (self.kept_open(), self.toast_until.is_some());
+        // (a notification waits a moment for its glass)
+        let ready = !self.facts.toast.clear() || self.m.tint.to > 0.0 || self.solid() || !self.glass_asked;
+        let (kept, toast) = (self.kept_open(), self.toast_until.is_some() && ready);
         // it closes only for what must not be missed, for that moment, and not over a note being written
         let t = &self.facts.toast;
         let news = t.matters() || t.note == Note::Done || (t.stays && !matches!(t.note, Note::Link | Note::Math));
@@ -3380,7 +3390,7 @@ impl App {
             }
         }
         let own = if next == Mode::Card { (card::WIDTH, self.card_h, CARD_R) } else if self.m.side && !matches!(self.facts.toast.note, Note::Phone | Note::Update) { SIDE_TOAST } else { self.facts.toast.room() };
-        self.m.shape(now, next, self.shrinking, self.is_line(), self.song.has || (next == Mode::Peek && self.goal_shown()), own, self.facts.toast.note == Note::Prayer || self.facts.toast.lost(), (self.facts.mic_off, self.facts.sys.used.iter().any(|u| !u.is_empty())));
+        self.m.shape(now, next, self.shrinking, self.is_line(), self.song.has || (next == Mode::Peek && self.goal_shown()), own, (self.facts.toast.note == Note::Prayer || self.facts.toast.lost(), self.facts.toast.clear()), (self.facts.mic_off, self.facts.sys.used.iter().any(|u| !u.is_empty())));
     }
 
     fn ask_glass(&mut self, now: Instant) {
@@ -3389,7 +3399,7 @@ impl App {
         let k = (wide / 3.0).round() / wide;
         let (w, h) = p.size();
         let r = RECT { left: p.x(), top: p.y(), right: p.x() + w, bottom: p.y() + h };
-        self.glass_asked = self.glass.send(Shot { seen: self.mode >= Mode::Peek || self.inside.is_some(), r, origin: (p.left, p.top), k: k / p.k as f64, size: ((WIN_W as f64 * k).round() as i32, (WIN_H as f64 * k).round() as i32) }).is_ok();
+        self.glass_asked = self.glass.send(Shot { seen: self.clear() || self.inside.is_some(), r, origin: (p.left, p.top), k: k / p.k as f64, size: ((WIN_W as f64 * k).round() as i32, (WIN_H as f64 * k).round() as i32) }).is_ok();
         self.glass_at = Some(now);
     }
 
@@ -3501,7 +3511,6 @@ impl App {
         let wave = match self.mode {
             Mode::Card => !self.facts.paused,
             Mode::Peek => self.song.playing && !self.goal_shown(),
-            Mode::Toast => self.facts.toast.moves && !self.m.side,
             Mode::Compact => !self.is_line() && !self.facts.timer.notch && !self.facts.taken(),
             Mode::Open => self.song.playing && self.facts.tab == 0,
             _ => false,
@@ -3616,14 +3625,14 @@ impl App {
         }
         self.under = None;
         if !moving {
-            self.scene.settle(self.mode < Mode::Peek && self.inside.is_none());
+            self.scene.settle(!self.clear() && self.inside.is_none());
             // one that is only covered, by an alert or the island opened over it, comes back with its words
             if self.card.is_none() {
                 self.scene.set_card(None);
             }
             self.kit.trim();
             if wave || meters {
-                let r = if meters { self.scene.bars(&self.s, &fr, &Facts { sys: Default::default(), ..self.facts.clone() }) } else if self.mode == Mode::Card { self.scene.time_bar(&self.s, &fr, None) } else if self.mode == Mode::Toast { self.scene.run_words(&self.kit, &self.s, &fr, &self.facts.toast, false) } else { self.scene.wave(&self.kit, &self.s, &fr, &self.facts, None) };
+                let r = if meters { self.scene.bars(&self.s, &fr, &Facts { sys: Default::default(), ..self.facts.clone() }) } else if self.mode == Mode::Card { self.scene.time_bar(&self.s, &fr, None) } else { self.scene.wave(&self.kit, &self.s, &fr, &self.facts, None) };
                 let k = self.place.k;
                 let (left, top) = ((at.0 + (r.x * k) as i32 - 1).clamp(0, self.s.w - 1), (at.1 + (r.y * k) as i32 - 1).clamp(0, self.s.h - 1));
                 // never past the picture's edge
@@ -3731,8 +3740,6 @@ impl App {
     fn tick(&self, now: Instant, fr: &Frame) {
         if self.mode == Mode::Card {
             self.scene.time_bar(&self.s, fr, self.time_left());
-        } else if self.mode == Mode::Toast {
-            self.scene.run_words(&self.kit, &self.s, fr, &self.facts.toast, true);
         } else if self.mode == Mode::Open && self.facts.tab == 4 {
             self.scene.bars(&self.s, fr, &self.facts);
         } else {
@@ -3763,6 +3770,7 @@ impl App {
             tint: m.tint.get(now),
             look: match self.mode {
                 Mode::Open | Mode::Peek => Look::Open,
+                Mode::Toast if self.facts.toast.clear() => Look::Note,
                 Mode::Toast if self.facts.toast.lost() => Look::Lost,
                 Mode::Card => Look::Card,
                 Mode::Toast if self.facts.toast.note == Note::Prayer => Look::Alert,
@@ -3939,12 +3947,12 @@ mod tests {
         let mut far = Vec::new();
         for name in ["open", "close", "back"] {
             let mut m = Moves::new();
-            m.shape(t, Mode::Compact, false, false, true, TOAST, false, (false, false));
+            m.shape(t, Mode::Compact, false, false, true, TOAST, (false, false), (false, false));
             let mut from = t + Duration::from_secs(2);
-            m.shape(from, Mode::Open, false, false, true, TOAST, false, (false, false));
+            m.shape(from, Mode::Open, false, false, true, TOAST, (false, false), (false, false));
             if name != "open" {
                 from += Duration::from_millis(if name == "close" { 2000 } else { 200 });
-                m.shape(from, Mode::Compact, true, false, true, TOAST, false, (false, false));
+                m.shape(from, Mode::Compact, true, false, true, TOAST, (false, false), (false, false));
             }
             for row in rows.iter().filter(|r| r[0] == name) {
                 let mut n: Vec<f32> = row[1..].iter().map(|v| v.parse().unwrap()).collect();
@@ -4028,7 +4036,7 @@ mod tests {
     fn the_closed_notch_answers_the_mouse() {
         let t = Instant::now();
         let at = |ms| t + Duration::from_millis(ms);
-        let go = |m: &mut Moves, now, mode, shrinking| m.shape(now, mode, shrinking, false, false, TOAST, false, (false, false));
+        let go = |m: &mut Moves, now, mode, shrinking| m.shape(now, mode, shrinking, false, false, TOAST, (false, false), (false, false));
         let mut m = Moves::new();
         go(&mut m, t, Mode::Idle, false);
         assert!(!m.moving(t));
@@ -4041,7 +4049,7 @@ mod tests {
         assert_eq!((m.w.get(at(400)), m.moving(at(361))), (IDLE.0, false));
         // as the thin line it stays as it is
         m.touched = true;
-        m.shape(at(400), Mode::Idle, false, true, false, TOAST, false, (false, false));
+        m.shape(at(400), Mode::Idle, false, true, false, TOAST, (false, false), (false, false));
         assert_eq!(m.w.to, LINE.0);
     }
 }

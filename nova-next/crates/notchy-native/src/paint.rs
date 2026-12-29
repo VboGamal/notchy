@@ -240,6 +240,16 @@ impl Kit {
         self.layout(s, f, width, true).map_or(0, |l| if unsafe { l.GetMetrics(&mut m) }.is_ok() { m.lineCount } else { 0 })
     }
 
+    /// As much of a text as `most` lines hold, with "…" where it was cut.
+    pub fn cut(&self, s: &str, f: Font, width: f32, most: u32) -> String {
+        if self.lines(s, f, width) <= most {
+            return s.into();
+        }
+        let ends: Vec<usize> = s.char_indices().map(|(i, _)| i).collect();
+        let n = ends.partition_point(|&i| self.lines(&format!("{}…", &s[..i]), f, width) <= most);
+        format!("{}…", s[..ends[n.max(1) - 1]].trim_end())
+    }
+
     /// The width a line of text takes, in the browser's steps of 1/64 device px.
     pub fn measure(&self, s: &str, f: Font) -> f32 {
         let mut m = DWRITE_TEXT_METRICS::default();
@@ -538,22 +548,6 @@ impl Surface {
     }
 
     /// A CSS px value on a whole device pixel.
-    /// A picture laid over the pixels themselves, its left at `x` (device pixels), only inside the box.
-    pub fn lay(&self, p: &Pixels, x: i32, (left, top, right): (i32, i32, i32)) {
-        let (w, all, at) = (self.w, self.pixels_mut(), self.at.get());
-        let (x, left, top, right) = (x + at.0, left + at.0, top + at.1, right + at.0);
-        for y in 0..(p.h as i32).min(self.h - top) {
-            for at in left.max(x).max(0)..right.min(x + p.w as i32).min(w) {
-                let from = &p.px[((y * p.w as i32 + at - x) * 4) as usize..][..4];
-                let to = &mut all[(((y + top) * w + at) * 4) as usize..][..4];
-                let under = 255 - from[3] as u32;
-                for c in 0..4 {
-                    to[c] = (from[c] as u32 + (to[c] as u32 * under + 127) / 255).min(255) as u8;
-                }
-            }
-        }
-    }
-
     pub fn snap(&self, v: f32) -> f32 {
         (v * self.k + 0.001).round() / self.k
     }
@@ -592,6 +586,34 @@ impl Surface {
             self.rt.FillGeometry(&g, &self.brush(c)?, None);
         }
         Ok(())
+    }
+
+    /// The inner edge of a rounded box, `width` thick, painted with `b`.
+    fn rim(&self, kit: &Kit, r: Rect, radius: f32, width: f32, b: &ID2D1Brush) -> Result<()> {
+        unsafe {
+            let a = kit.d2d.CreateRoundedRectangleGeometry(&r.rounded(radius))?;
+            let i = kit.d2d.CreateRoundedRectangleGeometry(&r.inset(width).rounded((radius - width).max(0.0)))?;
+            let g = kit.d2d.CreateGeometryGroup(D2D1_FILL_MODE_ALTERNATE, &[Some(a.cast()?), Some(i.cast()?)])?;
+            self.rt.FillGeometry(&g, b, None);
+        }
+        Ok(())
+    }
+    /// The edge lit from `from` to `to`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rim_line(&self, kit: &Kit, r: Rect, radius: f32, width: f32, from: (f32, f32), to: (f32, f32), stops: &[(f32, Rgba)]) -> Result<()> {
+        let b = unsafe { self.rt.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { X: from.0, Y: from.1 }, endPoint: Vector2 { X: to.0, Y: to.1 } }, None, &self.stops(stops)?)? };
+        self.rim(kit, r, radius, width, &b.cast()?)
+    }
+    /// The edge as thick glass bends it: the picture that lies over `at`, larger by `by` about the box's middle.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rim_bent(&self, kit: &Kit, b: &ID2D1Bitmap, at: Rect, r: Rect, radius: f32, width: f32, by: f32) -> Result<()> {
+        let (cx, cy) = r.center();
+        let brush = unsafe {
+            let s = b.GetSize();
+            let m = Matrix3x2 { M11: at.w / s.width * by, M12: 0.0, M21: 0.0, M22: at.h / s.height * by, M31: cx + (at.x - cx) * by, M32: cy + (at.y - cy) * by };
+            self.rt.CreateBitmapBrush(b, Some(&D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR }), Some(&D2D1_BRUSH_PROPERTIES { opacity: 1.0, transform: m }))?
+        };
+        self.rim(kit, r, radius, width, &brush.cast()?)
     }
 
     /// linear-gradient(<angle>, stops) over the box `r`, painted in the rounded box `fill`.

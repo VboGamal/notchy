@@ -16,6 +16,11 @@ fn opened(glow: f32) -> Frame {
 }
 
 /// The Prayer tab as ref.mjs sets it up.
+/// An app's icon, made up: one colour.
+#[cfg(test)]
+fn square(side: usize, [b, g, r]: [u8; 3]) -> Pixels {
+    Pixels { w: side, h: side, px: [b, g, r, 255].repeat(side * side) }
+}
 fn day(name: &'static str, left: &str, at: &str, next: usize) -> View {
     let names = ["الفجر", "الشروق", "الظهر", "العصر", "المغرب", "العشاء"];
     let times = ["5:16 AM", "6:48 AM", "11:54 AM", "2:43 PM", "5:01 PM", "6:24 PM"];
@@ -121,8 +126,6 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
     }
     // the other alerts, other apps' notifications and the next song's banner
     let alert = |note, label: &str, value: &str| Toast { note, label: label.into(), value: value.into(), ..Default::default() };
-    let long = "Sara: This message is much longer than the island is wide, so it moves slowly from its start to its end while it is read";
-    let app = |label: &str, w: f32| Toast { note: Note::App, label: label.into(), value: "Open".into(), color: Some(Rgba(37.0, 211.0, 102.0, 1.0)), size: (w, 52.0), ..Default::default() };
     for (name, toast) in [
         ("toast-charging", Toast { level: 0.76, ..alert(Note::Charging, "Charging", "76%") }),
         ("toast-battery", Toast { level: 0.55, ..alert(Note::Battery, "On Battery", "55%") }),
@@ -141,11 +144,6 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
         ("toast-math", alert(Note::Math, "12*4+1 =", "49")),
         ("toast-text", alert(Note::Words, "1,250 words", "7,400 chars")),
         ("toast-shot", alert(Note::Shot, "Screenshot copied", "")),
-        ("toast-app", app("Sara: See you at seven", 348.0)),
-        ("toast-app-ar", app("سارة: أشوفك الساعة سبعة (+2)", 356.0)),
-        ("toast-app-long", Toast { along: 266.0, ..app(long, 600.0) }),
-        ("toast-app-full", Toast { full: true, size: (600.0, 63.0), ..app(long, 600.0) }),
-        ("toast-missed", Toast { plain: true, size: (600.0, 63.0), value: "Show".into(), ..app("3 notifications while you focused", 600.0) }),
     ] {
         let lost = toast.lost();
         states.push((name, Frame { toast: Layer::IN, look: if lost { Look::Lost } else { Look::Closed }, glow: lost as u8 as f32, ..still(toast.room()) }, Facts { toast, ..none.clone() }, true));
@@ -280,8 +278,8 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
         scene.set_glass(Some(glass.clone()));
         scene.set_card(cards.remove(name));
         scene.set_art(if real_art { art.clone() } else { placeholder.clone() });
-        if facts.toast.note == Note::Shot || facts.toast.note == Note::App {
-            scene.set_pic(Some(kit.decode_square(&std::fs::read(format!("{refs}/art.png"))?, if facts.toast.note == Note::App { 38 } else { 28 })?));
+        if facts.toast.note == Note::Shot {
+            scene.set_pic(Some(kit.decode_square(&std::fs::read(format!("{refs}/art.png"))?, 28)?));
         }
         s.at.set(crate::app::spot_in_window(&s, &frame, 320.0, if frame.pose.side() { 180.0 } else { 8.0 }));
         let t = std::time::Instant::now();
@@ -563,10 +561,19 @@ mod tests {
         for (name, count) in [("count", 3), ("count-many", 24)] {
             states.push((name, Frame { info: Layer::IN, ..still(crate::scene::IDLE) }, Facts { count, matches: None, ..none.clone() }));
         }
+        // other apps' notifications, on glass
+        let long = "This message is much longer than two lines, so its end is cut here and all of it shows under the mouse, while the island grows as far down as its words need";
+        for (name, title, body, full, plain) in [("message", "Sara", "See you at seven", false, true), ("message-icon", "Sara", "See you at seven", false, false), ("message-ar", "سارة (+2)", "أشوفك الساعة سبعة عند المحطة، ومتنساش تجيب الكتاب معاك عشان محتاجاه بكرة", false, false), ("message-long", "Weekly report", long, false, false), ("message-full", "Weekly report", long, true, false), ("message-title", "Backup finished", "", false, true)] {
+            let mut t = Toast { note: Note::App, title: title.into(), body: body.into(), value: "Open".into(), color: Some(Rgba(37.0, 211.0, 102.0, 1.0)), full, plain, ..Default::default() };
+            let h = t.fit(&kit);
+            if full {
+                t.size.1 = h;
+            }
+            states.push((name, Frame { toast: Layer::IN, shadow: 1.0, tint: 1.0, edge: 1.0, look: Look::Note, ..still(t.room()) }, Facts { toast: t, ..none.clone() }));
+        }
         let mut alert = |name: &'static str, t: Toast| states.push((name, Frame { toast: Layer::IN, ..still(t.room()) }, Facts { toast: t, ..none.clone() }));
         alert("phone", Toast { note: Note::Phone, label: "Send and receive".into(), value: "Waiting".into(), code: crate::qr::code("https://github.com/VboGamal/notchy"), ..Default::default() });
         alert("came", Toast { note: Note::Phone, label: "Photo from your phone".into(), value: "IMG_2041.jpg, 2.4 MB".into(), kind: lists::Kind::Photo, ..Default::default() });
-        alert("message", Toast { note: Note::App, plain: true, label: "Sara: See you at seven".into(), value: "Open".into(), color: Some(Rgba(37.0, 211.0, 102.0, 1.0)), size: (348.0, 52.0), ..Default::default() });
         alert("to-phone", Toast { note: Note::Phone, label: "Send and receive".into(), value: "2 files ready".into(), code: crate::qr::code("https://github.com/VboGamal/notchy"), ..Default::default() });
         // its rings on their way out
         let ringing = states.iter().find(|s| s.0 == "message").unwrap().clone();
@@ -582,6 +589,9 @@ mod tests {
             let mut scene = Scene::new();
             scene.set_glass(Some(glass.clone()));
             scene.set_art(art.clone());
+            if facts.toast.note == Note::App && !facts.toast.plain {
+                scene.set_pic(Some(super::square(84, [102, 211, 37])));
+            }
             // made-up crests: the real ones are the clubs' own
             for id in ["83", "86", "1", "2", "3", "4", "5", "6"] {
                 if cfg!(feature = "store") {

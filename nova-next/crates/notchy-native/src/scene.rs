@@ -321,13 +321,14 @@ pub struct Toast {
     pub level: f32,
     /// the copied colour, or the app's
     pub color: Option<Rgba>,
-    /// a notification: its size, without an icon, how far its words have moved, and shown whole
+    /// a notification: who it is from, what it says, and as much of that as two lines hold
+    pub title: String,
+    pub body: String,
+    pub short: String,
+    /// its size, without an icon, and shown whole
     pub size: (f32, f32),
     pub plain: bool,
-    pub along: f32,
     pub full: bool,
-    /// its words are on their way: run_words() puts them on top
-    pub moves: bool,
     /// the address for the phone's camera
     pub code: Option<qr::Code>,
     /// what came from the phone
@@ -340,14 +341,19 @@ fn bell(t: Option<f32>) -> f32 {
 /// The code for the phone, and what came from it.
 const CODE_CARD: (f32, f32, f32) = (400.0, 146.0, 30.0);
 const CAME: (f32, f32, f32) = (400.0, 66.0, 26.0);
-pub const NOTE_TEXT: Font = Font { size: 14.0, weight: 600, spacing: 0.0, tabular: true, mono: false };
-pub const NOTE_LINE: f32 = 18.65;
+/// A notification: its size, where its words start and how far its button is from the end.
+const NOTE_SIZE: (f32, f32) = (410.0, 92.0);
+const NOTE_X: f32 = 90.0;
+const NOTE_END: f32 = 18.0;
+const NOTE_NAME: Font = Font { size: 17.0, weight: 700, spacing: -0.1, tabular: false, mono: false };
+const NOTE_TEXT: Font = Font { size: 14.5, weight: 500, spacing: 0.0, tabular: false, mono: false };
+const NOTE_LINE: f32 = 19.5;
 const PILL: Font = Font { size: 13.0, weight: 700, spacing: 0.0, tabular: true, mono: false };
 impl Toast {
     /// Width, height, corner radius.
     pub fn room(&self) -> (f32, f32, f32) {
         match self.note {
-            Note::App => (self.size.0, self.size.1, 22.0),
+            Note::App => (self.size.0, self.size.1, 28.0),
             Note::Phone if self.code.is_some() => CODE_CARD,
             Note::Phone | Note::Update => CAME,
             _ => TOAST,
@@ -361,9 +367,25 @@ impl Toast {
     pub fn lost(&self) -> bool {
         self.note == Note::NetOff && self.value.is_empty()
     }
+    /// A notification is made of the open island's glass; the other alerts are black.
+    pub fn clear(&self) -> bool {
+        self.note == Note::App
+    }
     /// All of a notification's width but its words'.
     pub fn around(&self, kit: &Kit) -> f32 {
-        (if self.plain { 43.0 } else { 56.0 }) + kit.measure(&self.value, PILL) + 56.0
+        NOTE_X + 14.0 + self.pill(kit) + NOTE_END
+    }
+    fn pill(&self, kit: &Kit) -> f32 {
+        kit.measure(&self.value, PILL) + 32.0
+    }
+    /// The size that fits its words, and the height that holds all of them.
+    pub fn fit(&mut self, kit: &Kit) -> f32 {
+        let around = self.around(kit);
+        let lines = |w: f32| kit.lines(&self.body, NOTE_TEXT, w - around);
+        let w = if lines(NOTE_SIZE.0) > 2 { NOTE_SIZE.0 + 90.0 } else { NOTE_SIZE.0 };
+        self.size = (w, NOTE_SIZE.1);
+        self.short = kit.cut(&self.body, NOTE_TEXT, w - around, 2);
+        NOTE_SIZE.1 + (lines(w) as f32 - 2.0).clamp(0.0, 7.0) * NOTE_LINE
     }
 }
 /// A copied colour, as CSS writes them (what smartclip.rs lets through).
@@ -398,6 +420,8 @@ pub fn tab_looks(open: usize) -> [TabLook; TABS] {
 pub enum Look {
     Closed,
     Open,
+    /// a notification: the open island's glass, thicker
+    Note,
     Alert,
     Card,
     /// the internet is gone
@@ -739,7 +763,6 @@ pub struct Scene {
     /// the alert's picture: what was copied, or the app's icon
     pic: Option<Pixels>,
     /// a long notification's words, drawn once
-    strip: Option<Pixels>,
     /// the clubs' pictures, in the notch and larger
     crests: std::collections::HashMap<String, [Pixels; 2]>,
     /// the icons of the apps in the Alerts tab, each once
@@ -1259,11 +1282,10 @@ fn between(r: Rect, f: &Facts) -> Rect {
     let (left, right) = (if f.mic_off { 24.0 } else { 0.0 }, if f.sys.used.iter().any(|u| !u.is_empty()) { 22.0 } else { 0.0 });
     Rect { x: r.x + left, w: r.w - left - right, ..r }
 }
-/// The same while a song plays: the number of new notifications stands beside it.
+/// The same while a song plays: the end that lights up with the number of new notifications is not its.
 fn song_room(r: Rect, f: &Facts) -> Rect {
     let r = between(r, f);
-    let digits = if f.count > 9 { 7.0 } else { 0.0 };
-    if f.count > 0 { Rect { w: r.w - 26.0 - digits, ..r } } else { r }
+    Rect { w: r.w - closed::count_room(f.count), ..r }
 }
 /// The sound line's room, beside the cover.
 fn line_room(r: Rect) -> Rect {
@@ -1528,7 +1550,7 @@ fn about(x: f32, y: f32, sx: f32, sy: f32) -> Matrix3x2 {
 
 impl Scene {
     pub fn new() -> Scene {
-        Scene { fx: None, fx_bmp: None, plate: None, crests: Default::default(), apps: Default::default(), glass: None, glass_bmp: None, art: Art::default(), card: None, art_bmp: [None, None], pic: None, strip: None, aside: None }
+        Scene { fx: None, fx_bmp: None, plate: None, crests: Default::default(), apps: Default::default(), glass: None, glass_bmp: None, art: Art::default(), card: None, art_bmp: [None, None], pic: None, aside: None }
     }
     /// What belongs to a surface that is gone is made again.
     pub fn renew(&mut self) {
@@ -1537,30 +1559,6 @@ impl Scene {
     pub fn set_glass(&mut self, g: Option<Vec<u8>>) {
         self.glass = g.map(|px| Pixels { w: blur::GLASS_W, h: blur::GLASS_H, px });
         self.glass_bmp = None;
-    }
-    /// Draws a long notification's words once, to be moved along; false when they can't be.
-    pub fn set_words(&mut self, kit: &Kit, t: &str, k: f32) -> bool {
-        let (w, h) = ((kit.measure(t, NOTE_TEXT) * k).ceil() as i32 + 1, (kit.line(NOTE_TEXT) * k).ceil() as i32);
-        self.strip = Surface::new(kit, w, h, k).ok().and_then(|s| {
-            s.begin();
-            self.to_right(kit, &s, t, NOTE_TEXT, kit.measure(t, NOTE_TEXT), 0.0, 0.0, WHITE).ok()?;
-            s.end().ok()?;
-            Some(Pixels { w: w as usize, h: h as usize, px: s.pixels().to_vec() })
-        });
-        self.strip.is_some()
-    }
-    /// The moving words of a notification drawn without them, straight into the pixels as the wave
-    /// is. Gives back where they are.
-    pub fn run_words(&self, kit: &Kit, s: &Surface, fr: &Frame, t: &Toast, draw: bool) -> Rect {
-        let r = Rect { x: s.snap(fr.rect().x), ..fr.rect() };
-        let (x, room) = (r.x + if t.plain { 43.0 } else { 56.0 }, r.w - t.around(kit));
-        let y = s.snap(r.y + (r.h - kit.line(NOTE_TEXT)) / 2.0);
-        if let Some(p) = self.strip.as_ref().filter(|_| draw) {
-            let at = if rtl(&t.label) { x + room + t.along - p.w as f32 / s.k } else { x - t.along };
-            let px = |v: f32| (v * s.k).round() as i32;
-            s.lay(p, px(at), (px(x), px(y), px(x + room)));
-        }
-        Rect::new(x, y, room, kit.line(NOTE_TEXT))
     }
     pub fn has_crest(&self, id: &str) -> bool {
         self.crests.contains_key(id)
@@ -1761,7 +1759,7 @@ impl Scene {
             if layer.opacity <= 0.0 {
                 continue;
             }
-            let black = which < 3 && theme::black_closed();
+            let black = which < 3 && theme::black_closed() && !(which == 2 && f.toast.clear());
             if layer == Layer::IN {
                 theme::on_black(black, || self.layer(kit, s, which, r, fr, f, t))?;
                 continue;
@@ -1819,6 +1817,10 @@ impl Scene {
                 _ => (r.x + r.w - 26.0 - run + along, r.y + 12.0),
             };
             let b = Rect::new(x, y, d, d).inset(d / 2.0 * (1.0 - fr.dot));
+            // it stays plain to see over the green end
+            if fr.dots == Dots::Closed && f.count > 0 && !fr.pose.side() {
+                s.fill(b.inset(-2.5 * fr.dot), b.w / 2.0 + 2.5, black(0.7))?;
+            }
             s.shadow(kit, b, b.w / 2.0, false, Shadow { y: 0.0, blur: 6.0, spread: 0.0, color: c })?;
             s.fill(b, b.w / 2.0, c)?;
         }
@@ -1882,7 +1884,8 @@ impl Scene {
         let shut = hue.map_or(shut, |(c, much)| shut.mix(c, much));
         let tint = shut.mix(TINT_OPEN.mix(TINT_CARD, fr.carded), fr.tint.clamp(0.0, 1.0));
         let opened = fr.tint.clamp(0.0, 1.0);
-        let live = look.as_ref().is_some_and(|t| t.live.is_some()) && self.fx.is_some();
+        // (an alert stands still: the effect is the open island's)
+        let live = look.as_ref().is_some_and(|t| t.live.is_some()) && self.fx.is_some() && fr.look != Look::Note;
         if let Some(c) = self.plate.filter(|_| live) {
             return s.fill(shape, fr.r, c);
         }
@@ -1908,7 +1911,14 @@ impl Scene {
                 }
                 // it lies still in the window, wherever the island is drawn in it
                 let at = s.at.get();
-                s.image_in(self.glass_bmp.as_ref().unwrap(), Rect::new(-at.0 as f32 / s.k, -at.1 as f32 / s.k, WIN_W, WIN_H), shape, fr.r)?;
+                let (b, all) = (self.glass_bmp.as_ref().unwrap(), Rect::new(-at.0 as f32 / s.k, -at.1 as f32 / s.k, WIN_W, WIN_H));
+                s.image_in(b, all, shape, fr.r)?;
+                // thick glass: towards its edge it bends what is behind more and more
+                if fr.look == Look::Note {
+                    for (width, by) in [(11.0, 1.12), (7.5, 1.3), (4.0, 1.6)] {
+                        s.rim_bent(kit, b, all, shape, fr.r, width, by)?;
+                    }
+                }
             }
         match &look {
             None => s.fill(shape, fr.r, tint)?,
@@ -1947,7 +1957,7 @@ impl Scene {
             }
             return self.edge(kit, s, r, shape, fr, t.line_w, if dark.is_some() { t.line.alpha(opened) } else { t.line }, None);
         }
-        let (a, end) = if matches!(fr.look, Look::Open | Look::Card) { (0.16, 0.38) } else { (0.06, 0.45) };
+        let (a, end) = if matches!(fr.look, Look::Open | Look::Note | Look::Card) { (0.16, 0.38) } else { (0.06, 0.45) };
         s.linear(shape, fr.r, r, 180.0, &[(0.0, white(a)), (end, white(0.0))])?;
         let e = fr.edge;
         self.edge(kit, s, r, shape, fr, e, white(0.22 * e), Some(white(0.55 * e)))
@@ -1997,21 +2007,22 @@ impl Scene {
     #[allow(clippy::too_many_arguments)]
     fn layer(&mut self, kit: &Kit, s: &Surface, which: usize, r: Rect, fr: &Frame, f: &Facts, t: &Touch) -> Result<()> {
         let side = fr.pose.side();
+        let whole = r;
         let r = if which < 2 && !side { between(r, f) } else { r };
         match which {
             0 if side => {
-                self.side_idle(kit, s, r, f)?;
-                closed::count(kit, s, r.x + r.w - 6.0, r.y + 17.0, f.count)
+                closed::count_side(kit, s, r, f.count)?;
+                self.side_idle(kit, s, r, f)
             }
             1 if side => self.side_compact(kit, s, r, fr, f),
             2 if matches!(f.toast.note, Note::Phone | Note::Update) => self.from_phone(kit, s, r, &f.toast),
             2 if side => self.side_toast(kit, s, r, f),
             0 => {
-                self.idle(kit, s, r, f)?;
-                closed::count(kit, s, r.x + r.w - 11.0, r.y + r.h / 2.0, f.count)
+                closed::count(kit, s, whole, r.x + r.w, fr.r, f.count)?;
+                self.idle(kit, s, r, f)
             }
-            1 => self.compact(kit, s, r, fr, f),
-            2 if f.toast.note == Note::App => self.notification(kit, s, r, fr.r, &f.toast, !f.toast.moves || fr.wave.is_some(), fr.pose, bell(fr.party)),
+            1 => self.compact(kit, s, r, whole, fr, f),
+            2 if f.toast.note == Note::App => self.notification(kit, s, r, fr.r, &f.toast, fr.pose, bell(fr.party)),
             2 => {
                 if f.toast.note == Note::MeetNow {
                     s.radial(fr.pose.body(s.snap_rect(r)), fr.r, (r.x + r.w, r.y + r.h / 2.0), (r.w * 1.2, r.h * 1.4), &[(0.0, GREEN.alpha(0.32)), (0.65, GREEN.alpha(0.0))], 1.0)?;
@@ -2111,6 +2122,8 @@ impl Scene {
                     for (i, c) in colors.iter().enumerate().filter(|_| f.count == 0) {
                         s.fill(Rect::new(r.x + r.w - 20.0 + i as f32 * 4.0, mid - 6.0, 4.0, 12.0), 0.0, *c)?;
                     }
+                    // between the ball and the number
+                    let r = if f.count > 0 { Rect { x: r.x + 30.0, w: r.w - 30.0 - closed::count_room(f.count), ..r } } else { r };
                     closed::words(kit, s, r, said, WHITE)
                 }
                 None => {
@@ -2123,7 +2136,7 @@ impl Scene {
     }
 
     /// Closed while a song plays: its cover and the wave.
-    fn compact(&mut self, kit: &Kit, s: &Surface, r: Rect, fr: &Frame, f: &Facts) -> Result<()> {
+    fn compact(&mut self, kit: &Kit, s: &Surface, r: Rect, whole: Rect, fr: &Frame, f: &Facts) -> Result<()> {
         if let Some(t) = f.rec {
             let (mid, font) = (r.y + r.h / 2.0, Font { size: 13.5, ..TIME });
             s.fill(Rect::new(r.x + 12.0, mid - 4.5, 9.0, 9.0), 4.5, ALARM)?;
@@ -2160,7 +2173,7 @@ impl Scene {
             return if v.state == ai::State::Waiting { Ok(()) } else { self.to_right(kit, s, &fmt(v.secs as f32), small, r.x + r.w - 14.0, mid - kit.line(small) / 2.0, 0.0, DIM) };
         }
         let mid = r.y + r.h / 2.0;
-        closed::count(kit, s, r.x + r.w - 11.0, mid, f.count)?;
+        closed::count(kit, s, whole, r.x + r.w, fr.r, f.count)?;
         // (`r` is without the dots already)
         let r = song_room(r, &Facts { count: f.count, ..Default::default() });
         match f.face {
@@ -2477,7 +2490,7 @@ impl Scene {
             spark(kit, s, r.x + r.w / 2.0, mid - 14.0, v, c)?;
             return if v.state == ai::State::Waiting { Ok(()) } else { self.middle(kit, s, r, &fmt(v.secs as f32), Font { size: 11.5, ..TIME }, mid + 6.0, ink) };
         }
-        closed::count(kit, s, r.x + r.w - 6.0, r.y + 17.0, f.count)?;
+        closed::count_side(kit, s, r, f.count)?;
         let a = s.snap_rect(Rect::new(r.x + 12.0, mid - 20.5, 20.0, 20.0));
         if !self.art.small.px.is_empty() {
             let [_, small, ..] = self.arts(s, fr.compact != Layer::IN)?;
@@ -3415,44 +3428,56 @@ impl Scene {
     }
 
     /// Another app's notification, lit in its colour.
-    fn notification(&self, kit: &Kit, s: &Surface, r: Rect, round: f32, t: &Toast, words: bool, pose: Pose, ring: f32) -> Result<()> {
+    /// Another app's notification, on glass: its icon in a frame, who and what, and a button. An Arabic
+    /// one is laid out from the right.
+    #[allow(clippy::too_many_arguments)]
+    fn notification(&self, kit: &Kit, s: &Surface, r: Rect, round: f32, t: &Toast, pose: Pose, ring: f32) -> Result<()> {
         let c = t.color.unwrap_or(MINT);
-        let (b, mid) = (s.snap_rect(r), r.y + r.h / 2.0);
+        let arabic = rtl(if t.body.is_empty() { &t.title } else { &t.body });
+        // a box `w` wide that starts `x` from the side the reading starts at
+        let place = |x: f32, w: f32| if arabic { r.x + r.w - x - w } else { r.x + x };
+        let b = s.snap_rect(r);
         let shape = pose.body(b);
-        s.radial(shape, round, (r.x, mid), (r.w * 1.3, r.h * 2.2), &[(0.0, c.alpha(0.4)), (0.62, c.alpha(0.0))], 1.0)?;
-        s.ring(kit, shape, round, shape.inset(1.0), (round - 1.0).max(0.0), c.alpha(0.35))?;
-        if pose == Pose::Top {
-            s.fill(Rect::new(b.x + 1.0, b.y, b.w - 2.0, 1.0), 0.0, c.alpha(0.35))?;
+        let plain = theme::now().is_none();
+        if plain {
+            // a shade for the words, the app's light behind its icon, and the shine of thick glass
+            s.fill(shape, round, Rgba(8.0, 10.0, 18.0, 0.28))?;
+            s.radial(shape, round, (place(44.0, 0.0), r.y + 46.0), (190.0, 120.0), &[(0.0, c.alpha(0.34)), (1.0, c.alpha(0.0))], 1.0)?;
+            s.linear(shape, round, r, 180.0, &[(0.0, white(0.08)), (0.45, white(0.0)), (0.75, white(0.0)), (1.0, white(0.08))])?;
+            // the light goes round the rim: bright in two corners, almost gone between them
+            let (x0, x1, y0, y1) = (r.x, r.x + r.w, r.y, r.y + r.h);
+            s.rim_line(kit, shape, round, 5.0, (x0, y1), (x1, y0), &[(0.0, white(0.16)), (0.3, white(0.02)), (0.7, white(0.02)), (1.0, white(0.12))])?;
+            s.rim_line(kit, shape, round, 1.4, (x0, y1), (x1, y0), &[(0.0, white(0.85)), (0.28, white(0.18)), (0.72, white(0.18)), (1.0, white(0.7))])?;
         }
-        let was = s.turn_about(r.x + 29.0, mid, ring);
-        if t.plain {
-            s.icon(kit, BELL, Rect::new(r.x + 14.0, mid - 8.5, 17.0, 17.0), S, c)?;
-        } else if let Some(p) = &self.pic {
-            s.image_rounded(&s.bitmap(p)?, s.snap_rect(Rect::new(r.x + 14.0, mid - 15.0, 30.0, 30.0)), 8.0)?;
+        // the frame and the icon in it
+        let frame = s.snap_rect(Rect::new(place(13.0, 62.0), r.y + 15.0, 62.0, 62.0));
+        s.fill(frame, 18.0, white(0.10))?;
+        s.ring(kit, frame, 18.0, frame.inset(1.0), 17.0, white(0.2))?;
+        let (cx, cy) = frame.center();
+        let was = s.turn_about(cx, cy, ring);
+        match self.pic.as_ref().filter(|_| !t.plain) {
+            Some(p) => s.image_rounded(&s.bitmap(p)?, s.snap_rect(Rect::new(cx - 21.0, cy - 21.0, 42.0, 42.0)), 10.0)?,
+            None => s.icon(kit, BELL, Rect::new(cx - 14.0, cy - 14.0, 28.0, 28.0), S, c)?,
         }
         s.back(&was);
-        let w = kit.measure(&t.value, PILL) + 32.0;
-        let pill = Rect::new(r.x + r.w - 12.0 - w, mid - 15.0, w, 30.0);
-        s.fill(s.snap_rect(pill), 15.0, c.alpha(0.9))?;
-        s.text(kit, &t.value, PILL, pill.x + 16.0, mid - kit.line(PILL) / 2.0, 0.0, 1000.0, false, WHITE)?;
-        let x = r.x + if t.plain { 43.0 } else { 56.0 };
-        let room = pill.x - 12.0 - x;
-        if room <= 0.0 || !words {
+        let w = t.pill(kit);
+        let pill = s.snap_rect(Rect::new(place(r.w - NOTE_END - w, w), r.y + 30.0, w, 32.0));
+        s.fill(pill, 16.0, white(0.92))?;
+        s.text(kit, &t.value, PILL, pill.x + 16.0, pill.y + (32.0 - kit.line(PILL)) / 2.0, 0.0, 1000.0, false, INK)?;
+        let room = r.w - t.around(kit);
+        if room <= 20.0 {
             return Ok(());
         }
-        s.push_box(Rect::new(x, r.y, room, r.h));
-        let words = kit.measure(&t.label, NOTE_TEXT);
-        let done = if t.full && words > room {
-            let n = kit.lines(&t.label, NOTE_TEXT, room) as f32;
-            s.text(kit, &t.label, NOTE_TEXT, x, (mid - n * NOTE_LINE / 2.0).max(r.y + 6.0), NOTE_LINE, room, true, WHITE)
-        } else {
-            let y = mid - kit.line(NOTE_TEXT) / 2.0;
-            // a long Arabic one starts at the right and moves that way
-            let right = if rtl(&t.label) && words > room { x + room + t.along } else { x + words - t.along };
-            self.to_right(kit, s, &t.label, NOTE_TEXT, right, y, 0.0, WHITE)
-        };
-        s.pop_box();
-        done
+        let x = place(NOTE_X, room);
+        let body = if t.full { &t.body } else { &t.short };
+        let n = if body.is_empty() { 0.0 } else { kit.lines(body, NOTE_TEXT, room) as f32 };
+        let name = kit.line(NOTE_NAME);
+        // one or two lines stand in the middle, beside the icon; more go on below
+        let y = r.y + (92.0 - name - n.min(2.0) * NOTE_LINE) / 2.0;
+        // the name starts where its words do, whichever way it is written
+        let w = kit.measure(&t.title, NOTE_NAME).min(room);
+        s.text(kit, &t.title, NOTE_NAME, if arabic { x + room - w } else { x }, y, 0.0, w + 0.5, false, WHITE)?;
+        s.text(kit, body, NOTE_TEXT, x, y + name, NOTE_LINE, room, true, if plain { white(0.88) } else { WHITE })
     }
 
     /// The next song's banner.
@@ -3601,7 +3626,7 @@ mod tests {
             let (alone, beside) = (Scene::new().wave(&kit, &s, &fr, &f, None), Scene::new().wave(&kit, &s, &fr, &Facts { count: 12, ..f }, None));
             assert!(alone.w > 20.0, "{look}");
             // the number of new notifications is never drawn over
-            assert!(beside.w > 20.0 && beside.x + beside.w <= fr.rect().x + fr.rect().w - 11.0 - 22.0, "{look}");
+            assert!(beside.w > 20.0 && beside.x + beside.w <= fr.rect().x + fr.rect().w - closed::count_room(12), "{look}");
         }
     }
     #[test]

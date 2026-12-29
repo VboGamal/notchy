@@ -30,15 +30,6 @@ fn icon(kit: &Kit, v: &Value, side: f32) -> Option<Pixels> {
     kit.decode_square(&song::unbase64(b), side.round() as u32).ok()
 }
 
-/// A message longer than the island: it moves from its start to its end, and stands while the
-/// cursor is on it.
-pub struct Reading {
-    over: f32,
-    secs: f32,
-    run: f32,
-    at: Instant,
-}
-const READ_AFTER: f32 = 1.2;
 const NOTE_FOR: f32 = 6.0;
 
 /// What was last heard about the computer.
@@ -364,36 +355,35 @@ impl App {
         if focusing {
             return;
         }
+        let icon = icon(&self.kit, v, 42.0 * self.place.k);
+        let s = |k: &str| v[k].as_str().unwrap_or("").trim();
+        let mut title = if s("title").is_empty() { s("app") } else { s("title") }.to_string();
         if let Some(n) = v["more"].as_u64().filter(|n| *n > 0) {
-            text += &format!(" (+{n})");
+            for t in [&mut text, &mut title] {
+                *t += &format!(" (+{n})");
+            }
         }
-        let icon = icon(&self.kit, v, 30.0 * self.place.k);
-        let color = inbox::color(v);
-        let mut t = Toast { note: Note::App, stays: true, label: text, value: "Open".into(), color, plain: icon.is_none(), ..Default::default() };
+        let mut t = Toast { note: Note::App, stays: true, label: text, title, body: s("body").into(), value: "Open".into(), color: inbox::color(v), plain: icon.is_none(), ..Default::default() };
         self.scene.set_pic(icon);
-        let words = self.kit.measure(&t.label, NOTE_TEXT);
-        t.size = ((t.around(&self.kit) + words + 8.0).clamp(300.0, 600.0).round(), 52.0);
-        let room = t.size.0 - t.around(&self.kit);
-        self.note_h = ((self.kit.lines(&t.label, NOTE_TEXT, room) as f32 * NOTE_LINE).round() + 26.0).clamp(52.0, 200.0);
-        let over = words - room;
-        let secs = (over / 45.0).max(2.5);
-        let long = over > 4.0;
-        self.toast(now, t, (if long { READ_AFTER + secs + 2.0 } else { NOTE_FOR }.max(NOTE_FOR) * 1000.0) as u64);
-        let long = long && self.scene.set_words(&self.kit, &self.facts.toast.label, self.place.k);
-        self.reading = long.then_some(Reading { over, secs, run: 0.0, at: now });
+        self.note_h = t.fit(&self.kit);
+        // a longer message stays longer
+        let secs = (NOTE_FOR + (t.short.chars().count() as f32 - 40.0).max(0.0) / 15.0).min(12.0);
+        self.toast(now, t, (secs * 1000.0) as u64);
         self.act = Some(Act::App(v["id"].as_u64().unwrap_or(0) as u32));
     }
 
-    /// The notification under the cursor stands open, whole; otherwise a long one moves on.
+    /// The notification under the cursor stands open, whole.
     pub(super) fn read_note(&mut self, now: Instant) {
         // what came during a focus session is said at its end
         let focus = self.timer.focusing();
         let n = self.held_back + self.facts.lists.missed.len();
         if std::mem::replace(&mut self.focused, focus) && !focus && n > 0 {
             self.held_back = 0;
-            let label = format!("{n} notification{} while you focused", if n > 1 { "s" } else { "" });
-            self.toast(now, Toast { note: Note::App, stays: true, label, value: "Show".into(), plain: true, size: (440.0, 52.0), ..Default::default() }, 8000);
-            (self.note_h, self.act) = (52.0, Some(Act::Missed));
+            let title = format!("{n} notification{}", if n > 1 { "s" } else { "" });
+            let mut t = Toast { note: Note::App, stays: true, label: format!("{title} while you focused"), title, body: "While you focused".into(), value: "Show".into(), plain: true, ..Default::default() };
+            self.note_h = t.fit(&self.kit);
+            self.toast(now, t, 8000);
+            self.act = Some(Act::Missed);
         }
         if self.facts.toast.note != Note::App || self.mode != Mode::Toast {
             return;
@@ -408,27 +398,10 @@ impl App {
             *until = (*until).max(now + Duration::from_millis(1500));
         }
         if t.full != self.hover {
-            (t.full, t.size.1, self.dirty) = (self.hover, if self.hover { self.note_h } else { 52.0 }, true);
+            // whole under the cursor
+            let short = std::mem::replace(&mut self.note_h, t.size.1);
+            (t.full, t.size.1, self.dirty) = (self.hover, short, true);
         }
-        if let Some(r) = &mut self.reading {
-            let dt = (now - std::mem::replace(&mut r.at, now)).as_secs_f32();
-            if !self.hover {
-                r.run += dt;
-            }
-            let along = r.over * ((r.run - READ_AFTER) / r.secs).clamp(0.0, 1.0);
-            // by whole pixels: the words are drawn once and only moved
-            t.along = (along * self.place.k).round() / self.place.k;
-            let moves = !self.hover && r.run >= READ_AFTER && r.run < READ_AFTER + r.secs;
-            if std::mem::replace(&mut t.moves, moves) != moves {
-                self.dirty = true;
-            }
-        }
-    }
-
-    /// When a long notification starts to move.
-    pub(super) fn next_read(&self, now: Instant) -> Option<Instant> {
-        let r = self.reading.as_ref().filter(|r| self.mode == Mode::Toast && !self.hover && r.run < READ_AFTER)?;
-        Some(now + Duration::from_secs_f32(READ_AFTER - r.run))
     }
 
     pub(super) fn act(&mut self, now: Instant, a: Act) {
