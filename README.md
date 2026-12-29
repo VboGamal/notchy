@@ -27,7 +27,7 @@ small: about 30 MB of memory and close to no processor time while it is closed.
 | <img src="docs/clipboard.png" alt="The Clipboard tab"><br>**Clipboard.** The last things you copied, one click from being copied again. | <img src="docs/prayer.png" alt="The day's prayer times"><br>**Prayer times.** The day's times, an alert before and at the adhan, and dhikr, du'a and Qur'an verses. |
 | <img src="docs/timer.png" alt="A focus session"><br>**Timer.** Timers, focus sessions and countdowns to your own days. | <img src="docs/sound.png" alt="The volume of each app"><br>**Sound.** The volume of every app, the speaker and the microphone in use, and a mute key. |
 | <img src="docs/system.png" alt="The computer's numbers"><br>**System.** Internet speed, battery, processor, graphics card, memory and brightness. | <img src="docs/notes.png" alt="Quick notes"><br>**Notes.** A quick note from anywhere with Ctrl + Alt + N. |
-| <img src="docs/alerts.png" alt="The notifications that came"><br>**Alerts.** The notifications that came, in one tab, and a green dot on the closed notch until you have seen them. | |
+| <img src="docs/alerts.png" alt="The notifications that came"><br>**Alerts.** The notifications that came, in one tab, and a green dot on the closed notch until you have seen them, for five minutes at most. | |
 
 The pin beside the gear keeps the notch open until you press it again.
 
