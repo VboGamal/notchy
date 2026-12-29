@@ -27,7 +27,7 @@ small: about 30 MB of memory and close to no processor time while it is closed.
 | <img src="docs/clipboard.png" alt="The Clipboard tab"><br>**Clipboard.** The last things you copied, one click from being copied again. | <img src="docs/prayer.png" alt="The day's prayer times"><br>**Prayer times.** The day's times, an alert before and at the adhan, and dhikr, du'a and Qur'an verses. |
 | <img src="docs/timer.png" alt="A focus session"><br>**Timer.** Timers, focus sessions and countdowns to your own days. | <img src="docs/sound.png" alt="The volume of each app"><br>**Sound.** The volume of every app, the speaker and the microphone in use, and a mute key. |
 | <img src="docs/system.png" alt="The computer's numbers"><br>**System.** Internet speed, battery, processor, graphics card, memory and brightness. | <img src="docs/notes.png" alt="Quick notes"><br>**Notes.** A quick note from anywhere with Ctrl + Alt + N. |
-| <img src="docs/alerts.png" alt="The notifications that came"><br>**Alerts.** The notifications that came, in one tab, and how many are new on the closed notch. New in 2.3.0. | |
+| <img src="docs/alerts.png" alt="The notifications that came"><br>**Alerts.** The notifications that came, in one tab, and a green dot on the closed notch until you have seen them. | |
 
 The pin beside the gear keeps the notch open until you press it again.
 
@@ -61,7 +61,7 @@ notch shows the time and a stop button, and is not in the video itself.
 
 ### And on the closed notch
 
-<img src="docs/song.png" width="560" alt="The closed notch while a song plays, with three new notifications">
+<img src="docs/song.png" width="560" alt="The closed notch while a song plays, with the dot of a new notification">
 
 **The closed notch has looks** to choose from in Settings, beside the classic one: eyes that look toward your mouse and
 sleep when you are away, plain black, a ring for the battery, the next prayer or the timer, a cat, a line that moves
@@ -74,9 +74,9 @@ notifications still show on it.
 
 <img src="docs/goal-band.png" width="560" alt="A band in the club's colours at a goal">
 
-**A notification** sends out rings in its app's colour.
+**A notification** comes on a card of clear glass. Rest the mouse on it to read a long message whole. New in 2.4.0.
 
-<img src="docs/rings.png" width="560" alt="A message with a green ring around the notch">
+<img src="docs/notification.png" width="560" alt="A message on a glass card">
 
 **Claude Code**: whether it is working, waiting for you, or done.
 
