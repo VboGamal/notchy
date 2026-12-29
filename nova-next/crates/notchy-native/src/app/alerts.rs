@@ -346,13 +346,13 @@ impl App {
                 }
                 self.scene.keep_apps(l);
                 self.held_back += focusing as usize;
-            } else if focusing {
+            } else if focusing || self.facts.hush {
                 self.facts.lists.missed.insert(0, (app.into(), said(v)));
             }
         }
         self.tell_count(now);
         self.dirty = true;
-        if focusing {
+        if focusing || self.facts.hush {
             return;
         }
         let icon = icon(&self.kit, v, 42.0 * self.place.k);
@@ -377,8 +377,11 @@ impl App {
         // what came during a focus session is said at its end
         let focus = self.timer.focusing();
         let n = self.held_back + self.facts.lists.missed.len();
-        if std::mem::replace(&mut self.focused, focus) && !focus && n > 0 {
+        let ended = std::mem::replace(&mut self.focused, focus) && !focus;
+        if ended {
             self.held_back = 0;
+        }
+        if ended && n > 0 && !self.facts.hush {
             let title = format!("{n} notification{}", if n > 1 { "s" } else { "" });
             let mut t = Toast { note: Note::App, stays: true, label: format!("{title} while you focused"), title, body: "While you focused".into(), value: "Show".into(), plain: true, ..Default::default() };
             self.note_h = t.fit(&self.kit);

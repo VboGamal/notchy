@@ -76,6 +76,8 @@ pub fn defaults() -> Map<String, Value> {
         // Notchy: how many are new, on the closed notch, and the tab that lists them
         ("notifyCount", json!(true)),
         ("notifyTab", json!(true)),
+        // the bell on the open island: they wait in the list without an alert
+        ("notifyMuted", json!(false)),
         // Apps tab: apps with a window open come first (1.8)
         ("appsRunningFirst", json!(true)),
         // companion

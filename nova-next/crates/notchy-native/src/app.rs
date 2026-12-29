@@ -57,7 +57,7 @@ const PICKED: u32 = WM_APP + 3; // a day in the calendar, year << 16 | month << 
 const MENU: u32 = WM_APP + 6; // the icon by the clock was pressed
 const WOKE: u32 = WM_APP + 7; // the computer is back from sleep
 const TASKBAR: u32 = WM_APP + 8; // Windows' taskbar started again, without the icon
-const TRY: u32 = WM_APP + 2; // hidden runs only: 1 a card now, 2 a prayer's alert now, 3 to 9 a tab, 10 the timer ends in lParam ms, 11 the microphone, 12 the volume, 13 made-up apps, 14 the microphone (1) and camera (2) in use, 15 the graphics card at lParam °C, 16 five made-up copies, 17 a notification (long when lParam is 1), 18 song lParam plays, 19 the internet goes (0) or is back (1), 20 the keyboard is lParam, 21 a copied address (0), sum (1), colour (2), 29 the Alerts tab, 30 lParam notifications at once
+const TRY: u32 = WM_APP + 2; // hidden runs only: 1 a card now, 2 a prayer's alert now, 3 to 9 a tab, 10 the timer ends in lParam ms, 11 the microphone, 12 the volume, 13 made-up apps, 14 the microphone (1) and camera (2) in use, 15 the graphics card at lParam °C, 16 five made-up copies, 17 a notification (long when lParam is 1), 18 song lParam plays, 19 the internet goes (0) or is back (1), 20 the keyboard is lParam, 21 a copied address (0), sum (1), colour (2), 29 the Alerts tab, 30 lParam notifications at once, 31 the notifications' bell is pressed
 
 enum Event {
     System(String),
@@ -331,7 +331,7 @@ impl Moves {
         Moves { side: false, touched: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, pull: z, ring: z, level: z, loads: [z; 4], news: z, dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
     }
     /// Where everything goes for this mode (style.css's transitions). `own`: the alert's or the card's size.
-    fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, own: (f32, f32, f32), (alert, clear): (bool, bool), (mark, dots): (bool, bool)) {
+    fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, own: (f32, f32, f32), (alert, clear): (bool, bool), (marks, dots): (u8, bool)) {
         let open = mode >= Mode::Peek || (mode == Mode::Toast && clear);
         let touched = self.touched && mode <= Mode::Compact && !line;
         let size = match mode {
@@ -342,8 +342,8 @@ impl Moves {
             _ if line => LINE,
             Mode::Compact if self.side => SIDE_COMPACT,
             Mode::Idle if self.side => SIDE_IDLE,
-            Mode::Compact => (COMPACT.0 + wider(false, mark, dots), COMPACT.1, COMPACT.2),
-            Mode::Idle => (IDLE.0 + wider(true, mark, dots), IDLE.1, IDLE.2),
+            Mode::Compact => (COMPACT.0 + wider(false, marks, dots), COMPACT.1, COMPACT.2),
+            Mode::Idle => (IDLE.0 + wider(true, marks, dots), IDLE.1, IDLE.2),
         };
         let size = if touched { (size.0 + SWELL.0, size.1 + SWELL.1, size.2) } else { size };
         if open {
@@ -979,7 +979,7 @@ pub fn run(trial: Trial) -> Result<()> {
         let now = Instant::now();
         let dir = own_folder(&trial);
         prayer::H24.store(features.bool("clock24"), std::sync::atomic::Ordering::Relaxed);
-        let facts = Facts { face: Face::parse(features.get()["closedLook"].as_str().unwrap_or("")), played: Played::parse(features.get()["closedSong"].as_str().unwrap_or("")), time: clock(), temp: temperature(&dir), alerts: features.bool("prayerAlerts"), inbox: listed(&features).then(Default::default), ..Default::default() };
+        let facts = Facts { face: Face::parse(features.get()["closedLook"].as_str().unwrap_or("")), played: Played::parse(features.get()["closedSong"].as_str().unwrap_or("")), time: clock(), temp: temperature(&dir), alerts: features.bool("prayerAlerts"), hush: features.bool("notifyMuted"), inbox: listed(&features).then(Default::default), ..Default::default() };
         let mut known = Matches::default();
         known.follow(matches::Follow::load(&Store::new(dir.clone())));
         // a new version is looked for a minute after start
@@ -1234,6 +1234,7 @@ impl App {
         *self.ctx.features.lock().unwrap() = self.features.get();
         self.dots.store(self.features.bool("privacyDots"), std::sync::atomic::Ordering::Relaxed);
         self.facts.alerts = self.features.bool("prayerAlerts");
+        self.facts.hush = self.features.bool("notifyMuted");
         theme::set(self.features.get()["theme"].as_str().unwrap_or("liquid"));
         theme::wear_closed(self.features.bool("closedTheme"));
         if names::choose(self.features.get()["teamName"].as_str().unwrap_or("")) && cfg!(feature = "store") {
@@ -2844,6 +2845,7 @@ impl App {
                 }
                 24 => self.select(now, MATCHES),
                 29 => self.select(now, ALERTS),
+                31 => self.click(now, Target::Hush),
                 // lParam notifications at once
                 30 => {
                     let one = |i: isize| json!({ "id": 100 + i, "app": (["WhatsApp", "Outlook"][i as usize % 2]), "title": (["Sara", "Weekly report"][i as usize % 2]), "body": format!("Message {i}"), "more": 0, "icon": "", "rgb": [37, 211, 102] });
@@ -3118,6 +3120,7 @@ impl App {
                 // let go, it closes once the mouse leaves
                 (self.facts.kept, self.pinned, self.dirty) = (!self.facts.kept, false, true);
             }
+            Target::Hush => self.hush(),
             Target::Preset(i) => self.change(now, |t, _| t.set(PRESETS[i] as f32, None)),
             Target::Focus => self.change(now, |t, len| t.focus(now, len)),
             Target::Reset => self.change(now, |t, _| *t = Timer::default()),
@@ -3270,8 +3273,18 @@ impl App {
         }
     }
 
+    /// Other apps' notifications come without an alert, or with one again.
+    fn hush(&mut self) {
+        (self.facts.hush, self.dirty) = (!self.facts.hush, true);
+        self.features.set(&json!({ "notifyMuted": self.facts.hush }));
+        if self.facts.hush && self.facts.toast.note == Note::App {
+            self.toast_until = None;
+        }
+    }
+
     fn menu(&mut self) {
-        match tray::menu(self.hwnd, !self.away, self.place.pose.side(), self.facts.rec.is_some(), self.facts.kept) {
+        match tray::menu(self.hwnd, !self.away, self.place.pose.side(), self.facts.rec.is_some(), self.facts.kept, self.facts.hush) {
+            Some(Pick::Mute) => self.hush(),
             Some(Pick::Vertical) => self.stand(!self.place.pose.side()),
             Some(Pick::Show) => self.away = !self.away,
             Some(Pick::Reset) => self.go_home(),
@@ -3393,7 +3406,7 @@ impl App {
             }
         }
         let own = if next == Mode::Card { (card::WIDTH, self.card_h, CARD_R) } else if self.m.side && !matches!(self.facts.toast.note, Note::Phone | Note::Update) { SIDE_TOAST } else { self.facts.toast.room() };
-        self.m.shape(now, next, self.shrinking, self.is_line(), self.song.has || (next == Mode::Peek && self.goal_shown()), own, (self.facts.toast.note == Note::Prayer || self.facts.toast.lost(), self.facts.toast.clear()), (self.facts.mic_off, self.facts.sys.used.iter().any(|u| !u.is_empty())));
+        self.m.shape(now, next, self.shrinking, self.is_line(), self.song.has || (next == Mode::Peek && self.goal_shown()), own, (self.facts.toast.note == Note::Prayer || self.facts.toast.lost(), self.facts.toast.clear()), (self.facts.marks(), self.facts.sys.used.iter().any(|u| !u.is_empty())));
         // the dot comes once the notch has closed, so it is seen to come
         let dot = self.news && next < Mode::Toast;
         self.m.news.go(now, dot as u8 as f32, if dot { 0.4 } else { 0.16 }, if dot { 0.25 } else { 0.0 }, if dot { SPRING } else { OUT });
@@ -3809,7 +3822,7 @@ impl App {
             },
             dot: m.dot.get(now),
             party: self.party.map(|t| (now - t).as_secs_f32()),
-            mark: self.facts.mic_off && self.mode < Mode::Toast && !self.is_line() && !self.m.side,
+            mark: self.facts.marks() > 0 && self.mode < Mode::Toast && !self.is_line() && !self.m.side,
         }
     }
 
@@ -3954,12 +3967,12 @@ mod tests {
         let mut far = Vec::new();
         for name in ["open", "close", "back"] {
             let mut m = Moves::new();
-            m.shape(t, Mode::Compact, false, false, true, TOAST, (false, false), (false, false));
+            m.shape(t, Mode::Compact, false, false, true, TOAST, (false, false), (0, false));
             let mut from = t + Duration::from_secs(2);
-            m.shape(from, Mode::Open, false, false, true, TOAST, (false, false), (false, false));
+            m.shape(from, Mode::Open, false, false, true, TOAST, (false, false), (0, false));
             if name != "open" {
                 from += Duration::from_millis(if name == "close" { 2000 } else { 200 });
-                m.shape(from, Mode::Compact, true, false, true, TOAST, (false, false), (false, false));
+                m.shape(from, Mode::Compact, true, false, true, TOAST, (false, false), (0, false));
             }
             for row in rows.iter().filter(|r| r[0] == name) {
                 let mut n: Vec<f32> = row[1..].iter().map(|v| v.parse().unwrap()).collect();
@@ -4043,7 +4056,7 @@ mod tests {
     fn the_closed_notch_answers_the_mouse() {
         let t = Instant::now();
         let at = |ms| t + Duration::from_millis(ms);
-        let go = |m: &mut Moves, now, mode, shrinking| m.shape(now, mode, shrinking, false, false, TOAST, (false, false), (false, false));
+        let go = |m: &mut Moves, now, mode, shrinking| m.shape(now, mode, shrinking, false, false, TOAST, (false, false), (0, false));
         let mut m = Moves::new();
         go(&mut m, t, Mode::Idle, false);
         assert!(!m.moving(t));
@@ -4056,7 +4069,7 @@ mod tests {
         assert_eq!((m.w.get(at(400)), m.moving(at(361))), (IDLE.0, false));
         // as the thin line it stays as it is
         m.touched = true;
-        m.shape(at(400), Mode::Idle, false, true, false, TOAST, (false, false), (false, false));
+        m.shape(at(400), Mode::Idle, false, true, false, TOAST, (false, false), (0, false));
         assert_eq!(m.w.to, LINE.0);
     }
 }

@@ -18,8 +18,8 @@ pub const COMPACT: (f32, f32, f32) = (208.0, 30.0, 12.0);
 pub const SIDE_IDLE: (f32, f32, f32) = (44.0, 244.0, 22.0);
 pub const SIDE_COMPACT: (f32, f32, f32) = (44.0, 136.0, 22.0);
 pub const SIDE_TOAST: (f32, f32, f32) = (44.0, 168.0, 22.0);
-pub fn wider(idle: bool, mark: bool, dots: bool) -> f32 {
-    22.0 * if idle { mark as u8 + dots as u8 } else { (mark || dots) as u8 } as f32
+pub fn wider(idle: bool, marks: u8, dots: bool) -> f32 {
+    22.0 * if idle { marks + dots as u8 } else { marks.max(dots as u8) } as f32
 }
 pub const TOAST: (f32, f32, f32) = (340.0, 34.0, 17.0);
 pub const CARD_R: f32 = 30.0;
@@ -207,6 +207,8 @@ pub struct Facts {
     pub muted: bool,
     /// the microphone is muted
     pub mic_off: bool,
+    /// other apps' notifications are muted
+    pub hush: bool,
     /// the look of the closed notch, and what some of them show
     pub face: Face,
     /// where the mouse is, to the eyes: -1, 0, 1
@@ -245,6 +247,10 @@ pub struct Facts {
     pub paused: bool,
 }
 impl Facts {
+    /// How many marks the closed notch has at its start: the microphone's and the notifications'.
+    pub fn marks(&self) -> u8 {
+        self.mic_off as u8 + self.hush as u8
+    }
     /// The closed island is a recording's, or Barcelona's match's (a running timer comes before that).
     pub fn taken(&self) -> bool {
         self.rec.is_some() || !self.timer.notch && (self.ai.is_some() || self.matches.as_ref().is_some_and(|m| m.live()))
@@ -444,13 +450,14 @@ impl Default for Touch {
         Self { hover: [0.0; TARGETS], press: [0.0; TARGETS] }
     }
 }
-pub const TARGETS: usize = 94;
+pub const TARGETS: usize = 95;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
     Tab(usize), // 0 Media .. 6 Clipboard, 7 Matches
     Settings,
     /// the pin beside it: the island stays open
     Keep,
+    Hush,
     PopOut,
     Prev,
     Toggle,
@@ -550,6 +557,7 @@ impl Target {
             Target::Game(i) => 87 + i.min(4),
             Target::Boost => 85,
             Target::Keep => 92,
+            Target::Hush => 94,
         }
     }
 }
@@ -643,7 +651,7 @@ pub struct Frame {
     pub gear: f32,
     /// a screen recorder runs: the solid look
     pub solid: bool,
-    /// the muted microphone's mark is on the notch
+    /// the marks of the muted microphone and of the muted notifications are on the notch
     pub mark: bool,
     pub dots: Dots,
     /// the dots growing in, 0..1 (they spring)
@@ -835,6 +843,7 @@ pub struct Places {
     seg: Rect,
     gear: Rect,
     keep: Rect,
+    hush: Rect,
     clock: f32,
     /// how much of the time's words there is room for
     time_len: usize,
@@ -899,9 +908,10 @@ impl Places {
         let seg = Rect::new(left, 10.0, x - 2.0 + 3.0 - left, 36.0);
         let gear = Rect::new(right - 2.0 - 26.0, 15.0, 26.0, 26.0);
         let keep = Rect::new(gear.x - 27.0, 15.0, 26.0, 26.0);
+        let hush = Rect::new(keep.x - 27.0, 15.0, 26.0, 26.0);
         // by the longest name and hour (Clipboard, 12:44 PM) there is no room for the last word
         let hour = f.time.split(' ').next().unwrap_or_default();
-        let clock_at = |t: &str| keep.x - 10.0 - kit.measure(t, TIME);
+        let clock_at = |t: &str| hush.x - 5.0 - kit.measure(t, TIME);
         // where the row ends once the open tab has its whole name
         let end = left + 3.0 + (tabs_shown(f) - 1) as f32 * (pad + 18.0) + 47.0 + kit.measure(TAB_NAMES[f.tab], tab_font(true)) + 3.0;
         let time_len = if clock_at(&f.time) >= end + 8.0 { f.time.len() } else { hour.len() };
@@ -926,6 +936,7 @@ impl Places {
             seg,
             gear,
             keep,
+            hush,
             clock: clock_x,
             time_len,
             temp: (temp_x >= end + 10.0).then_some(temp_x),
@@ -962,7 +973,7 @@ impl Places {
     pub fn area(&self, i: usize) -> Rect {
         let is = |t: Target| t.index() == i;
         let own = (0..TABS).find(|t| is(Target::Tab(*t))).map(|t| self.tabs[t].inset(-2.0));
-        let own = own.or(is(Target::Settings).then(|| self.gear.inset(-2.0))).or(is(Target::Keep).then(|| self.keep.inset(-2.0)));
+        let own = own.or(is(Target::Settings).then(|| self.gear.inset(-2.0))).or(is(Target::Keep).then(|| self.keep.inset(-2.0))).or(is(Target::Hush).then(|| self.hush.inset(-2.0)));
         let own = own.or_else(|| [Target::Prev, Target::Toggle, Target::Next].into_iter().zip(self.ctl).find(|(t, _)| is(*t)).map(|(_, b)| b.inset(-26.0)));
         own.or_else(|| self.presets.iter().find(|(t, _)| is(*t)).map(|(_, b)| b.inset(-4.0))).unwrap_or(Rect::new(self.seg.x - 16.0, 47.0, OPEN.0, OPEN.1 - 47.0))
     }
@@ -976,6 +987,9 @@ impl Places {
         }
         if self.keep.has(x, y) {
             return Some(Target::Keep);
+        }
+        if self.hush.has(x, y) {
+            return Some(Target::Hush);
         }
         if f.tab == MATCHES {
             let v = f.matches.as_ref()?;
@@ -1284,7 +1298,7 @@ fn behind(s: &Surface, r: Rect, f: &Facts) -> [f32; 4] {
     if f.face == Face::Cat { [10.0, r.h / 2.0 - 12.0, 24.0, 24.0] } else { [s.snap(10.0), r.h / 2.0 - 10.0, 20.0, 20.0] }
 }
 fn between(r: Rect, f: &Facts) -> Rect {
-    let (left, right) = (if f.mic_off { 24.0 } else { 0.0 }, if f.sys.used.iter().any(|u| !u.is_empty()) { 22.0 } else { 0.0 });
+    let (left, right) = (if f.marks() > 0 { 2.0 + 22.0 * f.marks() as f32 } else { 0.0 }, if f.sys.used.iter().any(|u| !u.is_empty()) { 22.0 } else { 0.0 });
     Rect { x: r.x + left, w: r.w - left - right, ..r }
 }
 /// The same while a song plays: it leaves the new notifications' dot its room as that comes and goes.
@@ -1810,7 +1824,9 @@ impl Scene {
             s.transform(&Matrix3x2::identity());
         }
         if fr.mark {
-            s.icon(kit, MIC_OFF, Rect::new(s.snap(r.x + 11.9), s.snap(r.y + r.h / 2.0) - 7.5, 15.0, 15.0), Some(2.2), ALARM)?;
+            for (i, (icon, c)) in [(MIC_OFF, ALARM, f.mic_off), (BELL_OFF, SOFT, f.hush)].into_iter().filter(|m| m.2).map(|m| (m.0, m.1)).enumerate() {
+                s.icon(kit, icon, Rect::new(s.snap(r.x + 11.9 + 22.0 * i as f32), s.snap(r.y + r.h / 2.0) - 7.5, 15.0, 15.0), Some(2.2), c)?;
+            }
         }
         // orange: the microphone is used; green: the camera
         let (d, gap) = match fr.dots { Dots::Closed => (7.0, 4.0), Dots::Toast => (5.0, 3.0), _ => (6.0, 4.0) };
@@ -2584,6 +2600,9 @@ impl Scene {
         let g = t.hover[Target::Keep.index()];
         s.fill(p.keep, 13.0, if f.kept { MINT.alpha(0.18 + 0.08 * g) } else { FILL_1.alpha(g) })?;
         s.icon(kit, PIN, Rect::new(p.keep.x + 5.5, p.keep.y + 5.5, 15.0, 15.0), S, if f.kept { MINT } else { DIM.mix(WHITE, g) })?;
+        let g = t.hover[Target::Hush.index()];
+        s.fill(p.hush, 13.0, if f.hush { ORANGE.alpha(0.18 + 0.08 * g) } else { FILL_1.alpha(g) })?;
+        s.icon(kit, if f.hush { BELL_OFF } else { BELL }, Rect::new(p.hush.x + 5.5, p.hush.y + 5.5, 15.0, 15.0), S, if f.hush { ORANGE } else { DIM.mix(WHITE, g) })?;
 
         if fr.view == 1.0 {
             return self.tab(kit, s, r, &p, fr, f, t);
@@ -3657,6 +3676,7 @@ mod tests {
             let end = p.seg.x + p.seg.w;
             assert!(p.temp.unwrap_or(p.clock) >= end + 7.0, "{}: {} {:?} {}", TAB_NAMES[tab], end, p.temp, p.clock);
             assert!(p.keep.x + p.keep.w <= p.gear.x && p.hit(&kit, &f, p.keep.center().0, p.keep.center().1) == Some(Target::Keep));
+            assert!(p.hush.x + p.hush.w <= p.keep.x && p.hit(&kit, &f, p.hush.center().0, p.hush.center().1) == Some(Target::Hush));
         }
     }
 

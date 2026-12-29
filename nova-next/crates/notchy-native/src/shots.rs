@@ -117,7 +117,7 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
         let f = Facts { tab: 3, sound, muted: quiet, mic_off: quiet, ..none.clone() };
         states.push((name, Frame { tabs: looks, thumb: Places::new(&kit, r, &f, &looks).thumb(3), ..opened(0.0) }, f, true));
     }
-    let wide = |s: (f32, f32, f32)| (s.0 + wider(true, true, false), s.1, s.2);
+    let wide = |s: (f32, f32, f32)| (s.0 + wider(true, 1, false), s.1, s.2);
     states.push(("idle-mic", Frame { info: Layer::IN, mark: true, ..still(wide(IDLE)) }, Facts { mic_off: true, ..none.clone() }, true));
     states.push(("compact-mic", Frame { compact: Layer::IN, mark: true, ..still(wide(COMPACT)) }, Facts { mic_off: true, playing: true, has: true, ..none.clone() }, true));
     for (name, note, label, value, vol, muted) in [("toast-vol", Note::Volume, "", "80%", 0.8, false), ("toast-vol-low", Note::Volume, "", "20%", 0.2, false), ("toast-vol-mute", Note::Volume, "", "Muted", 0.4, true), ("toast-mic-on", Note::MicOn, "Microphone on", "Ctrl+Alt+K", 0.4, false), ("toast-mic-off", Note::MicOff, "Microphone muted", "Ctrl+Alt+K", 0.4, false)] {
@@ -179,7 +179,7 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
         let size = if idle { IDLE } else { COMPACT };
         let on = |b: bool| if b { Layer::IN } else { Layer::OUT };
         let f = Facts { mic_off, playing: !idle, has: !idle, sys: system::View { used: zoom(true, true), ..Default::default() }, ..none.clone() };
-        states.push((name, Frame { info: on(idle), compact: on(!idle), mark: mic_off, dots: Dots::Closed, ..still((size.0 + wider(idle, mic_off, true), size.1, size.2)) }, f, true));
+        states.push((name, Frame { info: on(idle), compact: on(!idle), mark: mic_off, dots: Dots::Closed, ..still((size.0 + wider(idle, mic_off as u8, true), size.1, size.2)) }, f, true));
     }
     // the Notes and Clipboard tabs
     let words = ["Buy the cable for the monitor", "اشتري هدية يوم الجمعة", "A longer note that does not fit in one line of the island, so it ends with three dots", "Call the bank", "Room 12"].map(String::from);
@@ -524,6 +524,7 @@ mod tests {
             states.push((name, Frame { tabs: looks, thumb: Places::new(&kit, r, &f, &looks).thumb(tab), ..opened((tab == 0) as u8 as f32) }, f));
         };
         tab("media", 0, song.clone());
+        tab("media-hush", 0, Facts { hush: true, ..song.clone() });
         tab("matches", MATCHES, none.clone());
         // over a bright picture and a dark one, and alone
         for (name, back) in [("game-bright", Rgba(250.0, 215.0, 160.0, 1.0)), ("game-dark", Rgba(24.0, 22.0, 34.0, 1.0))] {
@@ -561,9 +562,16 @@ mod tests {
         for (name, dot) in [("dot", 1.0), ("dot-coming", 0.5)] {
             states.push((name, Frame { info: Layer::IN, ..still(crate::scene::IDLE) }, Facts { dot, matches: None, ..none.clone() }));
         }
+        // other apps' notifications are muted: alone, beside the microphone's mark, and with a song
+        for (name, idle, mic_off) in [("hush", true, false), ("hush-mic", true, true), ("hush-song", false, false)] {
+            let f = Facts { hush: true, mic_off, dot: 1.0, matches: None, ..if idle { none.clone() } else { song.clone() } };
+            let (w, h, r) = if idle { crate::scene::IDLE } else { crate::scene::COMPACT };
+            let on = |b| if b { Layer::IN } else { Layer::OUT };
+            states.push((name, Frame { info: on(idle), compact: on(!idle), mark: true, wave: Some(0.3), ..still((w + wider(idle, f.marks(), false), h, r)) }, f));
+        }
         // beside the camera's and the microphone's own dots
         for (name, used) in [("dot-camera", [vec![], vec!["Camera".into()]]), ("dot-call", [vec!["Zoom".into()], vec!["Zoom".into()]])] {
-            states.push((name, Frame { info: Layer::IN, dots: Dots::Closed, ..still((crate::scene::IDLE.0 + wider(true, false, true), crate::scene::IDLE.1, crate::scene::IDLE.2)) }, Facts { dot: 1.0, matches: None, sys: system::View { used, ..Default::default() }, ..none.clone() }));
+            states.push((name, Frame { info: Layer::IN, dots: Dots::Closed, ..still((crate::scene::IDLE.0 + wider(true, 0, true), crate::scene::IDLE.1, crate::scene::IDLE.2)) }, Facts { dot: 1.0, matches: None, sys: system::View { used, ..Default::default() }, ..none.clone() }));
         }
         // other apps' notifications, on glass
         let long = "This message is much longer than two lines, so its end is cut here and all of it shows under the mouse, while the island grows as far down as its words need";
