@@ -3,7 +3,7 @@
 use windows::Win32::{
     Foundation::{HWND, RECT},
     Graphics::{Dwm::DwmFlush, Gdi::*},
-    UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE},
+    UI::WindowsAndMessaging::{GetForegroundWindow, InternalGetWindowText, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE},
 };
 
 /// The island is out of every capture (its own recording's).
@@ -28,10 +28,26 @@ pub fn behind(hwnd: HWND, r: RECT, origin: (i32, i32), k: f64, cw: i32, ch: i32)
     }
 }
 
-/// A strip just under the island's window, where nothing of its own is drawn: whether it changed tells
-/// that the screen did, for a fraction of what a picture for the glass takes.
-pub fn strip(r: RECT) -> Option<Vec<u8>> {
-    copy(r.left, r.bottom + 1, r.right - r.left, 4)
+/// A strip just under (0), left (1) or right (2) of the island's window, where nothing of its own is
+/// drawn: whether it changed tells that the screen did, for a fraction of what a picture for the glass
+/// takes. (A browser's tabs and address change only the top, which is beside it.)
+pub fn strip(r: RECT, side: usize) -> Option<Vec<u8>> {
+    match side {
+        0 => copy(r.left, r.bottom + 1, r.right - r.left, 4),
+        1 => copy(r.left - 3, r.top, 2, r.bottom - r.top),
+        _ => copy(r.right + 1, r.top, 2, r.bottom - r.top),
+    }
+}
+
+/// The window in front and its title: another one, or another tab in it.
+pub fn front() -> (isize, Vec<u16>) {
+    unsafe {
+        let h = GetForegroundWindow();
+        let mut t = [0u16; 128];
+        // (it asks the window nothing, so one that hangs can't hold the glass)
+        let n = InternalGetWindowText(h, &mut t);
+        (h.0 as isize, t[..n.max(0) as usize].to_vec())
+    }
 }
 
 /// A part of the screen, BGRA.

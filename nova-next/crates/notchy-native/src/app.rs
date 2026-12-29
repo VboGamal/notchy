@@ -46,7 +46,7 @@ const SWELL: (f32, f32) = (8.0, 3.0);
 const MOVE_MS: u64 = 500;
 const GLASS_EVERY: Duration = Duration::from_millis(700);
 /// How often the open island looks whether the screen behind it changed.
-const GLASS_LOOK: Duration = Duration::from_millis(100);
+const GLASS_LOOK: Duration = Duration::from_millis(50);
 const TAB_BAND: f32 = 56.0;
 const WAVE_STEP: Duration = Duration::from_millis(16);
 /// Untouched this long, the eyes and the cat sleep (ms).
@@ -79,30 +79,42 @@ enum Event {
     Glass(Option<Vec<u8>>),
 }
 
-/// The strip under the open island: a change there gives the glass a new picture at once. What never
-/// rests (a film) uses up its turns, and is followed at GLASS_EVERY like before.
+/// The strips around the open island, one at each look, and the window in front: a change there gives the glass a new
+/// picture at once. What never rests (a film) uses up its turns, and is followed at GLASS_EVERY like before.
 #[derive(Default)]
 struct Behind {
-    strip: Option<Vec<u8>>,
+    strips: [Option<Vec<u8>>; 3],
+    /// the strip of the next look
+    side: usize,
+    front: (isize, Vec<u16>),
     still: u8,
     used: u8,
+    /// looks left after another window or tab: it is drawn a moment later, maybe only behind the island
+    after: u8,
 }
 impl Behind {
-    fn changed(&mut self, strip: Option<Vec<u8>>) -> bool {
-        let was = std::mem::replace(&mut self.strip, strip);
-        if was.is_none() || was == self.strip {
+    fn changed(&mut self, strip: Option<Vec<u8>>, front: (isize, Vec<u16>)) -> bool {
+        let was = std::mem::replace(&mut self.strips[self.side], strip);
+        let same = was.is_none() || was == self.strips[self.side];
+        self.side = (self.side + 1) % 3;
+        if front != self.front {
+            self.front = front;
+            // shortcut: a title that never rests costs a film's worth of pictures, limit it if one turns up
+            (self.after, self.used) = (10, 0);
+        }
+        self.after = self.after.saturating_sub(1);
+        if same && self.after == 0 {
             self.still = self.still.saturating_add(1);
-            if self.still >= 5 {
+            if self.still >= 10 {
                 self.used = 0;
             }
             return false;
         }
         self.still = 0;
         self.used = self.used.saturating_add(1);
-        self.used <= 12
+        self.used <= 20
     }
 }
-
 struct Shot {
     /// it is open, or about to be
     seen: bool,
@@ -902,13 +914,13 @@ pub fn run(trial: Trial) -> Result<()> {
                     (Ok(s), _) => open = Some((s, 0)),
                     (Err(RecvTimeoutError::Disconnected), _) => return,
                     // not asked for again: it closed
-                    (_, Some((s, n))) if !s.seen || *n > 10 => {
+                    (_, Some((s, n))) if !s.seen || *n > 20 => {
                         open = None;
                         continue;
                     }
                     (_, Some((s, n))) => {
                         *n += 1;
-                        if !behind.changed(grab::strip(s.r)) {
+                        if !behind.changed(grab::strip(s.r, behind.side), grab::front()) {
                             continue;
                         }
                     }
@@ -3956,15 +3968,20 @@ mod tests {
     #[test]
     fn the_glass_follows_a_change_but_not_a_film() {
         let mut b = Behind::default();
-        let mut see = |v: u8| b.changed(Some(vec![v]));
-        assert!(!see(1) && !see(1) && see(2) && !see(2));
-        // a film: a dozen looks, then only as often as before
-        assert_eq!((3..53).filter(|v| see(*v)).count(), 11);
+        let mut see = |v: u8, title: u16| b.changed(Some(vec![v]), (1, vec![title]));
+        // the first looks: a new window in front, and nothing to compare the strips with
+        assert_eq!((0..30).filter(|_| see(1, 0)).count(), 9);
+        assert!(!see(1, 0) && see(2, 0) && see(2, 0) && see(2, 0) && !see(2, 0));
+        // a film: a second of looks, then only as often as before
+        assert_eq!((3..63).filter(|v| see(*v, 0)).count(), 17);
+        // another tab, the film still playing: followed at once
+        assert!(see(63, 1));
         // it stops: followed again
-        assert_eq!((0..5).filter(|_| see(52)).count(), 0);
-        assert!(see(1));
+        assert!((0..30).filter(|_| see(63, 1)).count() < 12);
+        assert!(!see(63, 1) && see(1, 1) && see(1, 1) && see(1, 1) && !see(1, 1));
+        // another tab that looks the same around the island: looked at until it is drawn
+        assert_eq!((0..30).filter(|_| see(1, 2)).count(), 9);
     }
-
     #[test]
     fn opens_sooner_than_the_page() {
         let t = Instant::now();
