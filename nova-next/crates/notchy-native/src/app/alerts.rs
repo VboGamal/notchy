@@ -243,6 +243,10 @@ impl App {
         match what {
             "network" => self.network(now, v),
             "app-notify" => self.notified(now, v),
+            "app-notify-gone" => {
+                let ids: Vec<u32> = v.as_array().into_iter().flatten().filter_map(|i| i.as_u64()).map(|i| i as u32).collect();
+                self.saw(now, &ids);
+            }
             // the place was found, or found better
             "prayer" => self.load_prayer(),
             "calendar" => self.meetings = Meetings::new(v, &mut self.meetings),
@@ -322,6 +326,17 @@ impl App {
         }
     }
 
+    /// These notifications were seen: the number forgets them, the list keeps them.
+    fn saw(&mut self, now: Instant, ids: &[u32]) {
+        self.count.read(ids);
+        if let Some(l) = &mut self.facts.inbox {
+            let new = l.new();
+            l.read(ids);
+            self.dirty |= l.new() != new;
+        }
+        self.tell_count(now);
+    }
+
     /// Another app's notification; one that comes while the user focuses waits for the end.
     fn notified(&mut self, now: Instant, v: &Value) {
         let mut text = said(v);
@@ -330,6 +345,7 @@ impl App {
         let focusing = self.timer.focusing();
         for v in &all {
             let app = v["app"].as_str().unwrap_or("");
+            self.count.came(now, v["id"].as_u64().unwrap_or(0) as u32, app);
             if let Some(l) = &mut self.facts.inbox {
                 l.add(v, now_ms());
                 if !self.scene.has_app(app) {
@@ -343,7 +359,6 @@ impl App {
                 self.facts.lists.missed.insert(0, (app.into(), said(v)));
             }
         }
-        self.count.came(now, all.len());
         self.tell_count(now);
         self.dirty = true;
         if focusing {
@@ -382,6 +397,11 @@ impl App {
         }
         if self.facts.toast.note != Note::App || self.mode != Mode::Toast {
             return;
+        }
+        // the mouse on it: it is being read
+        if let (true, false, Some(Act::App(id))) = (self.hover, self.facts.toast.full, &self.act) {
+            let id = *id;
+            self.saw(now, &[id]);
         }
         let (Some(until), t) = (&mut self.toast_until, &mut self.facts.toast) else { return };
         if self.hover {
@@ -441,11 +461,7 @@ impl App {
                 }
             }
             Act::App(id) => {
-                if let Some(i) = self.facts.inbox.as_mut().and_then(|v| v.items.iter_mut().find(|i| i.id == id)) {
-                    i.new = false;
-                }
-                self.count.opened();
-                self.tell_count(now);
+                self.saw(now, &self.count.beside(id));
                 self.dirty = true;
                 if self.trial.hidden {
                     self.sent.push(format!("open the app of {id}"));

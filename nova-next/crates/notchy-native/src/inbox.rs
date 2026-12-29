@@ -42,26 +42,37 @@ impl View {
 /// The number on the closed notch: how many nobody has seen, and until when it stays.
 #[derive(Default)]
 pub struct Count {
-    unseen: usize,
+    /// each one's number and app
+    unseen: Vec<(u32, String)>,
     until: Option<Instant>,
 }
 impl Count {
-    pub fn came(&mut self, now: Instant, n: usize) {
-        (self.unseen, self.until) = ((self.unseen + n).min(MOST), Some(now + COUNT_FOR));
+    pub fn came(&mut self, now: Instant, id: u32, app: &str) {
+        self.read(&[id]);
+        self.unseen.push((id, app.into()));
+        if self.unseen.len() > MOST {
+            self.unseen.remove(0);
+        }
+        self.until = Some(now + COUNT_FOR);
     }
     pub fn seen(&mut self) {
         *self = Count::default();
     }
-    /// One was opened from its alert.
-    pub fn opened(&mut self) {
-        self.unseen = self.unseen.saturating_sub(1);
+    /// These were seen, here or in their own app.
+    pub fn read(&mut self, ids: &[u32]) {
+        self.unseen.retain(|(id, _)| !ids.contains(id));
+    }
+    /// All of the same app: opened from one of them, it shows the others too.
+    pub fn beside(&self, id: u32) -> Vec<u32> {
+        let app = self.unseen.iter().find(|u| u.0 == id).map(|u| &u.1);
+        self.unseen.iter().filter(|u| Some(&u.1) == app).map(|u| u.0).chain([id]).collect()
     }
     /// What the notch shows now; 0 is nothing. Once its time is over the next one starts from 1.
     pub fn shown(&mut self, now: Instant) -> usize {
         if self.until.is_some_and(|t| now >= t) {
             self.seen();
         }
-        self.unseen
+        self.unseen.len()
     }
 }
 
@@ -111,6 +122,10 @@ impl View {
     pub fn old(&mut self) {
         self.items.iter_mut().for_each(|i| i.new = false);
     }
+    /// The number says these were seen: they stay in the list, but aren't new.
+    pub fn read(&mut self, ids: &[u32]) {
+        self.items.iter_mut().filter(|i| ids.contains(&i.id)).for_each(|i| i.new = false);
+    }
 }
 pub const ROWS: usize = 3;
 
@@ -144,12 +159,30 @@ mod tests {
     fn the_number_goes_after_a_while() {
         let (t, mut c) = (Instant::now(), Count::default());
         assert_eq!(c.shown(t), 0);
-        c.came(t, 1);
-        c.came(t + COUNT_FOR / 2, 2);
+        c.came(t, 1, "Mail");
+        c.came(t + COUNT_FOR / 2, 2, "Chat");
+        c.came(t + COUNT_FOR / 2, 3, "Chat");
         assert_eq!((c.shown(t + COUNT_FOR), c.shown(t + COUNT_FOR * 2)), (3, 0));
-        c.came(t + COUNT_FOR * 2, 1);
+        c.came(t + COUNT_FOR * 2, 4, "Chat");
         assert_eq!(c.shown(t + COUNT_FOR * 2), 1);
-        c.opened();
-        assert_eq!(c.shown(t + COUNT_FOR * 2), 0);
+    }
+
+    #[test]
+    fn what_was_seen_is_not_counted() {
+        let (t, mut c) = (Instant::now(), Count::default());
+        for (id, app) in [(1, "Mail"), (2, "Chat"), (3, "Chat"), (4, "News"), (4, "News")] {
+            c.came(t, id, app);
+        }
+        assert_eq!(c.shown(t), 4);
+        // read under the mouse or in its own app; one that isn't known changes nothing
+        c.read(&[1, 9]);
+        assert_eq!(c.shown(t), 3);
+        // its app was opened: the other one from there was seen too
+        c.read(&c.beside(2));
+        assert_eq!(c.shown(t), 1);
+        c.seen();
+        assert_eq!(c.shown(t), 0);
+        c.came(t, 5, "Chat");
+        assert_eq!(c.shown(t), 1);
     }
 }

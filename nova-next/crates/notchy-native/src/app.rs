@@ -1466,6 +1466,7 @@ impl App {
         // its own tab was looked at; without that tab, the open island is enough
         if self.mode == Mode::Open && (self.facts.tab == ALERTS || self.facts.inbox.is_none()) {
             self.count.seen();
+            self.tell_count(Instant::now());
             if self.facts.inbox.as_mut().is_some_and(|v| v.tell(now_ms())) {
                 self.dirty = true;
             }

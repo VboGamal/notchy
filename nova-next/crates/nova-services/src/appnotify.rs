@@ -77,6 +77,11 @@ impl AppNotify {
                             n["others"] = json!(said);
                             me.ctx.send("app-notify", n);
                         }
+                        // read in its own app, or put away in Windows: no longer news here either
+                        let gone: Vec<u32> = seen.iter().flatten().filter(|id| !ids.contains(id)).copied().collect();
+                        if !gone.is_empty() {
+                            me.ctx.send("app-notify-gone", json!(gone));
+                        }
                         seen = Some(ids);
                     }
                     me.wake.sleep(1000);
