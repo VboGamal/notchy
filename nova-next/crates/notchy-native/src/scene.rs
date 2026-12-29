@@ -929,6 +929,16 @@ impl Places {
         Rect::new(self.art.x + 14.0, 191.4 + self.more(), 74.5, 24.0)
     }
 
+    /// All that a button's light or press changes in the picture, by the button's index: its own place,
+    /// or everything under the top row for the ones that have none here.
+    pub fn area(&self, i: usize) -> Rect {
+        let is = |t: Target| t.index() == i;
+        let own = (0..TABS).find(|t| is(Target::Tab(*t))).map(|t| self.tabs[t].inset(-2.0));
+        let own = own.or(is(Target::Settings).then(|| self.gear.inset(-2.0))).or(is(Target::Keep).then(|| self.keep.inset(-2.0)));
+        let own = own.or_else(|| [Target::Prev, Target::Toggle, Target::Next].into_iter().zip(self.ctl).find(|(t, _)| is(*t)).map(|(_, b)| b.inset(-26.0)));
+        own.or_else(|| self.presets.iter().find(|(t, _)| is(*t)).map(|(_, b)| b.inset(-4.0))).unwrap_or(Rect::new(self.seg.x - 16.0, 47.0, OPEN.0, OPEN.1 - 47.0))
+    }
+
     pub fn hit(&self, kit: &Kit, f: &Facts, x: f32, y: f32) -> Option<Target> {
         if let Some(i) = self.tabs.iter().position(|t| t.has(x, y)) {
             return Some(Target::Tab(i));

@@ -61,6 +61,11 @@ impl Rect {
     pub fn inset(self, d: f32) -> Rect {
         Rect::new(self.x + d, self.y + d, self.w - 2.0 * d, self.h - 2.0 * d)
     }
+    /// The box around both.
+    pub fn with(self, b: Rect) -> Rect {
+        let (x, y) = (self.x.min(b.x), self.y.min(b.y));
+        Rect::new(x, y, (self.x + self.w).max(b.x + b.w) - x, (self.y + self.h).max(b.y + b.h) - y)
+    }
     pub fn has(&self, x: f32, y: f32) -> bool {
         x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
     }

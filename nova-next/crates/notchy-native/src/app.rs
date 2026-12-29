@@ -30,10 +30,18 @@ mod month;
 use alerts::*;
 use from_phone::Phone;
 
+/// The mouse that stops on the notch opens it after this; one that goes on over it, after HOVER_INTENT.
+const HOVER_CALM: Duration = Duration::from_millis(120);
 const HOVER_INTENT: Duration = Duration::from_millis(280);
-const LINE_INTENT: Duration = Duration::from_millis(2000);
+/// As the line by a browser's tabs: only a mouse that stays still.
+const LINE_INTENT: Duration = Duration::from_millis(700);
+/// Slower than this the mouse has stopped, CSS px a second: on the notch, on the line.
+const CALM: f32 = 150.0;
+const STILL: f32 = 50.0;
 const LINE_KEEP: Duration = Duration::from_millis(1500);
 const HOVER_OUT: Duration = Duration::from_millis(160);
+/// How much bigger the closed notch is under the mouse: it answers at once, and opens a moment later.
+const SWELL: (f32, f32) = (8.0, 3.0);
 /// How long the island is on its way open or closed.
 const MOVE_MS: u64 = 500;
 const GLASS_EVERY: Duration = Duration::from_millis(700);
@@ -140,6 +148,48 @@ fn shake(t: f32) -> f32 {
     from + (to - from) * bezier([0.0, 0.0, 0.58, 1.0], k)
 }
 
+/// How fast the mouse goes, from where it was at each look.
+#[derive(Default)]
+struct Pace {
+    at: Option<(f32, f32, Instant)>,
+    /// since when it is slower than the limit
+    calm: Option<Instant>,
+}
+impl Pace {
+    /// True when it moved since the last look.
+    fn see(&mut self, now: Instant, (x, y): (f32, f32), limit: f32) -> bool {
+        let Some((x0, y0, t)) = self.at.replace((x, y, now)) else {
+            self.calm = None;
+            return true;
+        };
+        let far = (x - x0).hypot(y - y0);
+        // two looks at the same moment say nothing about its speed
+        let secs = (now - t).as_secs_f32().max(0.008);
+        if far > (limit * secs).max(1.0) {
+            self.calm = None;
+        } else {
+            self.calm.get_or_insert(now);
+        }
+        far > 0.0
+    }
+    /// When it opens for a mouse that came at `since`.
+    fn opens(&self, since: Instant, line: bool) -> Option<Instant> {
+        // calm before it came doesn't count
+        let calm = self.calm.map(|c| c.max(since));
+        if line { calm.map(|c| c + LINE_INTENT) } else { Some(calm.map_or(since + HOVER_INTENT, |c| (c + HOVER_CALM).min(since + HOVER_INTENT))) }
+    }
+}
+
+/// Whether a mouse button is down, or was since the last question. `first`: only now, what was before is forgotten.
+fn pressed(first: bool) -> bool {
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].map(|k| unsafe { GetAsyncKeyState(k.0 as i32) } as u16).iter().any(|s| s & 0x8000 != 0 || (!first && s & 1 != 0))
+}
+
+/// Every device pixel of a box in the window, `at` being where the picture starts: left, top, right, bottom.
+fn on_screen(b: Rect, at: (i32, i32), k: f32) -> (i32, i32, i32, i32) {
+    (at.0 + (b.x * k) as i32 - 1, at.1 + (b.y * k) as i32 - 1, at.0 + ((b.x + b.w) * k) as i32 + 2, at.1 + ((b.y + b.h) * k) as i32 + 2)
+}
+
 /// When step() has something to draw again.
 #[derive(PartialEq)]
 enum Due {
@@ -153,6 +203,17 @@ struct Fade([Anim; 3]);
 impl Fade {
     fn new(l: Layer) -> Fade {
         Fade([Anim::new(l.opacity), Anim::new(l.blur), Anim::new(l.scale)])
+    }
+    /// The open island's words come sooner than the page's: they are what the mouse came for.
+    fn show_open(&mut self, now: Instant, on: bool) {
+        if on {
+            let [o, b, s] = &mut self.0;
+            o.go(now, 1.0, 0.2, 0.04, EASE);
+            b.go(now, 0.0, 0.22, 0.04, EASE);
+            s.go(now, 1.0, 0.42, 0.03, SPRING);
+        } else {
+            self.show(now, false);
+        }
     }
     fn show(&mut self, now: Instant, on: bool) {
         let [o, b, s] = &mut self.0;
@@ -186,6 +247,8 @@ impl Fade {
 struct Moves {
     /// on the screen's side
     side: bool,
+    /// the mouse is on the closed notch: it is a little bigger
+    touched: bool,
     w: Anim,
     h: Anim,
     r: Anim,
@@ -223,11 +286,12 @@ struct Moves {
 impl Moves {
     fn new() -> Moves {
         let z = Anim::new(0.0);
-        Moves { side: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, pull: z, ring: z, level: z, loads: [z; 4], dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
+        Moves { side: false, touched: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, pull: z, ring: z, level: z, loads: [z; 4], dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
     }
     /// Where everything goes for this mode (style.css's transitions). `own`: the alert's or the card's size.
     fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, own: (f32, f32, f32), alert: bool, (mark, dots): (bool, bool)) {
         let open = mode >= Mode::Peek;
+        let touched = self.touched && mode <= Mode::Compact && !line;
         let size = match mode {
             // (the page keeps another size here, wider and lower: this one is what its tabs were made for)
             Mode::Open => OPEN,
@@ -239,12 +303,15 @@ impl Moves {
             Mode::Compact => (COMPACT.0 + wider(false, mark, dots), COMPACT.1, COMPACT.2),
             Mode::Idle => (IDLE.0 + wider(true, mark, dots), IDLE.1, IDLE.2),
         };
+        let size = if touched { (size.0 + SWELL.0, size.1 + SWELL.1, size.2) } else { size };
         if open {
             let to = (mode == Mode::Card) as u8 as f32;
             // from closed there is nothing to change from
             if self.shadow.get(now) <= 0.0 { self.carded = Anim::new(to) } else { self.carded.go(now, to, 0.4, 0.0, OUT) }
         }
-        let (dur, curve) = if shrinking { (0.4, SOFT) } else { (0.5, SPRING) };
+        // to its bigger closed size and back: quick, and no spring
+        let swells = !open && mode != Mode::Toast && (self.w.to - size.0).abs() == SWELL.0 && (self.h.to - size.1).abs() == SWELL.1;
+        let (dur, curve) = if swells { (0.16, OUT) } else if shrinking { (0.4, SOFT) } else { (0.5, SPRING) };
         let on = open as u8 as f32;
         self.w.go(now, size.0, dur, 0.0, curve);
         self.h.go(now, size.1, dur, 0.0, curve);
@@ -257,7 +324,7 @@ impl Moves {
         self.compact.show(now, mode == Mode::Compact && !line);
         self.toast.show(now, mode == Mode::Toast);
         self.card.show_card(now, mode == Mode::Card);
-        self.open.show(now, mode == Mode::Open);
+        self.open.show_open(now, mode == Mode::Open);
         self.peek.show(now, mode == Mode::Peek);
     }
     fn looks(&self, now: Instant) -> [TabLook; TABS] {
@@ -273,8 +340,16 @@ impl Moves {
         self.view = Anim::new(0.0);
         self.view.go(now, 1.0, 0.38, 0.0, SPRING);
     }
+    /// The buttons that light up, let go or give under a press right now.
+    fn lit(&self, now: Instant) -> impl Iterator<Item = usize> + '_ {
+        (0..TARGETS).filter(move |i| self.hover[*i].moving(now) || self.press[*i].moving(now) || (*i == Target::Settings.index() && self.gear.moving(now)))
+    }
     fn moving(&self, now: Instant) -> bool {
-        [self.w, self.h, self.r, self.shadow, self.tint, self.edge, self.glow, self.art, self.art_glow, self.gear, self.pull, self.ring, self.level, self.dot, self.carded, self.view]
+        self.lit(now).next().is_some() || self.travels(now)
+    }
+    /// Anything but the buttons' light.
+    fn travels(&self, now: Instant) -> bool {
+        [self.w, self.h, self.r, self.shadow, self.tint, self.edge, self.glow, self.art, self.art_glow, self.pull, self.ring, self.level, self.dot, self.carded, self.view]
             .iter()
             .chain(self.tabs.iter().flatten())
             .chain(&self.thumb)
@@ -284,8 +359,6 @@ impl Moves {
             .chain(&self.compact.0)
             .chain(&self.open.0)
             .chain(&self.peek.0)
-            .chain(&self.hover)
-            .chain(&self.press)
             .any(|a| a.moving(now))
     }
 }
@@ -465,6 +538,14 @@ struct App {
     /// Settings is in front: a kept island is out of its way
     aside: bool,
     inside: Option<Instant>,
+    /// how the mouse moves near it, and when it is to be looked at again
+    pace: Pace,
+    /// the buttons lit in the picture before, and whether it was drawn for them alone
+    lit_last: Vec<usize>,
+    lit_only: bool,
+    look: Instant,
+    /// it closes from open: the mouse that comes back finds it open
+    closing: bool,
     far: bool,
     line: bool,
     line_off: Option<Instant>,
@@ -843,7 +924,7 @@ pub fn run(trial: Trial) -> Result<()> {
             seen, seen_now: (false, true, false), bright_due: None, bright_sent: now, bright_until: now, hot_at: None,
             lists: Lists::load(Store::new(dir.clone()), Store::new(theirs())), copies: None, blinked: now, half: 0, month: None, noting: false, keys_from: 0,
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
-            mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, screened: false, aside: false, inside: None, far: true, line: false, line_off: None, browser: None, full: true, covered: true, recording: false, take: None, phone: None, front: 0, shown: false,
+            mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, screened: false, aside: false, inside: None, pace: Pace::default(), lit_last: Vec::new(), lit_only: false, look: now, closing: false, far: true, line: false, line_off: None, browser: None, full: true, covered: true, recording: false, take: None, phone: None, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, reading: None, note_h: 52.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
@@ -888,7 +969,6 @@ pub fn run(trial: Trial) -> Result<()> {
 
 impl App {
     fn live(&mut self, rx: Receiver<Event>) -> Result<()> {
-        let mut poll = Instant::now();
         let mut slow = Instant::now();
         let mut second = Instant::now();
         let mut msg = MSG::default();
@@ -923,9 +1003,13 @@ impl App {
                 self.carry_on(done)?;
             }
             let now = Instant::now();
-            if now >= poll {
+            if now >= self.look {
+                // (it brings the next look nearer when it waits for something)
+                self.look = now + Duration::from_millis(600);
                 self.poll(now);
-                poll = now + Duration::from_millis(if !self.shown { 600 } else if self.far { 100 } else { 40 });
+                if self.shown {
+                    self.look = self.look.min(now + Duration::from_millis(if self.far { 100 } else { 40 }));
+                }
             }
             if now >= slow {
                 slow = now + Duration::from_secs(5);
@@ -976,7 +1060,7 @@ impl App {
                 }
                 continue;
             }
-            let mut until = poll.min(second);
+            let mut until = self.look.min(second);
             for t in [self.toast_until, self.vol_shown, self.copied_until, self.oops_until, self.peek_until, self.phone.as_ref().map(|p| p.until), self.next_read(now)].into_iter().flatten() {
                 until = until.min(t);
             }
@@ -2220,9 +2304,15 @@ impl App {
             self.month = None;
         }
         self.aside = self.facts.kept && !self.trial.hidden && unsafe { FindWindowW(settings::CLASS, None) }.is_ok_and(|h| h == front);
+        let line = self.is_line();
+        let moved = self.pace.see(now, (x, y), if line { STILL } else { CALM });
         let r = self.island(now);
         let (fx, fy) = ((r.x - x).max(x - r.x - r.w).max(0.0), (r.y - y).max(y - r.y - r.h).max(0.0));
         self.far = fx.hypot(fy) > 400.0;
+        // a mouse on its way here is seen at the display's own pace; one that rests costs nothing more
+        if moved && !self.active && fx.hypot(fy) < 120.0 {
+            self.look = now + Duration::from_millis(16);
+        }
         // the eyes look to the side the mouse is on: a new picture only when that changes
         if self.facts.face == Face::Eyes && self.mode == Mode::Idle {
             let gaze = ((x - r.x - r.w / 2.0) / 150.0).clamp(-1.0, 1.0).round() as i8;
@@ -2243,20 +2333,35 @@ impl App {
             self.inside = None;
             self.set_touch(true);
         } else if !self.leave {
+            let arrived = self.inside.is_none();
             let since = *self.inside.get_or_insert(now);
+            // a click (or a drag) on the tab under the line: the mouse is there for that
+            if line && !self.active && pressed(arrived) {
+                (self.inside, self.leave) = (None, true);
+                return;
+            }
+            // it slipped off for a moment: the island is still open, or on its way closed
+            let back = !self.active && (self.out_at.is_some() || (self.closing && self.mode <= Mode::Compact && self.m.w.get(now) > 260.0));
             let resting = !clickable && self.rest.is_some_and(|t| now < t);
             let click = !self.is_line() && !self.touch && unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000 != 0;
             self.set_touch(!self.is_line());
-            let intent = if self.is_line() { LINE_INTENT } else { HOVER_INTENT };
-            // the last stretch of the wait: the line by a browser's tabs waits longer than the notch
-            let left = intent.saturating_sub(now - since);
-            if !self.active && !left.is_zero() && left <= HOVER_INTENT {
-                self.warm(left.as_millis() as u64 + MOVE_MS);
+            let opens = self.pace.opens(since, line);
+            if let Some(t) = opens.filter(|t| !self.active && *t > now) {
+                // the last stretch of the wait: the line by a browser's tabs waits longer than the notch
+                if t - now <= HOVER_INTENT {
+                    self.warm((t - now).as_millis() as u64 + MOVE_MS);
+                }
+                self.look = self.look.min(t);
             }
-            if !self.active && !resting && (clickable || now - since >= intent || click) {
+            if let Some(t) = self.rest.filter(|t| !self.active && *t > now) {
+                self.look = self.look.min(t);
+            }
+            if !self.active && (back || (!resting && (clickable || click || opens.is_some_and(|t| now >= t)))) {
                 self.set_active(now, true);
             }
         }
+        // it answers the mouse at once (not while recording: its Stop button would move away)
+        self.m.touched = self.touch && self.inside.is_some() && !self.active && self.facts.rec.is_none();
         let over = if self.active && self.mode >= Mode::Card { self.hit(x, y) } else { None };
         self.set_over(now, over);
         // the glass is taken as the cursor arrives, so it is ready when the island opens
@@ -2342,7 +2447,8 @@ impl App {
         self.over = over;
         let on = over.map(Target::index);
         for (i, a) in self.m.hover.iter_mut().enumerate() {
-            a.go(now, (on == Some(i)) as u8 as f32, 0.18, 0.0, if i == Target::Seek.index() || i == Target::Volume.index() || i == Target::Bright.index() || (Target::App(0).index()..Target::Device(0).index()).contains(&i) { OUT } else { EASE });
+            // lit at once, let go softly
+            a.go(now, (on == Some(i)) as u8 as f32, if on == Some(i) { 0.08 } else { 0.15 }, 0.0, if i == Target::Seek.index() || i == Target::Volume.index() || i == Target::Bright.index() || (Target::App(0).index()..Target::Device(0).index()).contains(&i) { OUT } else { EASE });
         }
         self.m.gear.go(now, (over == Some(Target::Settings)) as u8 as f32, 0.5, 0.0, SPRING);
     }
@@ -2575,13 +2681,12 @@ impl App {
                 // one notch is 3%
                 let step = ((m.wParam.0 >> 16) as i16 as f32 / 120.0 * 0.03).clamp(-0.05, 0.05);
                 self.set_volume(now, self.facts.vol + step);
-                let until = now + Duration::from_millis(1600);
                 if self.mode == Mode::Open {
                     // the Sound tab has its own bar
-                    self.vol_shown = Some(until).filter(|_| self.facts.tab != 3);
+                    self.vol_shown = Some(now + Duration::from_millis(1600)).filter(|_| self.facts.tab != 3);
                 } else {
                     // it opens after the bar was seen
-                    self.rest = Some(until);
+                    self.rest = Some(now + Duration::from_millis(600));
                     self.show_volume(now);
                 }
             }
@@ -2799,8 +2904,8 @@ impl App {
     fn skip(&mut self, now: Instant, next: bool) {
         self.command(if next { "next" } else { "prev" }.into());
         if self.mode != Mode::Open {
-            // time for the next song's banner
-            self.rest = Some(now + Duration::from_millis(3400));
+            // time to see it change, and to swipe again
+            self.rest = Some(now + Duration::from_millis(1200));
         }
     }
 
@@ -3165,6 +3270,7 @@ impl App {
         };
         if next != self.mode {
             self.shrinking = (next as u8) < self.mode as u8;
+            self.closing = self.mode == Mode::Open;
             if next == Mode::Peek && self.goal_shown() {
                 self.party = Some(now);
             } else if next != Mode::Toast {
@@ -3289,7 +3395,7 @@ impl App {
         let moving = self.m.moving(now) || self.fade > 0 || self.shaken.is_some() || self.party.is_some();
         // Landing is a frame of its own: the last one drawn on the move was still on its way, far from
         // the end after a stall, and would stay on the screen.
-        self.dirty |= std::mem::replace(&mut self.moved, moving) && !moving;
+        let landed = std::mem::replace(&mut self.moved, moving) && !moving;
         // where in the window it is drawn
         let (x, y) = self.spot().anchor();
         let at = spot_in_window(&self.s, &self.frame(now, None), x, y);
@@ -3325,12 +3431,15 @@ impl App {
             _ => false,
         };
         let meters = self.mode == Mode::Open && self.facts.tab == 4;
+        // where only a button's light landed, its own place is enough
+        let light = landed && self.lit_only && (self.under.is_some() || !(wave || meters));
+        self.dirty |= landed && !light;
         // a moving theme goes on under all of it
         let live = self.fx_runs();
         if self.fx_first.as_ref().is_some_and(|f| f.is_finished()) && self.mode >= Mode::Peek {
             self.dirty = true;
         }
-        if moving || self.dirty || !self.shown {
+        if moving || light || self.dirty || !self.shown {
             self.lifting = None;
         } else if self.lifting.is_some() {
             if now - self.drawn_at >= WAVE_STEP {
@@ -3342,12 +3451,12 @@ impl App {
             self.drawn_bar = bar;
             return Ok(if wave || live { Due::Wave } else { Due::Later });
         }
-        if meters && !moving && self.shown && !self.dirty && bar != self.drawn_bar && self.under.is_some() {
+        if meters && !moving && !light && self.shown && !self.dirty && bar != self.drawn_bar && self.under.is_some() {
             self.draw_wave(now);
             self.drawn_bar = bar;
             return Ok(Due::Later);
         }
-        if !moving && self.shown && !self.dirty && bar == self.drawn_bar {
+        if !moving && !light && self.shown && !self.dirty && bar == self.drawn_bar {
             if (wave || live) && now - self.drawn_at >= self.wave_step() {
                 self.draw_wave(now);
             }
@@ -3378,8 +3487,21 @@ impl App {
         let fr = Frame { cx: WIN_W / 2.0 + shaken + self.m.pull.get(now), left: if moving || !wave { self.time_left() } else { None }, ..self.frame(now, if moving { Some(self.clock(now)) } else { None }) };
         let t = Touch { hover: self.m.hover.map(|a| a.get(now)), press: self.m.press.map(|a| a.get(now)) };
         // a second of the timer in a still picture: only its own box, in the picture and on the screen
-        let still = !moving && self.over_fx.is_none() && self.shown && !self.dirty && !wave && !meters && (self.timer.active() || (self.mode == Mode::Compact && self.facts.ai_shown().is_some())) && self.facts.rec.is_none() && self.facts.face != Face::Ring;
-        let only = still.then(|| self.scene.timer_box(&fr, &self.facts));
+        let still = !moving && !light && self.over_fx.is_none() && self.shown && !self.dirty && !wave && !meters && (self.timer.active() || (self.mode == Mode::Compact && self.facts.ai_shown().is_some())) && self.facts.rec.is_none() && self.facts.face != Face::Ring;
+        // a button that lights up: only its own place, the rest of the picture stays
+        let button = ((moving || light) && self.mode == Mode::Open && self.shown && !self.dirty && bar == self.drawn_bar && self.fade == 0 && self.shaken.is_none() && self.party.is_none() && !self.m.travels(now) && self.over_fx.is_none() && self.scene.fx.is_none()).then(|| {
+            let p = Places::new(&self.kit, fr.rect(), &self.facts, &fr.tabs);
+            let b = self.m.lit(now).chain(self.lit_last.iter().copied()).map(|i| p.area(i)).reduce(|a, b| a.with(b))?;
+            // what moves on its own over the picture is not in it: a box across that is the whole picture's
+            let apart = self.under.as_ref().is_none_or(|(rc, _)| {
+                let (l, t, r, b) = on_screen(b, at, self.place.k);
+                r <= rc.left || l >= rc.right || b <= rc.top || t >= rc.bottom
+            });
+            apart.then_some(b)
+        }).flatten();
+        (self.lit_last, self.lit_only) = (self.m.lit(now).collect(), button.is_some());
+        let fr = if button.is_some() { Frame { wave: None, ..fr } } else { fr };
+        let only = button.or_else(|| still.then(|| self.scene.timer_box(&fr, &self.facts)));
         let clock = self.say_volume();
         // (while the island grows its effect stands still: nothing more to draw then)
         if self.mode >= Mode::Peek || moving {
@@ -3403,9 +3525,16 @@ impl App {
         }
         drawn?;
         if let Some(b) = only {
+            let (left, top, right, bottom) = on_screen(b, at, self.place.k);
+            self.put(Some(RECT { left: left.max(0), top: top.max(0), right: right.min(self.s.w), bottom: bottom.min(self.s.h) }));
+            if button.is_some() {
+                if wave && self.under.is_some() && now - self.drawn_at >= self.wave_step() {
+                    self.draw_wave(now);
+                }
+                self.film(now, now.elapsed().as_secs_f32() * 1000.0, true)?;
+                return Ok(Due::Now);
+            }
             (self.drawn_bar, self.drawn_at) = (bar, now);
-            let k = self.place.k;
-            self.put(Some(RECT { left: (at.0 + (b.x * k) as i32 - 1).max(0), top: at.1 + (b.y * k) as i32, right: (at.0 + ((b.x + b.w) * k) as i32 + 2).min(self.s.w), bottom: at.1 + ((b.y + b.h) * k) as i32 + 2 }));
             self.film(now, 0.0, false)?;
             return Ok(Due::Later);
         }
@@ -3749,7 +3878,9 @@ mod tests {
                 let (c, o) = (m.compact.get(at), m.open.get(at));
                 let tint = TINT_CLOSED.mix(TINT_OPEN, m.tint.get(at).clamp(0.0, 1.0)).3;
                 let ours = [m.w.get(at), m.h.get(at), m.r.get(at), m.shadow.get(at), tint, m.glow.get(at), c.opacity, c.blur, c.scale, o.opacity, o.blur, o.scale];
-                for (i, (a, b)) in ours.iter().zip(&n[1..]).enumerate() {
+                // on the way in our words are sooner than the page's, on purpose: opens_sooner_than_the_page()
+                let same = if name == "close" { 12 } else { 9 };
+                for (i, (a, b)) in ours.iter().zip(&n[1..]).take(same).enumerate() {
                     if (a - b).abs() > if i < 3 { 0.6 } else { 0.03 } {
                         far.push(format!("{name} {} ms, value {i}: {a:.3} here, {b:.3} in the page", n[0]));
                     }
@@ -3757,5 +3888,67 @@ mod tests {
             }
         }
         assert!(far.is_empty(), "{}", far.join("\n"));
+    }
+
+    #[test]
+    fn opens_sooner_than_the_page() {
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        let (mut ours, mut page) = (Fade::new(Layer::OUT), Fade::new(Layer::OUT));
+        ours.show_open(t, true);
+        page.show(t, true);
+        assert!(ours.get(at(170)).opacity > 0.9 && page.get(at(170)).opacity < 0.5);
+        assert_eq!(ours.get(at(500)), Layer::IN);
+    }
+
+    /// The mouse at 16 ms steps from x 0, each step `by` px; when it opens, in ms.
+    fn opens_after(line: bool, by: impl Fn(u64) -> f32) -> Option<u64> {
+        let (t, mut p, mut x) = (Instant::now(), Pace::default(), -50.0);
+        for ms in (0..3000).step_by(16) {
+            let now = t + Duration::from_millis(ms);
+            p.see(now, (x, 5.0), if line { STILL } else { CALM });
+            if p.opens(t, line).is_some_and(|o| now >= o) {
+                return Some(ms);
+            }
+            x += by(ms);
+            // out at the notch's other side
+            if x > 158.0 {
+                return None;
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn a_mouse_that_stops_opens_it_soon() {
+        assert!((120..=160).contains(&opens_after(false, |_| 0.0).unwrap()), "stopped at once");
+        // 60 ms of braking, then still
+        assert!((150..=220).contains(&opens_after(false, |ms| if ms < 60 { 12.0 } else { 0.0 }).unwrap()));
+        assert_eq!(opens_after(false, |_| 16.0), None, "passing, 1000 px a second");
+        assert!((280..=296).contains(&opens_after(false, |_| 5.0).unwrap()), "slowly over it: as before");
+        // over a browser's tabs only a still one
+        assert!((700..=740).contains(&opens_after(true, |_| 0.0).unwrap()));
+        assert_eq!(opens_after(true, |_| 2.0), None);
+    }
+
+    #[test]
+    fn the_closed_notch_answers_the_mouse() {
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        let go = |m: &mut Moves, now, mode, shrinking| m.shape(now, mode, shrinking, false, false, TOAST, false, (false, false));
+        let mut m = Moves::new();
+        go(&mut m, t, Mode::Idle, false);
+        assert!(!m.moving(t));
+        m.touched = true;
+        go(&mut m, t, Mode::Idle, false);
+        assert!((m.w.get(at(50)) - IDLE.0) > 4.0 && !m.moving(at(161)));
+        assert_eq!((m.w.get(at(200)), m.h.get(at(200))), (IDLE.0 + SWELL.0, IDLE.1 + SWELL.1));
+        m.touched = false;
+        go(&mut m, at(200), Mode::Idle, false);
+        assert_eq!((m.w.get(at(400)), m.moving(at(361))), (IDLE.0, false));
+        // as the thin line it stays as it is
+        m.touched = true;
+        m.shape(at(400), Mode::Idle, false, true, false, TOAST, false, (false, false));
+        assert_eq!(m.w.to, LINE.0);
     }
 }

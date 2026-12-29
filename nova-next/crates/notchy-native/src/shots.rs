@@ -238,6 +238,42 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
         ("side-timer", side(Pose::Left, Frame { compact: Layer::IN, ..still(SIDE_COMPACT) }), Facts { timer: timer::View { notch: true, ..at(120.0, 5400.0, true, None) }, ..none.clone() }, true),
     ]);
     let placeholder = Art::placeholder(&kit, &format!("{long}Chrome"), K)?;
+    // a button's light drawn in its own place alone: the same as in the whole picture (thousands of them:
+    // NT_LIGHTS=<part>,<parts>)
+    if let Some((part, parts)) = std::env::var("NT_LIGHTS").ok().and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)))) {
+        let (mut lights, mut off, mut whole_ms, mut own_ms) = (0, Vec::new(), 0.0, 0.0);
+        for (name, fr, f, has_art) in states.iter().filter(|s| s.1.open == Layer::IN && s.1.pose == Pose::Top).skip(part).step_by(parts) {
+            let mut scene = Scene::new();
+            scene.set_glass(Some(glass.clone()));
+            scene.set_art(if *has_art { art.clone() } else { placeholder.clone() });
+            let p = Places::new(&kit, fr.rect(), f, &fr.tabs);
+            s.at.set((0, 0));
+            scene.draw(&kit, &s, fr, f, &Touch::default())?;
+            let plain = s.pixels().to_vec();
+            for i in 0..TARGETS {
+                let mut t = Touch::default();
+                (t.hover[i], t.press[i]) = (0.6, 0.6);
+                let lit = Frame { gear: if i == Target::Settings.index() { 0.6 } else { 0.0 }, ..fr.clone() };
+                let at = std::time::Instant::now();
+                scene.draw(&kit, &s, &lit, f, &t)?;
+                let took = at.elapsed().as_secs_f32();
+                let whole = s.pixels().to_vec();
+                if whole == plain {
+                    continue;
+                }
+                s.pixels_mut().copy_from_slice(&plain);
+                let at = std::time::Instant::now();
+                scene.draw_in(&kit, &s, &lit, f, &t, Some(p.area(i)))?;
+                (lights, whole_ms, own_ms) = (lights + 1, whole_ms + took, own_ms + at.elapsed().as_secs_f32());
+                let n = whole.iter().zip(s.pixels()).filter(|(a, b)| a != b).count();
+                if n > 0 {
+                    off.push(format!("{name} {i}: {n}"));
+                }
+            }
+        }
+        println!("{lights} lights alone: {:.1} ms each, {:.1} in the whole picture; bytes off: {off:?}", own_ms * 1000.0 / lights as f32, whole_ms * 1000.0 / lights as f32);
+        return Ok(());
+    }
     println!("{:<16} {:>9} {:>6} {:>9}", "state", "mean diff", "max", "px > 16");
     for (name, frame, facts, real_art) in states {
         let mut scene = Scene::new();
