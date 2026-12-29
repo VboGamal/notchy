@@ -101,6 +101,11 @@ pub fn flow_colors() -> [[f32; 3]; 2] {
 
 const ROSE: Rgba = Rgba(131.0, 24.0, 67.0, 1.0);
 
+/// Something moves under the open island's words.
+pub fn moving() -> bool {
+    NOW.with_borrow(|t| t.as_ref().is_some_and(|t| t.live.is_some()))
+}
+
 /// A colour of the default look as the theme has it: every colour passes here on its way to the
 /// picture, so the tabs know nothing of themes.
 pub fn paint(c: Rgba) -> Rgba {

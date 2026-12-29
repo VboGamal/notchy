@@ -1073,6 +1073,18 @@ fn timer_hit(kit: &Kit, parts: &[(Target, Rect)], r: Rect, v: &timer::View, x: f
     chip.own.map(Target::Drop)
 }
 
+/// The Matches tab's card. Its words are small: over a moving theme they get a darker ground.
+fn match_card(kit: &Kit, s: &Surface, b: Rect, r: f32) -> Result<()> {
+    if theme::moving() {
+        s.fill(b, r, black(0.5))?;
+    }
+    panel(kit, s, b, r)
+}
+/// Its faint words, a little lighter there too.
+fn quiet() -> Rgba {
+    if theme::moving() { Rgba(DIM.0, DIM.1, DIM.2, 0.68) } else { DIM }
+}
+
 /// A list's scrollbar: 6 px, cut to whole device pixels at 125%.
 const BAR: f32 = 5.6;
 /// The cards of the Sound tab: the speakers', the microphone's under it, and the apps'.
@@ -2159,7 +2171,7 @@ impl Scene {
     fn matches(&self, kit: &Kit, s: &Surface, r: Rect, v: &matches::View, t: &Touch) -> Result<()> {
         let (x, w) = (r.x + 16.0, r.w - 32.0);
         let b = s.snap_rect(Rect::new(x, 54.0, w, 106.0));
-        panel(kit, s, b, 16.0)?;
+        match_card(kit, s, b, 16.0)?;
         for (at, b) in table_parts(kit, x, v) {
             let h = t.hover[at.index()];
             s.fill(s.snap_rect(b), 9.0, black(0.24).mix(white(0.17), h))?;
@@ -2185,7 +2197,7 @@ impl Scene {
             Stage::Live => (score(m), m.clock.as_str(), MINT),
             Stage::Over => (score(m), "Full time", SOFT),
         };
-        self.middle(kit, s, b, &m.league, font(10.5, 500), b.y + 14.0, DIM)?;
+        self.middle(kit, s, b, &m.league, font(10.5, 500), b.y + 14.0, quiet())?;
         self.middle(kit, s, b, &said, big, b.y + 50.0 - kit.line(big) / 2.0, WHITE)?;
         self.middle(kit, s, b, under, small, b.y + 74.0, c)?;
         if v.rows.is_empty() {
@@ -2193,7 +2205,7 @@ impl Scene {
         }
         let rows = &v.rows[v.at..(v.at + MATCH_ROWS).min(v.rows.len())];
         let b = s.snap_rect(Rect::new(x, 168.0, w, 76.0));
-        panel(kit, s, b, 16.0)?;
+        match_card(kit, s, b, 16.0)?;
         for (at, b, _) in parts.iter().filter(|p| p.2.is_empty()) {
             s.fill(s.snap_rect(*b), 12.0, white(0.08 * t.hover[at.index()]))?;
         }
@@ -2229,7 +2241,7 @@ impl Scene {
     fn game(&self, kit: &Kit, s: &Surface, r: Rect, v: &matches::View, g: &matches::Game, t: &Touch) -> Result<()> {
         let (x, w) = (r.x + 16.0, r.w - 32.0);
         let b = s.snap_rect(Rect::new(x, 54.0, w, 190.0));
-        panel(kit, s, b, 16.0)?;
+        match_card(kit, s, b, 16.0)?;
         for (at, b, said) in game_parts(kit, x, v) {
             self.switch(kit, s, b, said, t.hover[at.index()])?;
         }
@@ -2242,24 +2254,24 @@ impl Scene {
         self.middle(kit, s, b, &said, total, b.y + 19.0 - kit.line(total) / 2.0, WHITE)?;
         self.crest(s, &m.sides[0].id, mid - half - 10.0 - CREST, b.y + 9.5, false)?;
         self.crest(s, &m.sides[1].id, mid + half + 10.0, b.y + 9.5, false)?;
-        s.text(kit, clock, small, mid + half + 38.0, b.y + 19.0 - kit.line(small) / 2.0, 0.0, 100.0, false, if m.stage == matches::Stage::Live { MINT } else { DIM })?;
+        s.text(kit, clock, small, mid + half + 38.0, b.y + 19.0 - kit.line(small) / 2.0, 0.0, 100.0, false, if m.stage == matches::Stage::Live { MINT } else { quiet() })?;
         let f = font(12.5, 600);
         let line = |i: usize, f: Font| top + i as f32 * TABLE_LINE + (TABLE_LINE - kit.line(f)) / 2.0;
-        let Some(d) = &g.detail else { return self.middle(kit, s, b, "Loading", f, line(2, f), DIM) };
+        let Some(d) = &g.detail else { return self.middle(kit, s, b, "Loading", f, line(2, f), quiet()) };
         let card = |x: f32, y: f32, red: bool| s.fill(s.snap_rect(Rect::new(x, y - 5.5, 8.0, 11.0)), 2.0, if red { ALARM } else { YELLOW });
         if g.lineups {
             if d.teams.iter().all(|t| t.1.is_empty()) {
-                return self.middle(kit, s, b, "No lineups yet", f, line(2, f), DIM);
+                return self.middle(kit, s, b, "No lineups yet", f, line(2, f), quiet());
             }
             s.fill(s.snap_rect(Rect::new(mid, top + 4.0, 1.0, b.h - TABLE_HEAD - 14.0)), 0.0, white(0.08))?;
             for (i, (shape, l)) in d.teams.iter().enumerate() {
                 let left = b.x + 14.0 + i as f32 * (b.w / 2.0);
-                s.text(kit, shape, small, left, top + 1.0, 0.0, 100.0, false, DIM)?;
+                s.text(kit, shape, small, left, top + 1.0, 0.0, 100.0, false, quiet())?;
                 // six and five, under each other
                 for (n, p) in l.iter().take(11).enumerate() {
                     let (px, y) = (left + (n / 6) as f32 * 110.0, top + 28.0 + (n % 6) as f32 * 21.5);
                     let face = font(12.0, 500);
-                    s.text(kit, &p.number, Font { tabular: true, ..small }, px, y - kit.line(small) / 2.0, 0.0, 18.0, false, DIM)?;
+                    s.text(kit, &p.number, Font { tabular: true, ..small }, px, y - kit.line(small) / 2.0, 0.0, 18.0, false, quiet())?;
                     let room = if p.yellow || p.red { 70.0 } else { 84.0 };
                     s.text(kit, &p.name, face, px + 19.0, y - kit.line(face) / 2.0, 0.0, room, false, WHITE)?;
                     if p.yellow || p.red {
@@ -2270,7 +2282,7 @@ impl Scene {
             return Ok(());
         }
         if d.moments.is_empty() {
-            return self.middle(kit, s, b, "Nothing yet", f, line(2, f), DIM);
+            return self.middle(kit, s, b, "Nothing yet", f, line(2, f), quiet());
         }
         let faint = font(11.5, 400);
         for (i, e) in d.moments.iter().skip(g.at).take(matches::LINES).enumerate() {
@@ -2289,7 +2301,7 @@ impl Scene {
             let (a, z) = if home { (mid - 58.0 - who, mid - 66.0 - who - with) } else { (mid + 58.0, mid + 66.0 + who) };
             s.text(kit, &e.who, f, a, line(i, f), 0.0, who + 0.5, false, WHITE)?;
             if with > 20.0 {
-                s.text(kit, &e.with, faint, z, line(i, faint), 0.0, with + 0.5, false, DIM)?;
+                s.text(kit, &e.with, faint, z, line(i, faint), 0.0, with + 0.5, false, quiet())?;
             }
         }
         let over = d.moments.len().saturating_sub(matches::LINES) as f32 * TABLE_LINE;
@@ -2300,7 +2312,7 @@ impl Scene {
     fn standings(&self, kit: &Kit, s: &Surface, r: Rect, v: &matches::View, table: &matches::Table, t: &Touch) -> Result<()> {
         let (x, w) = (r.x + 16.0, r.w - 32.0);
         let b = s.snap_rect(Rect::new(x, 54.0, w, 190.0));
-        panel(kit, s, b, 16.0)?;
+        match_card(kit, s, b, 16.0)?;
         let parts = table_parts(kit, x, v);
         let part = |i: usize| parts.iter().find(|p| p.0 == Target::Table(i)).map(|p| p.1);
         let hover = |i: usize| t.hover[Target::Table(i).index()];
@@ -2336,11 +2348,11 @@ impl Scene {
         let column = |i: usize| if i == 5 { Rect::new(right - 34.0, 0.0, 34.0, 0.0) } else { Rect::new(right - 34.0 - 30.0 * (5 - i) as f32, 0.0, 30.0, 0.0) };
         let small = font(11.0, 500);
         for (i, name) in ["P", "W", "D", "L", "GD", "Pts"].into_iter().enumerate() {
-            self.middle(kit, s, column(i), name, small, b.y + (TABLE_HEAD - kit.line(small)) / 2.0, DIM)?;
+            self.middle(kit, s, column(i), name, small, b.y + (TABLE_HEAD - kit.line(small)) / 2.0, quiet())?;
         }
         let lines = match &table.lines {
             Some(l) if !l.is_empty() => &l[table.at..(table.at + matches::LINES).min(l.len())],
-            none => return self.middle(kit, s, b, if none.is_some() { "No standings yet" } else { "Loading" }, f, line(2), DIM),
+            none => return self.middle(kit, s, b, if none.is_some() { "No standings yet" } else { "Loading" }, f, line(2), quiet()),
         };
         s.push_clip(kit, b, 16.0)?;
         for (i, l) in lines.iter().enumerate() {
@@ -2358,7 +2370,7 @@ impl Scene {
                 s.fill(s.snap_rect(Rect::new(b.x, y, b.w, TABLE_LINE)), 0.0, Rgba(MINT.0, MINT.1, MINT.2, 0.12))?;
             }
             let bold = Font { tabular: true, ..font(12.5, 700) };
-            s.text(kit, &p.rank.to_string(), Font { weight: 600, ..bold }, b.x + 12.0, text(i, bold), 0.0, 22.0, false, if own { MINT } else { DIM })?;
+            s.text(kit, &p.rank.to_string(), Font { weight: 600, ..bold }, b.x + 12.0, text(i, bold), 0.0, 22.0, false, if own { MINT } else { quiet() })?;
             self.crest(s, &p.id, b.x + 34.0, y + (TABLE_LINE - CREST) / 2.0, false)?;
             s.text(kit, &p.name, f, b.x + 61.0, text(i, f), 0.0, column(0).x - b.x - 66.0, false, WHITE)?;
             for (n, v) in p.of.iter().enumerate() {
