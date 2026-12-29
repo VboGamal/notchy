@@ -511,8 +511,8 @@ mod tests {
             let played = Facts { face, beat: 0.8, ..song.clone() };
             states.push((format!("look-{name}").leak(), Frame { info: Layer::IN, ..still(crate::scene::IDLE) }, idle.clone()));
             states.push((format!("look-{name}-song").leak(), Frame { compact: Layer::IN, wave: Some(0.3), ..still(crate::scene::COMPACT) }, played.clone()));
-            states.push((format!("look-{name}-song-count").leak(), Frame { compact: Layer::IN, wave: Some(0.3), ..still(crate::scene::COMPACT) }, Facts { count: 3, ..played }));
-            states.push((format!("look-{name}-count").leak(), Frame { info: Layer::IN, ..still(crate::scene::IDLE) }, Facts { count: 3, ..idle.clone() }));
+            states.push((format!("look-{name}-song-dot").leak(), Frame { compact: Layer::IN, wave: Some(0.3), ..still(crate::scene::COMPACT) }, Facts { dot: 1.0, ..played }));
+            states.push((format!("look-{name}-dot").leak(), Frame { info: Layer::IN, ..still(crate::scene::IDLE) }, Facts { dot: 1.0, ..idle.clone() }));
             if matches!(face, Face::Eyes | Face::Cat) {
                 states.push((format!("look-{name}-asleep").leak(), Frame { info: Layer::IN, ..still(crate::scene::IDLE) }, Facts { asleep: true, ..idle }));
             }
@@ -558,8 +558,12 @@ mod tests {
         inbox.tell(NOW + 18e5);
         tab("alerts", ALERTS, Facts { inbox: Some(inbox), ..none.clone() });
         tab("alerts-none", ALERTS, Facts { inbox: Some(Default::default()), ..none.clone() });
-        for (name, count) in [("count", 3), ("count-many", 24)] {
-            states.push((name, Frame { info: Layer::IN, ..still(crate::scene::IDLE) }, Facts { count, matches: None, ..none.clone() }));
+        for (name, dot) in [("dot", 1.0), ("dot-coming", 0.5)] {
+            states.push((name, Frame { info: Layer::IN, ..still(crate::scene::IDLE) }, Facts { dot, matches: None, ..none.clone() }));
+        }
+        // beside the camera's and the microphone's own dots
+        for (name, used) in [("dot-camera", [vec![], vec!["Camera".into()]]), ("dot-call", [vec!["Zoom".into()], vec!["Zoom".into()]])] {
+            states.push((name, Frame { info: Layer::IN, dots: Dots::Closed, ..still((crate::scene::IDLE.0 + wider(true, false, true), crate::scene::IDLE.1, crate::scene::IDLE.2)) }, Facts { dot: 1.0, matches: None, sys: system::View { used, ..Default::default() }, ..none.clone() }));
         }
         // other apps' notifications, on glass
         let long = "This message is much longer than two lines, so its end is cut here and all of it shows under the mouse, while the island grows as far down as its words need";
@@ -575,9 +579,11 @@ mod tests {
         alert("phone", Toast { note: Note::Phone, label: "Send and receive".into(), value: "Waiting".into(), code: crate::qr::code("https://github.com/VboGamal/notchy"), ..Default::default() });
         alert("came", Toast { note: Note::Phone, label: "Photo from your phone".into(), value: "IMG_2041.jpg, 2.4 MB".into(), kind: lists::Kind::Photo, ..Default::default() });
         alert("to-phone", Toast { note: Note::Phone, label: "Send and receive".into(), value: "2 files ready".into(), code: crate::qr::code("https://github.com/VboGamal/notchy"), ..Default::default() });
-        // its rings on their way out
-        let ringing = states.iter().find(|s| s.0 == "message").unwrap().clone();
-        states.push(("rings", Frame { party: Some(0.6), ..ringing.1 }, ringing.2));
+        // on its way in
+        let coming = states.iter().find(|s| s.0 == "message-icon").unwrap().clone();
+        for (name, at) in [("message-in-1", 0.12), ("message-in-2", 0.25), ("message-in-3", 0.4)] {
+            states.push((name, Frame { party: Some(at), ..coming.1.clone() }, coming.2.clone()));
+        }
         let mut g = Matches::default();
         g.made_up(NOW, 1);
         let goal = g.made_up(NOW, 2);

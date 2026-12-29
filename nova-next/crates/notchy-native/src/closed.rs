@@ -94,58 +94,18 @@ pub fn cat(kit: &Kit, s: &Surface, x: f32, mid: f32, mood: Mood) -> Result<()> {
     Ok(())
 }
 
-/// How many notifications are new: the notch's end lights up green with the number in it. `r` is the
-/// whole notch as it is painted, `right` where its words end (the dots of the microphone and camera
-/// come after it), `radius` its corner's.
-pub fn count(kit: &Kit, s: &Surface, r: Rect, right: f32, radius: f32, n: usize) -> Result<()> {
-    if n == 0 {
+/// Something new came: a small green dot about (x, y), `k` of it there (it springs in).
+pub fn dot(s: &Surface, x: f32, y: f32, k: f32) -> Result<()> {
+    if k <= 0.0 {
         return Ok(());
     }
-    let end = r.x + r.w;
-    lit(s, Rect { x: end - 72.0, w: 72.0, ..r }, (end + 2.0, r.y + r.h - 4.0), (62.0, 62.0))?;
-    // a line of light along the bottom, round the corner and up
-    let edge = Rect { y: r.y - 60.0, h: r.h + 60.0, ..r };
-    s.push_box(Rect { x: end - 56.0, w: 56.0, ..r });
-    let done = s.rim_line(kit, edge, radius, 1.2, (end - 52.0, 0.0), (end - 14.0, 0.0), &[(0.0, LIGHT.alpha(0.0)), (1.0, LIGHT.alpha(0.85))]);
-    s.pop_box();
-    done?;
-    number(kit, s, right - 19.0 - (digits(n) - 1.0) * 2.5, r.y + r.h / 2.0, n)
+    let r = DOT / 2.0 * k;
+    s.fill(Rect::new(x - r, y - r, 2.0 * r, 2.0 * r), r, Rgba(48.0, 209.0, 88.0, 1.0))
 }
-
-/// The same on the screen's side, where its lower end lights up.
-pub fn count_side(kit: &Kit, s: &Surface, r: Rect, n: usize) -> Result<()> {
-    if n == 0 {
-        return Ok(());
-    }
-    let end = r.y + r.h;
-    lit(s, Rect { y: end - 64.0, h: 64.0, ..r }, (r.x + r.w / 2.0, end + 4.0), (44.0, 56.0))?;
-    number(kit, s, r.x + r.w / 2.0, end - 15.0, n)
-}
-
-/// The width of the closed notch's end that the number takes from a song.
-pub fn count_room(n: usize) -> f32 {
-    if n == 0 { 0.0 } else { 26.0 + 9.0 * digits(n) }
-}
-
-const LIGHT: Rgba = Rgba(168.0, 255.0, 208.0, 1.0);
-
-fn said(n: usize) -> String {
-    if n > 99 { "99+".into() } else { n.to_string() }
-}
-fn digits(n: usize) -> f32 {
-    said(n).len() as f32
-}
-fn lit(s: &Surface, r: Rect, at: (f32, f32), far: (f32, f32)) -> Result<()> {
-    let (bright, deep) = (Rgba(61.0, 255.0, 151.0, 0.95), Rgba(25.0, 184.0, 92.0, 0.6));
-    s.radial(r, 0.0, at, far, &[(0.0, bright), (0.35, deep), (1.0, Rgba(11.0, 90.0, 44.0, 0.0))], 1.0)
-}
-/// White on a soft shade of its own, so it is read on the brightest part too.
-fn number(kit: &Kit, s: &Surface, x: f32, mid: f32, n: usize) -> Result<()> {
-    let (said, f) = (said(n), Font { size: 17.5, weight: 700, spacing: -0.2, tabular: true, mono: false });
-    let (x, y) = (x - kit.measure(&said, f) / 2.0, mid - kit.line(f) / 2.0);
-    s.text(kit, &said, f, x, y + 1.0, 0.0, 100.0, false, Rgba(0.0, 40.0, 18.0, 0.55))?;
-    s.text(kit, &said, f, x, y, 0.0, 100.0, false, Rgba(255.0, 255.0, 255.0, 1.0))
-}
+const DOT: f32 = 7.0;
+/// From the notch's end to the dot's middle, and the end that a song leaves it.
+pub const DOT_IN: f32 = 16.0;
+pub const DOT_ROOM: f32 = 24.0;
 
 /// A ring filled clockwise from the top: dots close enough to be one line.
 pub fn ring(s: &Surface, x: f32, y: f32, part: f32, c: Rgba) -> Result<()> {

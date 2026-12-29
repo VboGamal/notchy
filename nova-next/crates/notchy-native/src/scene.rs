@@ -226,8 +226,8 @@ pub struct Facts {
     pub matches: Option<matches::View>,
     /// None: turned off, and no tab for them
     pub inbox: Option<inbox::View>,
-    /// how many notifications are new, on the closed notch; 0: nothing
-    pub count: usize,
+    /// the dot of the notifications not seen yet: 0 is none, 1 is there
+    pub dot: f32,
     /// the open tab, 0 Media .. 6 Clipboard, 7 Matches, 8 Alerts
     pub tab: usize,
     /// None: the times are not known yet
@@ -348,6 +348,8 @@ const NOTE_END: f32 = 18.0;
 const NOTE_NAME: Font = Font { size: 17.0, weight: 700, spacing: -0.1, tabular: false, mono: false };
 const NOTE_TEXT: Font = Font { size: 14.5, weight: 500, spacing: 0.0, tabular: false, mono: false };
 const NOTE_LINE: f32 = 19.5;
+/// How long the parts of a notification are on their way.
+pub const COMES: f32 = 0.65;
 const PILL: Font = Font { size: 13.0, weight: 700, spacing: 0.0, tabular: true, mono: false };
 impl Toast {
     /// Width, height, corner radius.
@@ -1285,10 +1287,10 @@ fn between(r: Rect, f: &Facts) -> Rect {
     let (left, right) = (if f.mic_off { 24.0 } else { 0.0 }, if f.sys.used.iter().any(|u| !u.is_empty()) { 22.0 } else { 0.0 });
     Rect { x: r.x + left, w: r.w - left - right, ..r }
 }
-/// The same while a song plays: the end that lights up with the number of new notifications is not its.
+/// The same while a song plays: it leaves the new notifications' dot its room as that comes and goes.
 fn song_room(r: Rect, f: &Facts) -> Rect {
     let r = between(r, f);
-    Rect { w: r.w - closed::count_room(f.count), ..r }
+    Rect { w: r.w - closed::DOT_ROOM * f.dot, ..r }
 }
 /// The sound line's room, beside the cover.
 fn line_room(r: Rect) -> Rect {
@@ -1736,7 +1738,7 @@ impl Scene {
         if only.is_none() || self.plate.is_none() {
             self.shadows(kit, s, sr, shape, fr)?;
         }
-        if let Some(t) = fr.party.filter(|_| fr.peek.opacity <= 0.0) {
+        if let Some(t) = fr.party.filter(|_| fr.peek.opacity <= 0.0 && !(f.toast.clear() && fr.toast.opacity > 0.0)) {
             self.rings(kit, s, shape, fr.r, f, fr.toast, t)?;
         }
         if fr.pose == Pose::Low && !fr.is_line && look.is_some_and(|t| t.ears) {
@@ -1823,11 +1825,13 @@ impl Scene {
                 _ => (r.x + r.w - 26.0 - run + along, r.y + 12.0),
             };
             let b = Rect::new(x, y, d, d).inset(d / 2.0 * (1.0 - fr.dot));
-            // it stays plain to see over the green end
-            if fr.dots == Dots::Closed && f.count > 0 && !fr.pose.side() {
-                s.fill(b.inset(-2.5 * fr.dot), b.w / 2.0 + 2.5, black(0.7))?;
-            }
             s.shadow(kit, b, b.w / 2.0, false, Shadow { y: 0.0, blur: 6.0, spread: 0.0, color: c })?;
+            if c == GREEN && fr.dots == Dots::Closed {
+                // a small camera: the green dot there is the notifications'
+                s.fill(Rect { y: b.y + b.h * 0.07, h: b.h * 0.86, ..b }, b.w * 0.26, c)?;
+                s.fill(Rect::new(b.x + b.w * 1.13, b.y + b.h * 0.24, b.w * 0.3, b.h * 0.52), b.w * 0.12, c)?;
+                continue;
+            }
             s.fill(b, b.w / 2.0, c)?;
         }
         s.pop();
@@ -2013,22 +2017,21 @@ impl Scene {
     #[allow(clippy::too_many_arguments)]
     fn layer(&mut self, kit: &Kit, s: &Surface, which: usize, r: Rect, fr: &Frame, f: &Facts, t: &Touch) -> Result<()> {
         let side = fr.pose.side();
-        let whole = r;
         let r = if which < 2 && !side { between(r, f) } else { r };
         match which {
             0 if side => {
-                closed::count_side(kit, s, r, f.count)?;
+                closed::dot(s, r.x + r.w / 2.0, r.y + r.h - 13.0, f.dot)?;
                 self.side_idle(kit, s, r, f)
             }
             1 if side => self.side_compact(kit, s, r, fr, f),
             2 if matches!(f.toast.note, Note::Phone | Note::Update) => self.from_phone(kit, s, r, &f.toast),
             2 if side => self.side_toast(kit, s, r, f),
             0 => {
-                closed::count(kit, s, whole, r.x + r.w, fr.r, f.count)?;
+                closed::dot(s, r.x + r.w - closed::DOT_IN, r.y + r.h / 2.0, f.dot)?;
                 self.idle(kit, s, r, f)
             }
-            1 => self.compact(kit, s, r, whole, fr, f),
-            2 if f.toast.note == Note::App => self.notification(kit, s, r, &f.toast, bell(fr.party)),
+            1 => self.compact(kit, s, r, fr, f),
+            2 if f.toast.note == Note::App => self.notification(kit, s, r, &f.toast, fr.party),
             2 => {
                 if f.toast.note == Note::MeetNow {
                     s.radial(fr.pose.body(s.snap_rect(r)), fr.r, (r.x + r.w, r.y + r.h / 2.0), (r.w * 1.2, r.h * 1.4), &[(0.0, GREEN.alpha(0.32)), (0.65, GREEN.alpha(0.0))], 1.0)?;
@@ -2125,11 +2128,9 @@ impl Scene {
             Face::Match => match &f.today {
                 Some((said, colors)) => {
                     closed::ball(kit, s, r.x + 12.0, mid)?;
-                    for (i, c) in colors.iter().enumerate().filter(|_| f.count == 0) {
+                    for (i, c) in colors.iter().enumerate().filter(|_| f.dot <= 0.0) {
                         s.fill(Rect::new(r.x + r.w - 20.0 + i as f32 * 4.0, mid - 6.0, 4.0, 12.0), 0.0, *c)?;
                     }
-                    // between the ball and the number
-                    let r = if f.count > 0 { Rect { x: r.x + 30.0, w: r.w - 30.0 - closed::count_room(f.count), ..r } } else { r };
                     closed::words(kit, s, r, said, WHITE)
                 }
                 None => {
@@ -2142,7 +2143,7 @@ impl Scene {
     }
 
     /// Closed while a song plays: its cover and the wave.
-    fn compact(&mut self, kit: &Kit, s: &Surface, r: Rect, whole: Rect, fr: &Frame, f: &Facts) -> Result<()> {
+    fn compact(&mut self, kit: &Kit, s: &Surface, r: Rect, fr: &Frame, f: &Facts) -> Result<()> {
         if let Some(t) = f.rec {
             let (mid, font) = (r.y + r.h / 2.0, Font { size: 13.5, ..TIME });
             s.fill(Rect::new(r.x + 12.0, mid - 4.5, 9.0, 9.0), 4.5, ALARM)?;
@@ -2179,9 +2180,9 @@ impl Scene {
             return if v.state == ai::State::Waiting { Ok(()) } else { self.to_right(kit, s, &fmt(v.secs as f32), small, r.x + r.w - 14.0, mid - kit.line(small) / 2.0, 0.0, DIM) };
         }
         let mid = r.y + r.h / 2.0;
-        closed::count(kit, s, whole, r.x + r.w, fr.r, f.count)?;
+        closed::dot(s, r.x + r.w - closed::DOT_IN, mid, f.dot)?;
         // (`r` is without the dots already)
-        let r = song_room(r, &Facts { count: f.count, ..Default::default() });
+        let r = song_room(r, &Facts { dot: f.dot, ..Default::default() });
         match f.face {
             Face::Cat => closed::cat(kit, s, r.x + 10.0, mid, Mood::Happy)?,
             Face::Eyes => closed::eyes(kit, s, r, Mood::Happy, 0)?,
@@ -2496,7 +2497,7 @@ impl Scene {
             spark(kit, s, r.x + r.w / 2.0, mid - 14.0, v, c)?;
             return if v.state == ai::State::Waiting { Ok(()) } else { self.middle(kit, s, r, &fmt(v.secs as f32), Font { size: 11.5, ..TIME }, mid + 6.0, ink) };
         }
-        closed::count_side(kit, s, r, f.count)?;
+        closed::dot(s, r.x + r.w / 2.0, r.y + r.h - 13.0, f.dot)?;
         let a = s.snap_rect(Rect::new(r.x + 12.0, mid - 20.5, 20.0, 20.0));
         if !self.art.small.px.is_empty() {
             let [_, small, ..] = self.arts(s, fr.compact != Layer::IN)?;
@@ -3455,7 +3456,7 @@ impl Scene {
 
     /// Another app's notification: its icon in a frame, who and what, and a button. An Arabic one is laid
     /// out from the right.
-    fn notification(&self, kit: &Kit, s: &Surface, r: Rect, t: &Toast, ring: f32) -> Result<()> {
+    fn notification(&self, kit: &Kit, s: &Surface, r: Rect, t: &Toast, came: Option<f32>) -> Result<()> {
         let c = t.color.unwrap_or(MINT);
         let arabic = t.arabic();
         // a box `w` wide that starts `x` from the side the reading starts at
@@ -3465,7 +3466,10 @@ impl Scene {
         s.fill(frame, 18.0, white(0.10))?;
         s.ring(kit, frame, 18.0, frame.inset(1.0), 17.0, white(0.2))?;
         let (cx, cy) = frame.center();
-        let was = s.turn_about(cx, cy, ring);
+        // the icon pops up a little and the words rise after it (by whole pixels: they are drawn once)
+        let on = |from: f32, curve| came.map_or(1.0, |c| bezier(curve, (c - from) / 0.42));
+        let rise = |from: f32| s.snap(7.0 * (1.0 - on(from, crate::motion::OUT)));
+        let was = s.scale_about(cx, cy, 0.7 + 0.3 * on(0.06, crate::motion::SPRING));
         match self.pic.as_ref().filter(|_| !t.plain) {
             Some(p) => s.image_rounded(&s.bitmap(p)?, s.snap_rect(Rect::new(cx - 21.0, cy - 21.0, 42.0, 42.0)), 10.0)?,
             None => s.icon(kit, BELL, Rect::new(cx - 14.0, cy - 14.0, 28.0, 28.0), S, c)?,
@@ -3489,7 +3493,7 @@ impl Scene {
         // the name starts where its words do, whichever way it is written
         let w = kit.measure(&t.title, NOTE_NAME).min(room);
         s.push_box(Rect::new(place(NOTE_X, now), r.y, now, r.h));
-        let done = s.text(kit, &t.title, NOTE_NAME, if arabic { x + room - w } else { x }, y, 0.0, w + 0.5, false, WHITE).and_then(|_| s.text(kit, body, NOTE_TEXT, x, y + name, NOTE_LINE, room, true, if theme::now().is_none() { white(0.88) } else { WHITE }));
+        let done = s.text(kit, &t.title, NOTE_NAME, if arabic { x + room - w } else { x }, y + rise(0.1), 0.0, w + 0.5, false, WHITE).and_then(|_| s.text(kit, body, NOTE_TEXT, x, y + name + rise(0.16), NOTE_LINE, room, true, if theme::now().is_none() { white(0.88) } else { WHITE }));
         s.pop_box();
         done
     }
@@ -3637,10 +3641,10 @@ mod tests {
         let fr = Frame { compact: Layer::IN, ..crate::shots::still(COMPACT) };
         for look in ["classic", "eyes", "black", "ring", "cat", "sound", "match", "smoke", "colour"] {
             let f = Facts { face: Face::parse(look), has: true, playing: true, ..Default::default() };
-            let (alone, beside) = (Scene::new().wave(&kit, &s, &fr, &f, None), Scene::new().wave(&kit, &s, &fr, &Facts { count: 12, ..f }, None));
+            let (alone, beside) = (Scene::new().wave(&kit, &s, &fr, &f, None), Scene::new().wave(&kit, &s, &fr, &Facts { dot: 1.0, ..f }, None));
             assert!(alone.w > 20.0, "{look}");
-            // the number of new notifications is never drawn over
-            assert!(beside.w > 20.0 && beside.x + beside.w <= fr.rect().x + fr.rect().w - closed::count_room(12), "{look}");
+            // the dot of the new notifications is never drawn over
+            assert!(beside.w > 20.0 && beside.x + beside.w <= fr.rect().x + fr.rect().w - closed::DOT_IN - 4.0, "{look}");
         }
     }
     #[test]

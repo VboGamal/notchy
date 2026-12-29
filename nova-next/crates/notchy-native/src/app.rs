@@ -320,13 +320,15 @@ struct Moves {
     loads: [Anim; 4],
     /// the dots of the microphone and camera in use
     dot: Anim,
+    /// the dot of the new notifications
+    news: Anim,
     hover: [Anim; TARGETS],
     press: [Anim; TARGETS],
 }
 impl Moves {
     fn new() -> Moves {
         let z = Anim::new(0.0);
-        Moves { side: false, touched: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, pull: z, ring: z, level: z, loads: [z; 4], dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
+        Moves { side: false, touched: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, pull: z, ring: z, level: z, loads: [z; 4], news: z, dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
     }
     /// Where everything goes for this mode (style.css's transitions). `own`: the alert's or the card's size.
     fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, own: (f32, f32, f32), (alert, clear): (bool, bool), (mark, dots): (bool, bool)) {
@@ -389,7 +391,7 @@ impl Moves {
     }
     /// Anything but the buttons' light.
     fn travels(&self, now: Instant) -> bool {
-        [self.w, self.h, self.r, self.shadow, self.tint, self.edge, self.glow, self.art, self.art_glow, self.pull, self.ring, self.level, self.dot, self.carded, self.view]
+        [self.w, self.h, self.r, self.shadow, self.tint, self.edge, self.glow, self.art, self.art_glow, self.pull, self.ring, self.level, self.dot, self.news, self.carded, self.view]
             .iter()
             .chain(self.tabs.iter().flatten())
             .chain(&self.thumb)
@@ -627,6 +629,8 @@ struct App {
     /// how many came while the user focuses, and how many nobody has seen
     held_back: usize,
     count: inbox::Count,
+    /// the closed notch has its dot: something new was not seen yet
+    news: bool,
     notes: Option<std::sync::Arc<AppNotify>>,
     ctx: Ctx,
     weather: std::sync::Arc<System>,
@@ -987,7 +991,7 @@ pub fn run(trial: Trial) -> Result<()> {
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, screened: false, aside: false, inside: None, pace: Pace::default(), lit_last: Vec::new(), lit_only: false, look: now, closing: false, far: true, line: false, line_off: None, browser: None, full: true, covered: true, recording: false, take: None, phone: None, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
-            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, note_h: 0.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
+            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, note_h: 0.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), news: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, fx: Moving { t: 3.0, age: 0.0, rate: 0.0, beat: fx::Beat::default(), at: now }, over_fx: None, fx_first: None, lifting: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), layout: HKL::default(), failed: 0,
         };
@@ -1489,11 +1493,7 @@ impl App {
 
     /// The number on the closed notch, by what is new and what Settings says.
     fn tell_count(&mut self, now: Instant) {
-        let n = self.count.shown(now);
-        let n = if self.features.bool("notifyCount") && self.features.bool("appNotify") { n } else { 0 };
-        if n != self.facts.count {
-            (self.facts.count, self.dirty) = (n, true);
-        }
+        self.news = self.count.shown(now) > 0 && self.features.bool("notifyCount") && self.features.bool("appNotify");
     }
 
     /// Asks for the matches when they are due (not over a full screen: a game has the connection to
@@ -3359,6 +3359,9 @@ impl App {
             self.closing = self.mode == Mode::Open;
             if next == Mode::Peek && self.goal_shown() {
                 self.party = Some(now);
+            } else if next == Mode::Toast && self.facts.toast.clear() {
+                // its glass is here: from now on it is on its way
+                self.party = Some(now);
             } else if next != Mode::Toast {
                 self.party = None;
             }
@@ -3391,6 +3394,9 @@ impl App {
         }
         let own = if next == Mode::Card { (card::WIDTH, self.card_h, CARD_R) } else if self.m.side && !matches!(self.facts.toast.note, Note::Phone | Note::Update) { SIDE_TOAST } else { self.facts.toast.room() };
         self.m.shape(now, next, self.shrinking, self.is_line(), self.song.has || (next == Mode::Peek && self.goal_shown()), own, (self.facts.toast.note == Note::Prayer || self.facts.toast.lost(), self.facts.toast.clear()), (self.facts.mic_off, self.facts.sys.used.iter().any(|u| !u.is_empty())));
+        // the dot comes once the notch has closed, so it is seen to come
+        let dot = self.news && next < Mode::Toast;
+        self.m.news.go(now, dot as u8 as f32, if dot { 0.4 } else { 0.16 }, if dot { 0.25 } else { 0.0 }, if dot { SPRING } else { OUT });
     }
 
     fn ask_glass(&mut self, now: Instant) {
@@ -3471,11 +3477,12 @@ impl App {
         }
         self.take_timer(now);
         self.facts.toast.level = self.m.level.get(now);
+        self.facts.dot = self.m.news.get(now);
         let shaken = self.shaken.map_or(0.0, |t| shake((now - t).as_secs_f32()));
         if self.shaken.is_some_and(|t| (now - t).as_secs_f32() >= SHAKE) {
             (self.shaken, self.dirty) = (None, true);
         }
-        if self.party.is_some_and(|t| (now - t).as_secs_f32() >= if self.mode == Mode::Peek { CHEER } else { RINGS }) {
+        if self.party.is_some_and(|t| (now - t).as_secs_f32() >= if self.mode == Mode::Peek { CHEER } else if self.mode == Mode::Toast && self.facts.toast.clear() { COMES } else { RINGS }) {
             self.party = None;
         }
         let moving = self.m.moving(now) || self.fade > 0 || self.shaken.is_some() || self.party.is_some();
