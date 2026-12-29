@@ -371,6 +371,9 @@ impl Toast {
     pub fn clear(&self) -> bool {
         self.note == Note::App
     }
+    fn arabic(&self) -> bool {
+        rtl(if self.body.is_empty() { &self.title } else { &self.body })
+    }
     /// All of a notification's width but its words'.
     pub fn around(&self, kit: &Kit) -> f32 {
         NOTE_X + 14.0 + self.pill(kit) + NOTE_END
@@ -1754,6 +1757,9 @@ impl Scene {
             let hue = (f.face == Face::Colour && !f.taken() && !f.timer.notch && !fr.pose.side()).then(|| hue(&self.art.small)).flatten().map(|c| (c, fr.compact.opacity.min(1.0)));
             self.surface(kit, s, sr, shape, fr, (smoke, hue))?;
         }
+        if f.toast.clear() && fr.toast.opacity > 0.0 && theme::now().is_none() && !fr.pose.side() {
+            Self::note_glass(kit, s, sr, shape, fr.r, &f.toast, fr.toast.opacity.min(1.0))?;
+        }
         s.push_clip(kit, shape, fr.r)?;
         for (layer, which) in [(fr.info, 0), (fr.compact, 1), (fr.toast, 2), (fr.card, 3), (fr.open, 4), (fr.peek, 5)] {
             if layer.opacity <= 0.0 {
@@ -2022,7 +2028,7 @@ impl Scene {
                 self.idle(kit, s, r, f)
             }
             1 => self.compact(kit, s, r, whole, fr, f),
-            2 if f.toast.note == Note::App => self.notification(kit, s, r, fr.r, &f.toast, fr.pose, bell(fr.party)),
+            2 if f.toast.note == Note::App => self.notification(kit, s, r, &f.toast, bell(fr.party)),
             2 => {
                 if f.toast.note == Note::MeetNow {
                     s.radial(fr.pose.body(s.snap_rect(r)), fr.r, (r.x + r.w, r.y + r.h / 2.0), (r.w * 1.2, r.h * 1.4), &[(0.0, GREEN.alpha(0.32)), (0.65, GREEN.alpha(0.0))], 1.0)?;
@@ -3427,28 +3433,33 @@ impl Scene {
         s.text(kit, &t.value, small, x, mid + 1.5, 0.0, room, false, SOFT)
     }
 
-    /// Another app's notification, lit in its colour.
-    /// Another app's notification, on glass: its icon in a frame, who and what, and a button. An Arabic
-    /// one is laid out from the right.
+    /// The glass of a notification, `on` of it: a shade for the words, the app's light behind its icon and
+    /// the shine of a thick edge. It lies on the island itself, so it reaches the edge while the words are
+    /// still on their way.
     #[allow(clippy::too_many_arguments)]
-    fn notification(&self, kit: &Kit, s: &Surface, r: Rect, round: f32, t: &Toast, pose: Pose, ring: f32) -> Result<()> {
+    fn note_glass(kit: &Kit, s: &Surface, r: Rect, shape: Rect, round: f32, t: &Toast, on: f32) -> Result<()> {
         let c = t.color.unwrap_or(MINT);
-        let arabic = rtl(if t.body.is_empty() { &t.title } else { &t.body });
+        let white = |a: f32| white(a * on);
+        let icon = if t.arabic() { r.x + r.w - 44.0 } else { r.x + 44.0 };
+        s.fill(shape, round, Rgba(8.0, 10.0, 18.0, 0.14 * on))?;
+        s.radial(shape, round, (icon, r.y + 46.0), (190.0, 120.0), &[(0.0, c.alpha(0.34)), (1.0, c.alpha(0.0))], on)?;
+        s.linear(shape, round, r, 180.0, &[(0.0, white(0.08)), (0.45, white(0.0)), (0.75, white(0.0)), (1.0, white(0.08))])?;
+        // the light goes round the rim: bright in two corners, almost gone between them
+        let (from, to) = ((r.x, r.y + r.h), (r.x + r.w, r.y));
+        // (in thin steps, so it fades inwards without a line of its own)
+        for w in [7.0, 5.5, 4.0, 2.5] {
+            s.rim_line(kit, shape, round, w, from, to, &[(0.0, white(0.05)), (0.3, white(0.0)), (0.7, white(0.0)), (1.0, white(0.04))])?;
+        }
+        s.rim_line(kit, shape, round, 1.4, from, to, &[(0.0, white(0.85)), (0.28, white(0.18)), (0.72, white(0.18)), (1.0, white(0.7))])
+    }
+
+    /// Another app's notification: its icon in a frame, who and what, and a button. An Arabic one is laid
+    /// out from the right.
+    fn notification(&self, kit: &Kit, s: &Surface, r: Rect, t: &Toast, ring: f32) -> Result<()> {
+        let c = t.color.unwrap_or(MINT);
+        let arabic = t.arabic();
         // a box `w` wide that starts `x` from the side the reading starts at
         let place = |x: f32, w: f32| if arabic { r.x + r.w - x - w } else { r.x + x };
-        let b = s.snap_rect(r);
-        let shape = pose.body(b);
-        let plain = theme::now().is_none();
-        if plain {
-            // a shade for the words, the app's light behind its icon, and the shine of thick glass
-            s.fill(shape, round, Rgba(8.0, 10.0, 18.0, 0.28))?;
-            s.radial(shape, round, (place(44.0, 0.0), r.y + 46.0), (190.0, 120.0), &[(0.0, c.alpha(0.34)), (1.0, c.alpha(0.0))], 1.0)?;
-            s.linear(shape, round, r, 180.0, &[(0.0, white(0.08)), (0.45, white(0.0)), (0.75, white(0.0)), (1.0, white(0.08))])?;
-            // the light goes round the rim: bright in two corners, almost gone between them
-            let (x0, x1, y0, y1) = (r.x, r.x + r.w, r.y, r.y + r.h);
-            s.rim_line(kit, shape, round, 5.0, (x0, y1), (x1, y0), &[(0.0, white(0.16)), (0.3, white(0.02)), (0.7, white(0.02)), (1.0, white(0.12))])?;
-            s.rim_line(kit, shape, round, 1.4, (x0, y1), (x1, y0), &[(0.0, white(0.85)), (0.28, white(0.18)), (0.72, white(0.18)), (1.0, white(0.7))])?;
-        }
         // the frame and the icon in it
         let frame = s.snap_rect(Rect::new(place(13.0, 62.0), r.y + 15.0, 62.0, 62.0));
         s.fill(frame, 18.0, white(0.10))?;
@@ -3464,8 +3475,9 @@ impl Scene {
         let pill = s.snap_rect(Rect::new(place(r.w - NOTE_END - w, w), r.y + 30.0, w, 32.0));
         s.fill(pill, 16.0, white(0.92))?;
         s.text(kit, &t.value, PILL, pill.x + 16.0, pill.y + (32.0 - kit.line(PILL)) / 2.0, 0.0, 1000.0, false, INK)?;
-        let room = r.w - t.around(kit);
-        if room <= 20.0 {
+        // laid out for the size it grows to: its lines stay as they are on the way
+        let (now, room) = (r.w - t.around(kit), t.size.0 - t.around(kit));
+        if now <= 20.0 {
             return Ok(());
         }
         let x = place(NOTE_X, room);
@@ -3476,8 +3488,10 @@ impl Scene {
         let y = r.y + (92.0 - name - n.min(2.0) * NOTE_LINE) / 2.0;
         // the name starts where its words do, whichever way it is written
         let w = kit.measure(&t.title, NOTE_NAME).min(room);
-        s.text(kit, &t.title, NOTE_NAME, if arabic { x + room - w } else { x }, y, 0.0, w + 0.5, false, WHITE)?;
-        s.text(kit, body, NOTE_TEXT, x, y + name, NOTE_LINE, room, true, if plain { white(0.88) } else { WHITE })
+        s.push_box(Rect::new(place(NOTE_X, now), r.y, now, r.h));
+        let done = s.text(kit, &t.title, NOTE_NAME, if arabic { x + room - w } else { x }, y, 0.0, w + 0.5, false, WHITE).and_then(|_| s.text(kit, body, NOTE_TEXT, x, y + name, NOTE_LINE, room, true, if theme::now().is_none() { white(0.88) } else { WHITE }));
+        s.pop_box();
+        done
     }
 
     /// The next song's banner.
