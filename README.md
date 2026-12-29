@@ -22,11 +22,21 @@ small: about 30 MB of memory and close to no processor time while it is closed.
 
 | | |
 |---|---|
-| <img src="docs/matches.png" alt="A live match"><br>**Live matches.** The score, the minute and an alert at every goal. Follow one team and any of 13 leagues, the Egyptian one among them. | <img src="docs/table.png" alt="The standings of a league"><br>**Standings.** The whole table of each league you follow, with your team marked. |
+| <img src="docs/matches.png" alt="A live match"><br>**Live matches.** The score, the minute and an alert at every goal. Follow one team and the leagues you like. | <img src="docs/table.png" alt="The standings of a league"><br>**Standings.** The whole table of each league you follow, 13 to choose from and the Egyptian one among them, with your team marked. |
 | <img src="docs/events.png" alt="The goals, cards and changes of a match"><br>**What happened.** Open a match for its goals, cards and changes by the minute. | <img src="docs/lineups.png" alt="The two elevens"><br>**Lineups.** Who plays, their numbers and the formation. |
 | <img src="docs/clipboard.png" alt="The Clipboard tab"><br>**Clipboard.** The last things you copied, one click from being copied again. | <img src="docs/prayer.png" alt="The day's prayer times"><br>**Prayer times.** The day's times, an alert before and at the adhan, and dhikr, du'a and Qur'an verses. |
 | <img src="docs/timer.png" alt="A focus session"><br>**Timer.** Timers, focus sessions and countdowns to your own days. | <img src="docs/sound.png" alt="The volume of each app"><br>**Sound.** The volume of every app, the speaker and the microphone in use, and a mute key. |
 | <img src="docs/system.png" alt="The computer's numbers"><br>**System.** Internet speed, battery, processor, graphics card, memory and brightness. | <img src="docs/notes.png" alt="Quick notes"><br>**Notes.** A quick note from anywhere with Ctrl + Alt + N. |
+| <img src="docs/alerts.png" alt="The notifications that came"><br>**Alerts.** The notifications that came, in one tab, and how many are new on the closed notch. New in 2.3.0. | |
+
+The pin beside the gear keeps the notch open until you press it again.
+
+### Themes that move with the song
+
+<img src="docs/themes.png" alt="Six themes: Electric, Liquid chrome, Black hole, Neon city, Flares and Melting balls">
+
+Six themes that move with what you play, beside the clear glass and the quiet ones. New in 2.3.0. They use a little
+more of the processor while the notch is open.
 
 ### Between your phone and your PC
 
@@ -51,11 +61,12 @@ notch shows the time and a stop button, and is not in the video itself.
 
 ### And on the closed notch
 
-<img src="docs/song.png" width="560" alt="The closed notch while a song plays">
+<img src="docs/song.png" width="560" alt="The closed notch while a song plays, with three new notifications">
 
 **The closed notch has looks** to choose from in Settings, beside the classic one: eyes that look toward your mouse and
 sleep when you are away, plain black, a ring for the battery, the next prayer or the timer, a cat, a line that moves
-with the song, your team's match of the day, smoked glass, and the song's colour. New in 2.2.0.
+with the song, your team's match of the day, smoked glass, and the song's colour. Whichever you choose, a song and new
+notifications still show on it.
 
 <img src="docs/looks.png" width="560" alt="The looks of the closed notch">
 
@@ -88,7 +99,7 @@ with the song, your team's match of the day, smoked glass, and the song's colour
 
 | Keys | |
 |---|---|
-| Ctrl + Alt + I | open and close it |
+| Ctrl + Alt + I | open it and keep it open, or close it |
 | Ctrl + Alt + N | write a note |
 | Ctrl + Alt + K | mute the microphone |
 | Ctrl + Alt + R | record the screen |
@@ -97,7 +108,7 @@ with the song, your team's match of the day, smoked glass, and the song's colour
 
 Eight tabs along the top. New in 2.2.3.
 
-<img src="docs/settings.png" alt="The Appearance and Alerts tabs of Settings">
+<img src="docs/settings.png" alt="The closed looks and the themes in Settings">
 
 ## Install
 
