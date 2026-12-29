@@ -849,6 +849,11 @@ fn wrap(kit: &Kit, t: &str, f: Font, width: f32) -> Vec<String> {
 }
 
 impl Places {
+    /// How far a line of the song's words pushes the buttons down, and the title up.
+    pub fn lower(kit: &Kit, f: &Facts) -> f32 {
+        if f.lyric.is_some() { (8.0 + kit.line(LYRIC)) / 2.0 } else { 0.0 }
+    }
+
     pub fn new(kit: &Kit, r: Rect, f: &Facts, looks: &[TabLook; TABS]) -> Places {
         let (left, right) = (r.x + 16.0, r.x + r.w - 16.0);
         // the tabs: icons, the open one with its name
@@ -879,7 +884,7 @@ impl Places {
         let art = Rect::new(left, mid - 66.0, 132.0, 132.0);
         let bx = left + 132.0 + 16.0;
         let bw = right - bx;
-        let lyric = if f.lyric.is_some() { 8.0 + kit.line(LYRIC) } else { 0.0 };
+        let lyric = 2.0 * Self::lower(kit, f);
         let top = mid - (116.875 + lyric) / 2.0;
         let head_mid = top + 38.875 / 2.0;
         let pip = (f.browser && !crate::startup::store()).then(|| Rect::new(right - 30.0, head_mid - 15.0, 30.0, 30.0));

@@ -6,7 +6,7 @@ use std::f32::consts::{PI, TAU};
 
 type C = [f32; 3];
 
-/// The open island's box and corners, CSS px, and the play button the effects come from.
+/// The open island's box and corners, CSS px, and the play button the effects come from (`Now::heart`).
 const W: f32 = 500.0;
 const H: f32 = 260.0;
 const ROUND: f32 = 34.0;
@@ -47,6 +47,19 @@ pub struct Now {
     pub media: bool,
     /// the island is open, not the card or the peek: its edge is lit
     pub open: bool,
+    /// how far a line of the song's words pushes the buttons down, CSS px: the words above them reach
+    /// as far up
+    pub lower: f32,
+}
+impl Now {
+    /// The middle of the play button.
+    fn heart(&self) -> (f32, f32) {
+        (HEART.0, HEART.1 + self.lower)
+    }
+    /// How far from the middle of the song's words, at 1 their edge.
+    fn off_words(&self, x: f32, y: f32) -> f32 {
+        long((x - 290.0) / 230.0, (y - 116.0) / (62.0 + self.lower))
+    }
 }
 
 /// From the speakers' peak to a beat: what is louder than the moment before it is a hit.
@@ -228,8 +241,11 @@ impl Fx {
         if self.drawn == Some(n) {
             return false;
         }
-        if self.drawn.is_none_or(|d| d.media != n.media) {
-            self.quiet(n.media);
+        if self.drawn.is_none_or(|d| (d.media, d.lower) != (n.media, n.lower)) {
+            self.quiet(n);
+        }
+        if self.drawn.is_some_and(|d| d.lower != n.lower) {
+            self.swirl.clear();
         }
         self.drawn = Some(n);
         match self.kind {
@@ -256,9 +272,9 @@ impl Fx {
     // ---- what the effects share ----
 
     /// Darker where the words are.
-    fn quiet(&mut self, media: bool) {
+    fn quiet(&mut self, n: Now) {
         self.calm.clear();
-        if !media {
+        if !n.media {
             return;
         }
         let most = match self.kind {
@@ -270,13 +286,11 @@ impl Fx {
             Kind::Balls => 0.62,
         };
         let at = |v: f32, most: usize| ((v * self.k).max(0.0) as usize).min(most);
-        let (x0, x1, y0, y1) = (at(290.0 - 266.0, self.w), at(290.0 + 266.0, self.w), at(116.0 - 72.0, self.h), at(116.0 + 72.0, self.h));
+        let (x0, x1, y0, y1) = (at(290.0 - 266.0, self.w), at(290.0 + 266.0, self.w), at(116.0 - 72.0 - n.lower * 1.16, self.h), at(116.0 + 72.0 + n.lower * 1.16, self.h));
         self.calm_at = [x0, x1, y0, y1];
         for y in y0..y1 {
-            let dy = (y as f32 / self.k - 116.0) / 62.0;
             for x in x0..x1 {
-                let dx = (x as f32 / self.k - 290.0) / 230.0;
-                let c = (255.0 * (1.0 - most * smooth(1.15, 0.1, long(dx, dy)))) as u8;
+                let c = (255.0 * (1.0 - most * smooth(1.15, 0.1, n.off_words(x as f32 / self.k, y as f32 / self.k)))) as u8;
                 self.calm.extend([c, c, c, 255]);
             }
         }
@@ -497,7 +511,7 @@ impl Fx {
     // ---- 1: lightning out of the play button ----
     fn electric(&mut self, n: Now) {
         let (t, hit) = (n.t, n.hit);
-        let (px, py) = HEART;
+        let (px, py) = n.heart();
         let near = 0.35 + hit;
         self.light(6, |nz, x, y| {
             let (qx, qy) = (x * 0.012, y * 0.012);
@@ -523,7 +537,7 @@ impl Fx {
         self.bolt(fork, (470.0 + 20.0 * h1(tick + 2.0), H - 2.0), 7.0, tick, 0.6 * on, pink);
         self.bolt(fork, (W, 168.0 + 30.0 * h1(tick + 5.0)), 8.0, tick, 0.5 * on, pink);
         self.bolt((262.0, H - 34.0), (160.0, H - 1.0), 9.0, tick, 0.6 * on, pink);
-        self.ring(n.age * 520.0, 7.0, (-n.age * 5.0).exp() * 1.4, ice);
+        self.ring(n.heart(), n.age * 520.0, 7.0, (-n.age * 5.0).exp() * 1.4, ice);
     }
     fn bolt(&mut self, a: (f32, f32), b: (f32, f32), id: f32, tick: f32, power: f32, c: C) {
         if power < 0.04 {
@@ -595,11 +609,10 @@ impl Fx {
         }
     }
     /// The wave that runs from the button as the island opens.
-    fn ring(&mut self, r: f32, wide: f32, power: f32, c: C) {
+    fn ring(&mut self, (px, py): (f32, f32), r: f32, wide: f32, power: f32, c: C) {
         if power < 0.02 || r > 480.0 {
             return;
         }
-        let (px, py) = HEART;
         for y in 0..self.h {
             let dy = y as f32 / self.k - py;
             for x in 0..self.w {
@@ -615,7 +628,7 @@ impl Fx {
     // ---- 2: melted metal with a film of oil ----
     fn chrome(&mut self, n: Now) {
         let t = n.t;
-        let (px, py) = HEART;
+        let (px, py) = n.heart();
         // its height, in wide cells: it has no sharp edge
         const S: usize = 4;
         let s = S as f32 / self.k;
@@ -731,7 +744,7 @@ impl Fx {
     // ---- 3: a black hole, and the play button is its middle ----
     fn hole(&mut self, n: Now) {
         let (t, hit) = (n.t, n.hit);
-        let (px, py) = HEART;
+        let (px, py) = n.heart();
         const S: usize = 2;
         let s = S as f32 / self.k;
         let (gw, gh) = (self.w / S + 2, self.h / S + 2);
@@ -822,7 +835,7 @@ impl Fx {
             self.spark(x, y, 1.1 + 0.9 * h1(f + 13.0), c.map(|c| c * k));
         }
         self.calmed();
-        self.ring(n.age * 380.0, 10.0, (-n.age * 2.4).exp() * 0.9, [1.3, 0.75, 0.45]);
+        self.ring(n.heart(), n.age * 380.0, 10.0, (-n.age * 2.4).exp() * 0.9, [1.3, 0.75, 0.45]);
     }
 
     // ---- 4: a city at night, the song in its windows ----
@@ -1023,7 +1036,7 @@ impl Fx {
             let (hw, hh) = (2.4 * k, (0.4 + 3.6 * over.abs()) * k);
             let (cx, cy) = (x * k, y * k);
             // it passes behind the words
-            let d = ((x - 290.0) / 230.0).hypot((y - 116.0) / 62.0);
+            let d = n.off_words(x, y);
             let a = if n.media { 1.0 - 0.8 * smooth(1.1, 0.5, d) } else { 1.0 };
             let reach = hw + hh;
             for iy in (cy - reach).max(0.0) as usize..((cy + reach).max(0.0) as usize + 1).min(self.h) {
@@ -1204,7 +1217,7 @@ impl Fx {
         self.develop(1.05);
         self.stretch(S);
         self.calmed();
-        self.ring(n.age * 430.0, 8.0, (-n.age * 2.4).exp() * 0.6, [0.9, 0.35, 1.0]);
+        self.ring(n.heart(), n.age * 430.0, 8.0, (-n.age * 2.4).exp() * 0.6, [0.9, 0.35, 1.0]);
     }
 }
 
@@ -1304,7 +1317,7 @@ mod tests {
     fn a_moment_is_drawn_once_and_time_moves_it() {
         for kind in ALL {
             let mut fx = Fx::new(kind, 1.25, TOP);
-            let n = Now { t: 3.0, hit: 0.5, loud: 0.5, age: 5.0, media: true, open: true };
+            let n = Now { t: 3.0, hit: 0.5, loud: 0.5, age: 5.0, media: true, open: true, lower: 0.0 };
             fx.draw(n);
             assert_eq!((fx.w, fx.h, fx.px.len()), (625, 325, 625 * 325 * 4), "{kind:?}");
             assert!(fx.px.chunks_exact(4).all(|p| p[3] == 255), "{kind:?} is opaque");
@@ -1322,7 +1335,7 @@ mod tests {
             for (k, body) in [(1.0, TOP), (1.25, [0.0, 0.0, 500.0, 260.0]), (1.5, [-60.0, 0.0, 560.0, 260.0]), (2.0, [0.0, 0.0, 560.0, 260.0])] {
                 let mut fx = Fx::new(kind, k, body);
                 for t in [0.0, 1799.97, 86400.0] {
-                    fx.draw(Now { t, hit: 1.0, loud: 1.0, age: 0.2, media: t > 0.0, open: true });
+                    fx.draw(Now { t, hit: 1.0, loud: 1.0, age: 0.2, media: t > 0.0, open: true, lower: 12.6 });
                 }
             }
         }
@@ -1334,7 +1347,7 @@ mod tests {
         for kind in ALL {
             let mut fx = Fx::new(kind, 1.25, TOP);
             for i in 0..12 {
-                fx.draw(Now { t: i as f32 * 1.7, hit: (i % 3) as f32 / 2.0, loud: 0.7, age: 9.0, media: true, open: true });
+                fx.draw(Now { t: i as f32 * 1.7, hit: (i % 3) as f32 / 2.0, loud: 0.7, age: 9.0, media: true, open: true, lower: 0.0 });
                 let (mut sum, mut n) = (0.0, 0.0);
                 for y in (92.0 * 1.25) as usize..(128.0 * 1.25) as usize {
                     for x in (164.0 * 1.25) as usize..(300.0 * 1.25) as usize {

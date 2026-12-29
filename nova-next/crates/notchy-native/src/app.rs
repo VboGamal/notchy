@@ -3228,7 +3228,7 @@ impl App {
                 Some(made) if made.is_finished() => self.scene.fx = made.join().ok().filter(fits),
                 Some(made) => self.fx_first = Some(made),
                 None => {
-                    let (pose, n) = (self.spot().pose, fx::Now { t: self.fx.t, media: self.facts.tab == 0 && self.song.has, open: true, ..Default::default() });
+                    let (pose, n) = (self.spot().pose, fx::Now { t: self.fx.t, media: self.facts.tab == 0 && self.song.has, open: true, lower: Places::lower(&self.kit, &self.facts), ..Default::default() });
                     self.fx_first = std::thread::Builder::new().spawn(move || Scene::first(kind, k, pose, n)).ok();
                 }
             }
@@ -3238,7 +3238,7 @@ impl App {
             }
         }
         let open = self.mode == Mode::Open || self.mode < Mode::Peek;
-        let n = fx::Now { t: self.fx.t, hit: self.fx.beat.hit, loud: self.fx.beat.loud, age: self.fx.age, media: open && self.facts.tab == 0 && self.song.has, open };
+        let n = fx::Now { t: self.fx.t, hit: self.fx.beat.hit, loud: self.fx.beat.loud, age: self.fx.age, media: open && self.facts.tab == 0 && self.song.has, open, lower: Places::lower(&self.kit, &self.facts) };
         self.scene.stage(kind, self.place.k, self.spot().pose, n)
     }
     /// It moves: the island is open, and a song plays or it has just opened.
