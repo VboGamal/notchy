@@ -99,6 +99,29 @@ pub fn saturate(p: &mut [f32], s: f32) {
 pub const GLASS_W: usize = 640;
 pub const GLASS_H: usize = 360;
 
+/// A row of `row` (4 channels a pixel) at `at`: which pixels, and how much of the second.
+fn across(row: impl Fn(usize) -> f32, at: &[(usize, usize, f32)], to: &mut [f32]) {
+    for (t, &(l, r, a)) in to.as_chunks_mut::<4>().0.iter_mut().zip(at) {
+        *t = std::array::from_fn(|c| row(l * 4 + c) * (1.0 - a) + row(r * 4 + c) * a);
+    }
+}
+/// A picture of `line(y, x)` stretched by bilinear steps; `put` gets each row. Two rows next to each other are kept.
+fn stretch(line: impl Fn(usize, usize) -> f32, xs: &[(usize, usize, f32)], ys: impl Iterator<Item = (usize, usize, f32)>, mut put: impl FnMut(usize, &[f32], &[f32], f32)) {
+    let mut kept = [(usize::MAX, vec![0f32; xs.len() * 4]), (usize::MAX, vec![0f32; xs.len() * 4])];
+    for (i, (t, b, a)) in ys.enumerate() {
+        if kept[1].0 == t {
+            kept.swap(0, 1);
+        }
+        for (k, y) in kept.iter_mut().zip([t, b]) {
+            if k.0 != y {
+                across(|x| line(y, x), xs, &mut k.1);
+                k.0 = y;
+            }
+        }
+        put(i, &kept[0].1, &kept[1].1, a);
+    }
+}
+
 /// The glass behind the open island: the small screen picture (BGRA) stretched to the window, then
 /// over it the same, 24 px larger each way, with blur(22px) saturate(180%) brightness(.92).
 pub fn glass(small: &[u8], sw: usize, sh: usize) -> Vec<u8> {
@@ -107,49 +130,46 @@ pub fn glass(small: &[u8], sw: usize, sh: usize) -> Vec<u8> {
     // a third of the size is plenty under a 22 px blur, and nine times less work
     const D: usize = 2;
     let (lw, lh) = (w / D, h / D);
-    let sample = |fx: f32, fy: f32| -> [f32; 3] {
-        let (x, y) = (fx.clamp(0.0, sw as f32 - 1.0), fy.clamp(0.0, sh as f32 - 1.0));
-        let (x0, y0) = (x as usize, y as usize);
-        let (x1, y1) = ((x0 + 1).min(sw - 1), (y0 + 1).min(sh - 1));
-        let (ax, ay) = (x - x0 as f32, y - y0 as f32);
-        std::array::from_fn(|c| {
-            let p = |x: usize, y: usize| small[(y * sw + x) * 4 + c] as f32;
-            (p(x0, y0) * (1.0 - ax) + p(x1, y0) * ax) * (1.0 - ay) + (p(x0, y1) * (1.0 - ax) + p(x1, y1) * ax) * ay
-        })
-    };
-    let mut big = vec![0f32; lw * lh * 4];
-    for y in 0..lh {
-        for x in 0..lw {
-            let c = sample((x as f32 + 0.5) / lw as f32 * sw as f32 - 0.5, (y as f32 + 0.5) / lh as f32 * sh as f32 - 0.5);
-            big[(y * lw + x) * 4..][..4].copy_from_slice(&[c[0], c[1], c[2], 255.0]);
+    // `n` steps over `of` pixels, the ends held
+    let fit = |n: usize, of: usize| (0..n).map(move |i| {
+        let f = ((i as f32 + 0.5) / n as f32 * of as f32 - 0.5).clamp(0.0, of as f32 - 1.0);
+        (f as usize, (f as usize + 1).min(of - 1), f - f as usize as f32)
+    });
+    let from_small = |y: usize, x: usize| small[y * sw * 4 + x] as f32;
+    let mut big = vec![255f32; lw * lh * 4];
+    stretch(from_small, &fit(lw, sw).collect::<Vec<_>>(), fit(lh, sh), |y, t, b, a| {
+        for (o, (t, b)) in big[y * lw * 4..][..lw * 4].as_chunks_mut::<4>().0.iter_mut().zip(t.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0)) {
+            (0..3).for_each(|c| o[c] = t[c] * (1.0 - a) + b[c] * a);
         }
-    }
+    });
     blur::<4>(&mut big, lw, lh, 22.0 / D as f32);
     for p in big.chunks_exact_mut(4) {
         saturate(p, 1.8);
         p[..3].iter_mut().for_each(|v| *v *= 0.92);
     }
+    // the blurred one at the window's size, over the sharp one where its edge lets that through
+    let inner = |n: usize, of: usize| (0..n).map(move |i| {
+        let f = ((i + M) as f32 + 0.5) / D as f32 - 0.5;
+        ((f as usize).min(of - 1), (f as usize + 1).min(of - 1), f.fract())
+    });
+    let (sharp_x, sharp_y): (Vec<_>, Vec<_>) = (fit(GLASS_W, sw).collect(), fit(GLASS_H, sh).collect());
     let mut out = vec![255u8; GLASS_W * GLASS_H * 4];
-    for y in 0..GLASS_H {
-        let ly = ((y + M) as f32 + 0.5) / D as f32 - 0.5;
-        let (y0, ay) = (ly as usize, ly.fract());
-        for x in 0..GLASS_W {
-            let lx = ((x + M) as f32 + 0.5) / D as f32 - 0.5;
-            let (x0, ax) = (lx as usize, lx.fract());
-            let p = |c: usize| {
-                let q = |x: usize, y: usize| big[(y.min(lh - 1) * lw + x.min(lw - 1)) * 4 + c];
-                (q(x0, y0) * (1.0 - ax) + q(x0 + 1, y0) * ax) * (1.0 - ay) + (q(x0, y0 + 1) * (1.0 - ax) + q(x0 + 1, y0 + 1) * ax) * ay
-            };
-            let a = p(3) / 255.0;
-            let under = if a < 0.999 { sample((x as f32 + 0.5) / GLASS_W as f32 * sw as f32 - 0.5, (y as f32 + 0.5) / GLASS_H as f32 * sh as f32 - 0.5) } else { [0.0; 3] };
-            for c in 0..3 {
-                out[(y * GLASS_W + x) * 4 + c] = (p(c) + under[c] * (1.0 - a)).round().clamp(0.0, 255.0) as u8;
+    stretch(|y, x| big[y * lw * 4 + x], &inner(GLASS_W, lw).collect::<Vec<_>>(), inner(GLASS_H, lh), |y, t, b, a| {
+        for (x, (o, (t, b))) in out[y * GLASS_W * 4..][..GLASS_W * 4].as_chunks_mut::<4>().0.iter_mut().zip(t.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0)).enumerate() {
+            let mut p: [f32; 4] = std::array::from_fn(|c| t[c] * (1.0 - a) + b[c] * a);
+            let part = p[3] / 255.0;
+            if part < 0.999 {
+                let ((l, r, ax), (up, low, ay)) = (sharp_x[x], sharp_y[y]);
+                for c in 0..3 {
+                    let line = |y| from_small(y, l * 4 + c) * (1.0 - ax) + from_small(y, r * 4 + c) * ax;
+                    p[c] += (line(up) * (1.0 - ay) + line(low) * ay) * (1.0 - part);
+                }
             }
+            *o = [(p[0] + 0.5) as u8, (p[1] + 0.5) as u8, (p[2] + 0.5) as u8, 255];
         }
-    }
+    });
     out
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

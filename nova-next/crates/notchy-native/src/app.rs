@@ -3,7 +3,7 @@
 //! Nothing runs between events: still, the thread sleeps until the next look at the cursor.
 use std::{
     path::{Path, PathBuf},
-    sync::{atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, mpsc::{channel, Receiver, Sender}},
+    sync::{atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, mpsc::{channel, Receiver, RecvTimeoutError, Sender}},
     time::{Duration, Instant},
 };
 
@@ -45,6 +45,8 @@ const SWELL: (f32, f32) = (8.0, 3.0);
 /// How long the island is on its way open or closed.
 const MOVE_MS: u64 = 500;
 const GLASS_EVERY: Duration = Duration::from_millis(700);
+/// How often the open island looks whether the screen behind it changed.
+const GLASS_LOOK: Duration = Duration::from_millis(100);
 const TAB_BAND: f32 = 56.0;
 const WAVE_STEP: Duration = Duration::from_millis(16);
 /// Untouched this long, the eyes and the cat sleep (ms).
@@ -77,7 +79,33 @@ enum Event {
     Glass(Option<Vec<u8>>),
 }
 
+/// The strip under the open island: a change there gives the glass a new picture at once. What never
+/// rests (a film) uses up its turns, and is followed at GLASS_EVERY like before.
+#[derive(Default)]
+struct Behind {
+    strip: Option<Vec<u8>>,
+    still: u8,
+    used: u8,
+}
+impl Behind {
+    fn changed(&mut self, strip: Option<Vec<u8>>) -> bool {
+        let was = std::mem::replace(&mut self.strip, strip);
+        if was.is_none() || was == self.strip {
+            self.still = self.still.saturating_add(1);
+            if self.still >= 5 {
+                self.used = 0;
+            }
+            return false;
+        }
+        self.still = 0;
+        self.used = self.used.saturating_add(1);
+        self.used <= 12
+    }
+}
+
 struct Shot {
+    /// it is open, or about to be
+    seen: bool,
     r: RECT,
     origin: (i32, i32),
     k: f64,
@@ -865,7 +893,28 @@ pub fn run(trial: Trial) -> Result<()> {
         let t = tx.clone();
         std::thread::Builder::new().name("glass".into()).spawn(move || {
             let mut last: Vec<u8> = Vec::new();
-            for s in shots {
+            let mut behind = Behind::default();
+            // the last one asked for, and how many looks at the strip since
+            let mut open: Option<(Shot, u32)> = None;
+            loop {
+                let next = if open.is_some() { shots.recv_timeout(GLASS_LOOK) } else { shots.recv().map_err(|_| RecvTimeoutError::Disconnected) };
+                match (next, &mut open) {
+                    (Ok(s), _) => open = Some((s, 0)),
+                    (Err(RecvTimeoutError::Disconnected), _) => return,
+                    // not asked for again: it closed
+                    (_, Some((s, n))) if !s.seen || *n > 10 => {
+                        open = None;
+                        continue;
+                    }
+                    (_, Some((s, n))) => {
+                        *n += 1;
+                        if !behind.changed(grab::strip(s.r)) {
+                            continue;
+                        }
+                    }
+                    _ => continue,
+                }
+                let Some((s, _)) = &open else { continue };
                 let new = grab::behind(HWND(window as *mut _), s.r, s.origin, s.k, s.size.0, s.size.1);
                 let made = new.filter(|px| {
                     let key: Vec<u8> = px.iter().step_by(997).copied().collect();
@@ -2345,6 +2394,10 @@ impl App {
         } else if !self.leave {
             let arrived = self.inside.is_none();
             let since = *self.inside.get_or_insert(now);
+            // what it saw at the last visit may be gone
+            if arrived {
+                self.glass_at = None;
+            }
             // a click (or a drag) on the tab under the line: the mouse is there for that
             if line && !self.active && pressed(arrived) {
                 (self.inside, self.leave) = (None, true);
@@ -3323,7 +3376,7 @@ impl App {
         let k = (wide / 3.0).round() / wide;
         let (w, h) = p.size();
         let r = RECT { left: p.x(), top: p.y(), right: p.x() + w, bottom: p.y() + h };
-        self.glass_asked = self.glass.send(Shot { r, origin: (p.left, p.top), k: k / p.k as f64, size: ((WIN_W as f64 * k).round() as i32, (WIN_H as f64 * k).round() as i32) }).is_ok();
+        self.glass_asked = self.glass.send(Shot { seen: self.mode >= Mode::Peek || self.inside.is_some(), r, origin: (p.left, p.top), k: k / p.k as f64, size: ((WIN_W as f64 * k).round() as i32, (WIN_H as f64 * k).round() as i32) }).is_ok();
         self.glass_at = Some(now);
     }
 
@@ -3479,7 +3532,7 @@ impl App {
         if self.fade > 0 {
             let last = self.fade == 1;
             for (a, b) in self.front_glass.iter_mut().zip(&self.next_glass) {
-                *a = if last { *b } else { (*a as f32 + (*b as f32 - *a as f32) * 0.5).round() as u8 };
+                *a = if last { *b } else { ((*a as u16 + *b as u16 + 1) / 2) as u8 };
             }
             self.fade -= 1;
             if last {
@@ -3898,6 +3951,18 @@ mod tests {
             }
         }
         assert!(far.is_empty(), "{}", far.join("\n"));
+    }
+
+    #[test]
+    fn the_glass_follows_a_change_but_not_a_film() {
+        let mut b = Behind::default();
+        let mut see = |v: u8| b.changed(Some(vec![v]));
+        assert!(!see(1) && !see(1) && see(2) && !see(2));
+        // a film: a dozen looks, then only as often as before
+        assert_eq!((3..53).filter(|v| see(*v)).count(), 11);
+        // it stops: followed again
+        assert_eq!((0..5).filter(|_| see(52)).count(), 0);
+        assert!(see(1));
     }
 
     #[test]

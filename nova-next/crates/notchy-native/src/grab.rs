@@ -28,6 +28,31 @@ pub fn behind(hwnd: HWND, r: RECT, origin: (i32, i32), k: f64, cw: i32, ch: i32)
     }
 }
 
+/// A strip just under the island's window, where nothing of its own is drawn: whether it changed tells
+/// that the screen did, for a fraction of what a picture for the glass takes.
+pub fn strip(r: RECT) -> Option<Vec<u8>> {
+    copy(r.left, r.bottom + 1, r.right - r.left, 4)
+}
+
+/// A part of the screen, BGRA.
+fn copy(x: i32, y: i32, w: i32, h: i32) -> Option<Vec<u8>> {
+    let mut px = vec![0u8; (w * h * 4) as usize];
+    unsafe {
+        let screen = GetDC(None);
+        let mem = CreateCompatibleDC(Some(screen));
+        let bmp = CreateCompatibleBitmap(screen, w, h);
+        let old = SelectObject(mem, bmp.into());
+        let ok = BitBlt(mem, 0, 0, w, h, Some(screen), x, y, SRCCOPY).is_ok();
+        let mut info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        let rows = GetDIBits(mem, bmp, 0, h as u32, Some(px.as_mut_ptr() as *mut _), &mut info, DIB_RGB_COLORS);
+        SelectObject(mem, old);
+        let _ = DeleteObject(bmp.into());
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+        (ok && rows != 0).then_some(px)
+    }
+}
+
 fn grab(r: RECT, origin: (i32, i32), k: f64, cw: i32, ch: i32) -> Option<Vec<u8>> {
     // the first small pixel on the display's own grid
     let gx = ((r.left - origin.0) as f64 * k).round() as i32;
@@ -37,23 +62,7 @@ fn grab(r: RECT, origin: (i32, i32), k: f64, cw: i32, ch: i32) -> Option<Vec<u8>
     let sy0 = origin.1 + (gy as f64 * inv).floor() as i32;
     let sw = ((cw as f64 + 1.0) * inv).ceil() as i32 + 2;
     let sh = ((ch as f64 + 1.0) * inv).ceil() as i32 + 2;
-    let mut src = vec![0u8; (sw * sh * 4) as usize];
-    unsafe {
-        let screen = GetDC(None);
-        let mem = CreateCompatibleDC(Some(screen));
-        let bmp = CreateCompatibleBitmap(screen, sw, sh);
-        let old = SelectObject(mem, bmp.into());
-        let ok = BitBlt(mem, 0, 0, sw, sh, Some(screen), sx0, sy0, SRCCOPY).is_ok();
-        let mut info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: sw, biHeight: -sh, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
-        let rows = GetDIBits(mem, bmp, 0, sh as u32, Some(src.as_mut_ptr() as *mut _), &mut info, DIB_RGB_COLORS);
-        SelectObject(mem, old);
-        let _ = DeleteObject(bmp.into());
-        let _ = DeleteDC(mem);
-        ReleaseDC(None, screen);
-        if !ok || rows == 0 {
-            return None;
-        }
-    }
+    let src = copy(sx0, sy0, sw, sh)?;
     // each small pixel is the display's at its own centre (bilinear)
     let px = |x: i32, y: i32, c: usize| src[((y.clamp(0, sh - 1) * sw + x.clamp(0, sw - 1)) * 4) as usize + c] as f64;
     let mut out = vec![255u8; (cw * ch * 4) as usize];
