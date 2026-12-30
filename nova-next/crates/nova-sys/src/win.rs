@@ -231,6 +231,27 @@ pub fn battery() -> (i64, bool) {
 pub fn recorder_running() -> bool {
     // my version: NVIDIA's helper is left out, it runs all the time with the overlay and kept the glass off
     const RECORDERS: &[&str] = &["obs64", "obs32", "obs", "streamlabs obs", "streamlabs desktop", "bdcam", "camrecorder"];
+    // the names cost thirty times what the numbers do: looked at only when a program started, or one was found
+    // shortcut: a recorder that gets the number of a program that ended since the last look waits for the next new one
+    thread_local!(static LAST: std::cell::RefCell<(Vec<u32>, bool)> = const { std::cell::RefCell::new((Vec::new(), true)) });
+    let now = pids();
+    let (was, found) = LAST.take();
+    let found = (found || now.is_empty() || now.iter().any(|p| !was.contains(p))) && recorder_named(RECORDERS);
+    LAST.set((now, found));
+    found
+}
+
+/// The numbers of the programs that run.
+fn pids() -> Vec<u32> {
+    let mut l = vec![0u32; 4096];
+    let mut bytes = 0;
+    let ok = unsafe { windows::Win32::System::ProcessStatus::EnumProcesses(l.as_mut_ptr(), (l.len() * 4) as u32, &mut bytes) };
+    l.truncate(if ok.is_ok() { bytes as usize / 4 } else { 0 });
+    l.shrink_to_fit();
+    l
+}
+
+fn recorder_named(names: &[&str]) -> bool {
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
         let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
@@ -240,7 +261,7 @@ pub fn recorder_running() -> bool {
             let len = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
             let name = String::from_utf16_lossy(&e.szExeFile[..len]).to_lowercase();
             let stem = name.strip_suffix(".exe").unwrap_or(&name);
-            if RECORDERS.contains(&stem) {
+            if names.contains(&stem) {
                 found = true;
                 break;
             }
