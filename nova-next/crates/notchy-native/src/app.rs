@@ -45,6 +45,17 @@ const HOVER_OUT: Duration = Duration::from_millis(160);
 const SWELL: (f32, f32) = (8.0, 3.0);
 /// Everything is this much bigger than the page's CSS pixels.
 const SCALE: f32 = 1.2;
+/// How much bigger a piece of the open island is under the mouse, whole.
+const GROWN: f32 = 0.96 / 0.88;
+/// The scale of the piece under the mouse, where the others are at `rest`.
+fn grown(rest: f32) -> f32 {
+    // shortcut: past 1.2 the island's window has no room left for it and its shadow; make WIN_W wider for more
+    (rest * GROWN).min(1.2).max(rest)
+}
+/// A value worked out by two ways that should meet is exactly there.
+fn near(v: f32, to: f32) -> f32 {
+    if (v - to).abs() < 0.0005 * to { to } else { v }
+}
 /// The island on the screen's side beside a browser: a thin handle.
 const EDGE: (f32, f32, f32) = (6.0, 110.0, 3.0);
 /// How long the island is on its way open or closed.
@@ -258,7 +269,7 @@ impl Fade {
             let [o, b, s] = &mut self.0;
             o.go(now, 1.0, 0.2, 0.04, EASE);
             b.go(now, 0.0, 0.22, 0.04, EASE);
-            s.go(now, 1.0, 0.42, 0.03, SPRING);
+            s.go(now, 1.0, 0.42, 0.03, GLIDE);
         } else {
             self.show(now, false);
         }
@@ -297,8 +308,10 @@ struct Moves {
     side: bool,
     /// a capsule at the screen's bottom, out of a browser's way
     low: bool,
-    /// the mouse is on the open island itself, between its pieces: it grows a little as they do
-    on: bool,
+    /// the open island's scale at rest
+    zoom: f32,
+    /// the mouse is on the open island itself, between its pieces: it is bigger, as they are
+    grow: Anim,
     /// the mouse is on the closed notch: it is a little bigger
     touched: bool,
     w: Anim,
@@ -339,7 +352,7 @@ struct Moves {
 impl Moves {
     fn new() -> Moves {
         let z = Anim::new(0.0);
-        Moves { side: false, low: false, on: false, touched: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, pull: z, ring: z, level: z, loads: [z; 4], news: z, dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
+        Moves { side: false, low: false, zoom: 1.0, grow: z, touched: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, pull: z, ring: z, level: z, loads: [z; 4], news: z, dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
     }
     /// Where everything goes for this mode (style.css's transitions). `own`: the alert's or the card's size.
     fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, own: (f32, f32, f32), (alert, clear): (bool, bool), (marks, dots): (u8, bool)) {
@@ -347,8 +360,7 @@ impl Moves {
         let touched = self.touched && mode <= Mode::Compact && !line;
         let size = match mode {
             // (the page keeps another size here, wider and lower: this one is what its tabs were made for)
-            Mode::Open if self.on => (OPEN.0 + 8.0, OPEN.1 + 8.0, OPEN.2),
-            Mode::Open => OPEN,
+            Mode::Open => (OPEN.0 * self.zoom, OPEN.1 * self.zoom, OPEN.2 * self.zoom),
             Mode::Card | Mode::Toast => own,
             Mode::Peek => PEEK,
             _ if line && self.side => EDGE,
@@ -366,15 +378,21 @@ impl Moves {
             if self.shadow.get(now) <= 0.0 { self.carded = Anim::new(to) } else { self.carded.go(now, to, 0.4, 0.0, OUT) }
         }
         // to its bigger closed size and back: quick, and no spring
-        let grows = mode == Mode::Open && self.shadow.to == 1.0 && self.w.to >= OPEN.0 && !self.w.moving(now);
+        let (was, opened) = (self.open.0[0].to == 1.0, mode == Mode::Open);
+        let shuts = was && !opened;
+        if was && opened && self.w.to != size.0 {
+            // another size from Settings: at once, as its words are
+            [self.w, self.h, self.r] = [size.0, size.1, size.2].map(Anim::new);
+        }
         let swells = !open && mode != Mode::Toast && (self.w.to - size.0).abs() == SWELL.0 && (self.h.to - size.1).abs() == SWELL.1;
-        let (dur, curve) = if grows { (0.35, SPRING) } else if swells { (0.16, OUT) } else if shrinking { (0.4, SOFT) } else { (0.5, SPRING) };
+        let (dur, curve) = if opened { (0.5, GLIDE) } else if shuts { (0.28, GLIDE) } else if swells { (0.16, OUT) } else if shrinking { (0.4, SOFT) } else { (0.5, SPRING) };
         let on = open as u8 as f32;
         self.w.go(now, size.0, dur, 0.0, curve);
         self.h.go(now, size.1, dur, 0.0, curve);
-        self.r.go(now, size.2, 0.5, 0.0, SPRING);
-        self.shadow.go(now, on, 0.4, 0.0, OUT);
-        self.tint.go(now, on, 0.4, 0.0, OUT);
+        if opened || shuts { self.r.go(now, size.2, dur, 0.0, curve) } else { self.r.go(now, size.2, 0.5, 0.0, SPRING) }
+        let dark = if shuts { 0.28 } else { 0.4 };
+        self.shadow.go(now, on, dark, 0.0, OUT);
+        self.tint.go(now, on, dark, 0.0, OUT);
         self.glow.go(now, ((matches!(mode, Mode::Open | Mode::Peek) && song) || mode == Mode::Card || (mode == Mode::Toast && alert)) as u8 as f32, 0.6, 0.0, OUT);
         self.info.show(now, mode == Mode::Idle && !line);
         self.compact.show(now, mode == Mode::Compact && !line);
@@ -405,7 +423,7 @@ impl Moves {
     }
     /// Anything but the buttons' light.
     fn travels(&self, now: Instant) -> bool {
-        [self.w, self.h, self.r, self.shadow, self.tint, self.glow, self.art, self.art_glow, self.pull, self.ring, self.level, self.dot, self.news, self.carded, self.view]
+        [self.w, self.h, self.r, self.grow, self.shadow, self.tint, self.glow, self.art, self.art_glow, self.pull, self.ring, self.level, self.dot, self.news, self.carded, self.view]
             .iter()
             .chain(self.tabs.iter().flatten())
             .chain(&self.thumb)
@@ -443,17 +461,19 @@ struct Place {
 const HALF: (f32, f32) = (139.0, 124.0);
 
 /// Where the island's own (0, 0) falls in its window, in device pixels, for its anchor there
-/// (renderer.js positionIsland): the island is always drawn in the middle of the window's top.
+/// (renderer.js positionIsland): the island is always drawn in the middle of the window's top. The anchor
+/// is in the surface's own px, whatever scale it draws at.
 pub fn spot_in_window(s: &Surface, fr: &Frame, x: f32, y: f32) -> (i32, i32) {
     let r = Frame { cx: WIN_W / 2.0, ..fr.clone() }.rect();
     let px = |v: f32| (v * s.k).round() as i32;
     let b = s.snap_rect(r);
+    let (wide, tall) = (s.w as f32 / s.k, s.h as f32 / s.k);
     match fr.pose {
-        Pose::Left => (-px(b.x), px((y - r.h / 2.0).clamp(4.0, (WIN_H - r.h - 4.0).max(4.0)).round())),
-        Pose::Right => (s.w - px(b.x + b.w), px((y - r.h / 2.0).clamp(4.0, (WIN_H - r.h - 4.0).max(4.0)).round())),
+        Pose::Left => (-px(b.x), px((y - r.h / 2.0).clamp(4.0, (tall - r.h - 4.0).max(4.0)))),
+        Pose::Right => (s.w - px(b.x + b.w), px((y - r.h / 2.0).clamp(4.0, (tall - r.h - 4.0).max(4.0)))),
         p => {
-            let left = (x - r.w / 2.0).clamp(4.0, WIN_W - r.w - 4.0);
-            (px(left - r.x), if p == Pose::Top { 0 } else { px(y.clamp(0.0, WIN_H - r.h - 6.0).round()) })
+            let left = (x - r.w / 2.0).clamp(4.0, (wide - r.w - 4.0).max(4.0));
+            (px(left - r.x), if p == Pose::Top { 0 } else { px(y.clamp(0.0, (tall - r.h - 6.0).max(0.0))) })
         }
     }
 }
@@ -1438,7 +1458,7 @@ impl App {
             let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
             let _ = unsafe { GetMonitorInfoW(MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST), &mut mi) };
             let r = mi.rcMonitor;
-            self.game = (front.0 as isize, game::in_front(front).and_then(|pid| game::Over::new(&self.kit, self.s.k, (r.left + (r.right - r.left) / 2, r.top), pid).ok()));
+            self.game = (front.0 as isize, game::in_front(front).and_then(|pid| game::Over::new(self.kit_at_rest(), self.place.k, (r.left + (r.right - r.left) / 2, r.top), pid).ok()));
         }
         if let Some(g) = &mut self.game.1 {
             let _ = g.tick(&self.kit);
@@ -1942,7 +1962,7 @@ impl App {
         if self.month.is_some() {
             return self.close_month();
         }
-        let ((x, y), k) = (form_month(Rect::new((WIN_W - OPEN.0) / 2.0, 0.0, OPEN.0, OPEN.1)), self.place.k);
+        let ((x, y), k) = (form_month(Rect::new((WIN_W - OPEN.0) / 2.0, 0.0, OPEN.0, OPEN.1)), self.s.k);
         if !self.trial.hidden {
             let mut p = POINT { x: (x * k) as i32, y: (y * k) as i32 };
             let _ = unsafe { ClientToScreen(self.hwnd, &mut p) };
@@ -2134,7 +2154,8 @@ impl App {
     /// The card's words and its height, at the display's scale.
     fn lay_card(&mut self, item: card::Item) -> Result<()> {
         let k = self.place.k;
-        let c = Card::new(&self.kit, item, k, (self.s.snap((WIN_W - card::WIDTH) / 2.0) + 22.0).mul_add(k, 0.0).fract())?;
+        let left = ((WIN_W - card::WIDTH) / 2.0 * k + 0.001).round() / k;
+        let c = Card::new(self.kit_at_rest(), item, k, ((left + 22.0) * k).fract())?;
         self.card_h = c.h;
         self.scene.set_card(Some(c));
         Ok(())
@@ -2396,9 +2417,34 @@ impl App {
         unsafe {
             let _ = GetCursorPos(&mut p);
         }
-        let p = self.mouse.unwrap_or(p);
-        let (at, p2) = (self.s.at.get(), self.spot());
-        ((p.x - p2.x() - at.0) as f32 / p2.k, (p.y - p2.y() - at.1) as f32 / p2.k)
+        let (p, own) = (self.mouse.unwrap_or(p), self.spot());
+        self.inward(p.x - own.x(), p.y - own.y())
+    }
+    /// A device pixel of the window in the island's own px, as its words are placed.
+    fn inward(&self, x: i32, y: i32) -> (f32, f32) {
+        let (at, unit) = (self.s.at.get(), self.unit(Instant::now()));
+        ((x as f32 - at.0 as f32 - WIN_W / 2.0 * self.s.k) / unit + WIN_W / 2.0, (y - at.1) as f32 / unit)
+    }
+
+    // ---- the open island's scale ----
+    /// How big the open island is beside the closed one's scale. All of it goes by this: its three
+    /// pieces, their places, the mouse and the glass (0.6 to 1.15).
+    fn open_zoom(&self) -> f32 {
+        0.88
+    }
+    /// How much bigger the island is now for the mouse on it.
+    fn swollen(&self, now: Instant) -> f32 {
+        let rest = self.open_zoom();
+        1.0 + (grown(rest) / rest - 1.0) * self.m.grow.get(now)
+    }
+    /// Device pixels in one px of what the island shows now.
+    fn unit(&self, now: Instant) -> f32 {
+        self.place.k * if self.mode == Mode::Open { self.open_zoom() * self.swollen(now) } else { 1.0 }
+    }
+    /// For what is made once and shown at the closed island's scale.
+    fn kit_at_rest(&self) -> &Kit {
+        self.kit.at(self.place.k);
+        &self.kit
     }
 
     /// Its place now: as the thin line over a browser's tabs it is on the screen's top edge.
@@ -2407,8 +2453,9 @@ impl App {
     }
 
     fn island(&self, now: Instant) -> Rect {
-        let w = self.m.w.get(now);
-        Rect::new(WIN_W / 2.0 - w / 2.0, 0.0, w, self.m.h.get(now))
+        let by = self.swollen(now) * self.place.k / self.unit(now);
+        let w = self.m.w.get(now) * by;
+        Rect::new(WIN_W / 2.0 - w / 2.0, 0.0, w, self.m.h.get(now) * by)
     }
 
     /// core.rs poll_cursor and update_line
@@ -2498,7 +2545,9 @@ impl App {
         self.m.touched = self.touch && self.inside.is_some() && !self.active && self.facts.rec.is_none();
         let over = if self.active && self.mode >= Mode::Card { self.hit(x, y) } else { None };
         self.set_over(now, over);
-        self.m.on = self.wings.is_some() && self.active && !theme::moving() && self.mode == Mode::Open && self.island(now).has(x, y);
+        // shortcut: a moving theme's effect is made for one size, so the middle piece doesn't grow under it; make the effect at both sizes for that
+        let on = self.wings.is_some() && self.active && !theme::moving() && self.mode == Mode::Open && self.island(now).has(x, y);
+        self.m.grow.go(now, on as u8 as f32, if self.mode == Mode::Open { 0.32 } else { 0.28 }, 0.0, GLIDE);
         self.wing_poll(now);
         if self.inside.is_some() || self.mode == Mode::Open {
             self.hatch();
@@ -2642,9 +2691,8 @@ impl App {
                 self.change(now, |t, len| t.begin(now, timer::Phase::Focus, len));
             }
         }
-        let k = self.place.k;
-        let off = self.s.at.get();
-        let at = || (((m.lParam.0 & 0xffff) as i16 as i32 - off.0) as f32 / k, ((m.lParam.0 >> 16 & 0xffff) as i16 as i32 - off.1) as f32 / k);
+        let spot = self.inward((m.lParam.0 & 0xffff) as i16 as i32, (m.lParam.0 >> 16 & 0xffff) as i16 as i32);
+        let at = || spot;
         match m.message {
             WM_LBUTTONDOWN if (self.active || self.touch) && self.hit(at().0, at().1).is_none() => {
                 let mut p = POINT::default();
@@ -2949,7 +2997,7 @@ impl App {
                     self.say_ai(state.map(|state| ai::View { state, secs: 134 + m.lParam.0 as u32 / 100 }));
                 }
                 // the figures of the process with this id, off the screen; 0: none again
-                28 => self.game.1 = (m.lParam.0 != 0).then(|| game::Over::new(&self.kit, self.s.k, (-3000, 0), m.lParam.0 as u32).unwrap()),
+                28 => self.game.1 = (m.lParam.0 != 0).then(|| game::Over::new(self.kit_at_rest(), self.place.k, (-3000, 0), m.lParam.0 as u32).unwrap()),
                 26 if m.lParam.0 == 0 => self.from_phone(now),
                 // the settings and the film's own files go to the phone
                 26 if m.lParam.0 == 4 => {
@@ -3444,7 +3492,7 @@ impl App {
         let song = self.song.has && self.song.playing && !self.song.front && self.features.bool("mediaPill");
         // while it only works, the song keeps the notch
         let ai = self.ai_view.filter(|v| !song || v.state != ai::State::Working);
-        self.m.low = self.home.is_some();
+        (self.m.low, self.m.zoom) = (self.home.is_some(), self.open_zoom());
         let next = if !held && toast && (self.facts.toast.stays || self.card.is_some() || (kept && !self.hover)) {
             Mode::Toast
         } else if !held && self.card.is_some() {
@@ -3511,8 +3559,8 @@ impl App {
         let k = (wide / 3.0).round() / wide;
         let (w, h) = p.size();
         let r = RECT { left: p.x(), top: p.y(), right: p.x() + w, bottom: p.y() + h };
-        let small = |v: f32| (v as f64 * k).round() as i32;
-        let wings = self.wing_areas().into_iter().map(|(h, r)| (h.0 as isize, r, (small(crate::scene::wings::WIN.0), small(crate::scene::wings::WIN.1)))).collect();
+        let (small, big) = (|v: f32| (v as f64 * k).round() as i32, grown(self.open_zoom()));
+        let wings = self.wing_areas().into_iter().map(|(h, r)| (h.0 as isize, r, (small(crate::scene::wings::WIN.0 * big), small(crate::scene::wings::WIN.1 * big)))).collect();
         self.glass_asked = self.glass.send(Shot { wings, seen: self.clear() || self.inside.is_some(), r, origin: (p.left, p.top), k: k / p.k as f64, size: (small(WIN_W), small(WIN_H)) }).is_ok();
         self.glass_at = Some(now);
     }
@@ -3525,7 +3573,7 @@ impl App {
             (self.scene.fx, self.scene.fx_bmp) = (None, None);
             return false;
         };
-        let k = self.place.k;
+        let k = self.place.k * self.open_zoom();
         let fits = |f: &fx::Fx| f.is(kind, k);
         if !self.scene.fx.as_ref().is_some_and(fits) {
             // the first picture takes as long as a few frames: made beside them, and black until then
@@ -3545,7 +3593,7 @@ impl App {
         }
         let open = self.mode == Mode::Open || self.mode < Mode::Peek;
         let n = fx::Now { t: self.fx.t, hit: self.fx.beat.hit, loud: self.fx.beat.loud, age: self.fx.age, media: open && self.facts.tab == 0 && self.song.has, open, lower: Places::lower(&self.kit, &self.facts) };
-        self.scene.stage(kind, self.place.k, self.spot().pose, n)
+        self.scene.stage(kind, k, self.spot().pose, n)
     }
     /// It moves: the island is open, and a song plays or it has just opened.
     fn fx_runs(&self) -> bool {
@@ -3597,8 +3645,17 @@ impl App {
         // Landing is a frame of its own: the last one drawn on the move was still on its way, far from
         // the end after a stall, and would stay on the screen.
         let landed = std::mem::replace(&mut self.moved, moving) && !moving;
+        // the closed island and the open one have scales of their own; one that grows is drawn at the end's
+        let rest = self.open_zoom();
+        let big = self.m.grow.to > 0.0 || self.m.grow.moving(now);
+        let k = self.place.k * if self.mode != Mode::Open { 1.0 } else if big { grown(rest) } else { rest };
+        if k != self.s.k {
+            self.s.set_k(k);
+            self.dirty = true;
+        }
         // where in the window it is drawn
         let (x, y) = self.spot().anchor();
+        let (x, y) = (x * self.place.k / k, y * self.place.k / k);
         let at = spot_in_window(&self.s, &self.frame(now, None), x, y);
         if self.s.at.replace(at) != at {
             self.dirty = true;
@@ -3608,10 +3665,10 @@ impl App {
             Some(v) => v * self.song.dur,
             None => self.song.now(self.song_at),
         };
-        let bar = if self.mode == Mode::Open && self.facts.tab == 0 && self.song.dur > 0.0 { (self.facts.pos as u32, (self.facts.pos / self.song.dur * 244.0 * self.place.k).round() as i32) } else if self.timer.active() && (self.mode == Mode::Compact || (self.mode == Mode::Open && self.facts.tab == 2)) {
+        let bar = if self.mode == Mode::Open && self.facts.tab == 0 && self.song.dur > 0.0 { (self.facts.pos as u32, (self.facts.pos / self.song.dur * 244.0 * self.s.k).round() as i32) } else if self.timer.active() && (self.mode == Mode::Compact || (self.mode == Mode::Open && self.facts.tab == 2)) {
             // its seconds, and its ring by half pixels
             let v = &self.facts.timer;
-            (v.left.ceil() as u32, if self.mode == Mode::Open { (v.part * 707.0 * self.place.k) as i32 } else { 0 })
+            (v.left.ceil() as u32, if self.mode == Mode::Open { (v.part * 707.0 * self.s.k) as i32 } else { 0 })
         } else if let Some(v) = self.facts.ai_shown().filter(|_| self.mode == Mode::Compact) {
             (v.secs, 0)
         } else if self.mode == Mode::Open && self.facts.tab == 4 {
@@ -3619,7 +3676,7 @@ impl App {
             if self.gliding(now) && now - self.drawn_at < BARS_EVERY {
                 self.drawn_bar
             } else {
-                let [a, b, c, d] = self.facts.sys.bars.map(|v| (v * 207.0 * self.place.k) as u32);
+                let [a, b, c, d] = self.facts.sys.bars.map(|v| (v * 207.0 * self.s.k) as u32);
                 (a << 16 | b, (c << 16 | d) as i32)
             }
         } else { (0, 0) };
@@ -3694,7 +3751,7 @@ impl App {
             let b = self.m.lit(now).chain(self.lit_last.iter().copied()).map(|i| p.area(i)).reduce(|a, b| a.with(b))?;
             // what moves on its own over the picture is not in it: a box across that is the whole picture's
             let apart = self.under.as_ref().is_none_or(|(rc, _)| {
-                let (l, t, r, b) = on_screen(b, at, self.place.k);
+                let (l, t, r, b) = on_screen(b, at, self.s.k);
                 r <= rc.left || l >= rc.right || b <= rc.top || t >= rc.bottom
             });
             apart.then_some(b)
@@ -3705,7 +3762,7 @@ impl App {
         let clock = self.say_volume();
         // (while the island grows its effect stands still: nothing more to draw then)
         if self.mode >= Mode::Peek || moving {
-            if fr.open == Layer::IN && fr.w >= OPEN.0 && fr.h >= OPEN.1 {
+            if fr.open == Layer::IN && fr.w >= 0.97 * OPEN.0 && fr.h >= 0.97 * OPEN.1 {
                 self.fx_goes(now);
             }
             if self.mode >= Mode::Peek {
@@ -3725,7 +3782,7 @@ impl App {
         }
         drawn?;
         if let Some(b) = only {
-            let (left, top, right, bottom) = on_screen(b, at, self.place.k);
+            let (left, top, right, bottom) = on_screen(b, at, self.s.k);
             self.put(Some(RECT { left: left.max(0), top: top.max(0), right: right.min(self.s.w), bottom: bottom.min(self.s.h) }));
             if button.is_some() {
                 if wave && self.under.is_some() && now - self.drawn_at >= self.wave_step() {
@@ -3748,7 +3805,7 @@ impl App {
             self.kit.trim();
             if wave || meters {
                 let r = if meters { self.scene.bars(&self.s, &fr, &Facts { sys: Default::default(), ..self.facts.clone() }) } else if self.mode == Mode::Card { self.scene.time_bar(&self.s, &fr, None) } else { self.scene.wave(&self.kit, &self.s, &fr, &self.facts, None) };
-                let k = self.place.k;
+                let k = self.s.k;
                 let (left, top) = ((at.0 + (r.x * k) as i32 - 1).clamp(0, self.s.w - 1), (at.1 + (r.y * k) as i32 - 1).clamp(0, self.s.h - 1));
                 // never past the picture's edge
                 let rc = RECT { left, top, right: (at.0 + ((r.x + r.w) * k) as i32 + 2).clamp(left + 1, self.s.w), bottom: (at.1 + ((r.y + r.h) * k) as i32 + 2).clamp(top + 1, self.s.h) };
@@ -3759,7 +3816,7 @@ impl App {
         (self.dirty, self.drawn_bar, self.drawn_at) = (false, bar, now);
         // the island and its shadow, now and in the picture before: the rest is empty in both
         // (a card's shadow goes further than the island's: what it leaves unpainted stays on the screen)
-        let (r, k, m) = (fr.rect(), self.place.k, 32.0 + 80.0 * fr.carded);
+        let (r, k, m) = (fr.rect(), self.s.k, 32.0 + 80.0 * fr.carded);
         let now_at = RECT { left: (at.0 + ((r.x - m) * k) as i32).max(0), top: 0, right: (at.0 + ((r.x + r.w + m) * k) as i32).min(self.s.w), bottom: (at.1 + ((r.h + m) * k) as i32).min(self.s.h) };
         let was = std::mem::replace(&mut self.reach, now_at);
         let t_draw = now.elapsed();
@@ -3816,7 +3873,7 @@ impl App {
     }
     /// A second went by over a moving theme: only its box is taken apart again.
     fn relift(&mut self, now: Instant) -> Result<()> {
-        let (fr, k, at) = (self.frame(now, None), self.place.k, self.s.at.get());
+        let (fr, k, at) = (self.frame(now, None), self.s.k, self.s.at.get());
         let Some((b, all)) = self.scene.ticking(&self.kit, &fr, &self.facts).zip(self.over_fx.as_ref().map(|o| o.at)) else {
             self.dirty = true;
             return Ok(());
@@ -3874,12 +3931,15 @@ impl App {
 
     fn frame(&self, now: Instant, wave: Option<f32>) -> Frame {
         let m = &self.m;
+        let (by, k) = (self.swollen(now), self.place.k / self.s.k);
         Frame {
             pose: self.spot().pose,
             cx: WIN_W / 2.0,
-            w: m.w.get(now),
-            h: m.h.get(now),
-            r: m.r.get(now).max(0.0),
+            w: near(m.w.get(now) * by * k, OPEN.0),
+            h: near(m.h.get(now) * by * k, OPEN.1),
+            r: near(m.r.get(now).max(0.0) * by * k, OPEN.2),
+            outer: near(k, 1.0),
+            inner: near(self.open_zoom() * by * k, 1.0),
             is_line: self.is_line(),
             shadow: m.shadow.get(now),
             tint: m.tint.get(now),
@@ -4070,23 +4130,41 @@ mod tests {
                 m.shape(from, Mode::Compact, true, false, true, TOAST, (false, false), (0, false));
             }
             for row in rows.iter().filter(|r| r[0] == name) {
-                let mut n: Vec<f32> = row[1..].iter().map(|v| v.parse().unwrap()).collect();
-                // the page's closed notch is 170 wide, and goes to the same open card
-                n[1] = OPEN.0 - (OPEN.0 - n[1]) * (OPEN.0 - COMPACT.0) / (OPEN.0 - 170.0);
+                let n: Vec<f32> = row[1..].iter().map(|v| v.parse().unwrap()).collect();
+
                 let at = from + Duration::from_millis(n[0] as u64);
                 let (c, o) = (m.compact.get(at), m.open.get(at));
                 let tint = TINT_CLOSED.mix(TINT_OPEN, m.tint.get(at).clamp(0.0, 1.0)).3;
                 let ours = [m.w.get(at), m.h.get(at), m.r.get(at), m.shadow.get(at), tint, m.glow.get(at), c.opacity, c.blur, c.scale, o.opacity, o.blur, o.scale];
                 // on the way in our words are sooner than the page's, on purpose: opens_sooner_than_the_page()
                 let same = if name == "close" { 12 } else { 9 };
-                for (i, (a, b)) in ours.iter().zip(&n[1..]).take(same).enumerate() {
-                    if (a - b).abs() > if i < 3 { 0.6 } else { 0.03 } {
+                // its size goes another way than the page's: opens_without_passing_its_size(); it closes sooner, and black with it
+                let own = if name == "open" { 3 } else { 5 };
+                for (i, (a, b)) in ours.iter().zip(&n[1..]).enumerate().take(same).skip(own) {
+                    if (a - b).abs() > 0.03 {
                         far.push(format!("{name} {} ms, value {i}: {a:.3} here, {b:.3} in the page", n[0]));
                     }
                 }
             }
         }
         assert!(far.is_empty(), "{}", far.join("\n"));
+    }
+
+    #[test]
+    fn opens_without_passing_its_size() {
+        let t = Instant::now();
+        let at = |ms: u64| t + Duration::from_millis(ms);
+        let mut m = Moves::new();
+        m.zoom = 0.88;
+        let go = |m: &mut Moves, at, mode, less| m.shape(at, mode, less, false, false, TOAST, (false, false), (0, false));
+        go(&mut m, t, Mode::Open, false);
+        let w: Vec<f32> = (0..=50).map(|i| m.w.get(at(i * 10))).collect();
+        assert!(w.windows(2).all(|p| p[0] <= p[1]) && w[0] == IDLE.0 && w[50] == OPEN.0 * 0.88, "{w:?}");
+        // most of the way in a third of the time
+        assert!(w[17] > IDLE.0 + 0.75 * (w[50] - w[0]), "{w:?}");
+        go(&mut m, at(1000), Mode::Idle, true);
+        let w: Vec<f32> = (0..=28).map(|i| m.w.get(at(1000 + i * 10))).collect();
+        assert!(w.windows(2).all(|p| p[0] >= p[1]) && w[28] == IDLE.0, "{w:?}");
     }
 
     #[test]

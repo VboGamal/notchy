@@ -1,7 +1,7 @@
 //! Direct2D drawing on the CPU (a software target on a DIB, so no graphics card memory and no GPU
 //! work while a game runs), in CSS pixels, with the browser's rules: boxes snap to whole device
 //! pixels, text sits on a whole device row, shadows are blurred by half their CSS radius.
-use std::{cell::RefCell, collections::HashMap, ffi::c_void, rc::Rc};
+use std::{cell::{Cell, RefCell}, collections::HashMap, ffi::c_void, rc::Rc};
 
 use windows::{
     core::{w, Interface, Result, BOOL, PCWSTR},
@@ -114,14 +114,14 @@ pub struct Pixels {
 
 /// The factories, shared by every surface, and the text at `k` device pixels per CSS pixel.
 pub struct Kit {
-    k: f32,
+    k: Cell<f32>,
     pub d2d: ID2D1Factory,
     pub dw: IDWriteFactory,
     wic: IWICImagingFactory,
     round: ID2D1StrokeStyle,
     pub masks: RefCell<HashMap<TextKey, Rc<Mask>>>,
     shadows: RefCell<HashMap<[u32; 13], Rc<Mask>>>,
-    formats: RefCell<HashMap<(u32, i32, bool), (IDWriteTextFormat, f32, f32)>>,
+    formats: RefCell<HashMap<(u32, i32, bool, u32), (IDWriteTextFormat, f32, f32)>>,
     icons: RefCell<HashMap<(usize, usize), ID2D1PathGeometry>>,
     tabular: IDWriteTypography,
     /// a theme writes everything in Consolas
@@ -160,13 +160,18 @@ impl Kit {
             let tabular = dw.CreateTypography()?;
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
             let family = FAMILIES.into_iter().find(|f| installed(&dw, *f).is_some()).unwrap_or(FAMILIES[FAMILIES.len() - 1]);
-            Ok(Kit { k, d2d, dw, wic, round, masks: Default::default(), shadows: Default::default(), formats: Default::default(), icons: Default::default(), tabular, mono: theme::now().is_some_and(|t| t.mono), family, quran: Default::default() })
+            Ok(Kit { k: Cell::new(k), d2d, dw, wic, round, masks: Default::default(), shadows: Default::default(), formats: Default::default(), icons: Default::default(), tabular, mono: theme::now().is_some_and(|t| t.mono), family, quran: Default::default() })
         }
+    }
+
+    /// Text is laid out for this scale from now on: the pieces of the open island each have their own.
+    pub fn at(&self, k: f32) {
+        self.k.set(k);
     }
 
     /// The format of a size and weight, and the browser's ascent and descent for it (whole device px).
     fn format(&self, f: Font) -> Result<(IDWriteTextFormat, f32, f32)> {
-        let key = (f.size.to_bits(), f.weight, f.mono);
+        let key = (f.size.to_bits(), f.weight, f.mono, self.k.get().to_bits());
         let family = if f.mono || self.mono { w!("Consolas") } else { self.family };
         if let Some(x) = self.formats.borrow().get(&key) {
             return Ok(x.clone());
@@ -179,7 +184,7 @@ impl Kit {
             if let Some(face) = installed(&self.dw, family).filter(|_| family != FAMILIES[0]).and_then(|x| x.GetFirstMatchingFont(DWRITE_FONT_WEIGHT(f.weight), DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL).ok()) {
                 face.GetMetrics(&mut m);
             }
-            let px = |v: u16| (v as f32 / m.designUnitsPerEm as f32 * f.size * self.k).round();
+            let px = |v: u16| (v as f32 / m.designUnitsPerEm as f32 * f.size * self.k.get()).round();
             (fmt, px(m.ascent), px(m.descent))
         };
         self.formats.borrow_mut().insert(key, made.clone());
@@ -201,7 +206,7 @@ impl Kit {
 
     /// The height of a line of text with line-height: normal, CSS px.
     pub fn line(&self, f: Font) -> f32 {
-        self.format(f).map_or(0.0, |(_, a, d)| (a + d) / self.k)
+        self.format(f).map_or(0.0, |(_, a, d)| (a + d) / self.k.get())
     }
 
     pub fn layout(&self, s: &str, f: Font, width: f32, wrap: bool) -> Result<IDWriteTextLayout> {
@@ -255,7 +260,7 @@ impl Kit {
     pub fn measure(&self, s: &str, f: Font) -> f32 {
         let mut m = DWRITE_TEXT_METRICS::default();
         match self.layout(s, f, 10_000.0, false) {
-            Ok(l) if unsafe { l.GetMetrics(&mut m) }.is_ok() => (m.widthIncludingTrailingWhitespace * self.k * 64.0).ceil() / 64.0 / self.k,
+            Ok(l) if unsafe { l.GetMetrics(&mut m) }.is_ok() => (m.widthIncludingTrailingWhitespace * self.k.get() * 64.0).ceil() / 64.0 / self.k.get(),
             _ => 0.0,
         }
     }
@@ -459,7 +464,7 @@ pub struct Surface {
     pub k: f32,
     pub rt: ID2D1DCRenderTarget,
     /// where (0, 0) of what is drawn falls, in device pixels
-    pub at: std::cell::Cell<(i32, i32)>,
+    pub at: Cell<(i32, i32)>,
 }
 
 impl Drop for Surface {
@@ -488,6 +493,12 @@ impl Surface {
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             Ok(Surface { dc, bmp, old, bits: bits as *mut u8, w, h, k, rt, at: Default::default() })
         }
+    }
+
+    /// What is drawn from now on is drawn at this scale.
+    pub fn set_k(&mut self, k: f32) {
+        self.k = k;
+        unsafe { self.rt.SetDpi(96.0 * k, 96.0 * k) }
     }
 
     pub fn begin(&self) {

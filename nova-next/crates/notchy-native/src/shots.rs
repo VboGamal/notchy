@@ -9,7 +9,7 @@ const IDLE: (f32, f32, f32) = (150.0, 30.0, 12.0);
 const COMPACT: (f32, f32, f32) = (170.0, 30.0, 12.0);
 
 pub fn still(size: (f32, f32, f32)) -> Frame {
-    Frame { pose: Pose::Top, cx: 320.0, w: size.0, h: size.1, r: size.2, is_line: false, shadow: 0.0, tint: 0.0, look: Look::Closed, carded: 0.0, glow: 0.0, info: Layer::OUT, compact: Layer::OUT, toast: Layer::OUT, card: Layer::OUT, open: Layer::OUT, peek: Layer::OUT, tabs: tab_looks(0), thumb: (3.0, 86.0), view: 1.0, left: Some(1.0), art: 1.0, art_glow: 1.0, wave: Some(0.0), gear: 0.0, solid: false, mark: false, dots: Dots::None, dot: 1.0, party: None }
+    Frame { pose: Pose::Top, cx: 320.0, w: size.0, h: size.1, r: size.2, is_line: false, shadow: 0.0, tint: 0.0, look: Look::Closed, carded: 0.0, glow: 0.0, info: Layer::OUT, compact: Layer::OUT, toast: Layer::OUT, card: Layer::OUT, open: Layer::OUT, peek: Layer::OUT, tabs: tab_looks(0), thumb: (3.0, 86.0), view: 1.0, left: Some(1.0), art: 1.0, art_glow: 1.0, wave: Some(0.0), gear: 0.0, solid: false, mark: false, dots: Dots::None, dot: 1.0, party: None, outer: 1.0, inner: 1.0 }
 }
 fn opened(glow: f32) -> Frame {
     Frame { shadow: 1.0, tint: 1.0, look: Look::Open, glow, open: Layer::IN, ..still(OPEN) }
@@ -670,11 +670,12 @@ mod tests {
             save(format!("wide-{name}-1"), &s);
             for left in [true, false] {
                 let w = Surface::new(&kit, (wings::WIN.0 * K) as i32, (wings::WIN.1 * K) as i32, K).unwrap();
+                w.at.set((0, if pose == Pose::Top { 0 } else { (wings::LOW * K) as i32 }));
                 let mut one = Scene::new();
                 one.set_glass_of(Some(blur::glass(&small, 213, 120, wings::WIN.0 as usize, wings::WIN.1 as usize)), wings::WIN.0 as usize, wings::WIN.1 as usize);
                 let mut lit = Lit::default();
                 if let Some(i) = over.filter(|_| !left) {
-                    (lit.grow, lit.hover[i]) = (1.0, 1.0);
+                    lit.hover[i] = 1.0;
                 }
                 one.wing(&scene, &kit, &w, left, room, &fr, &f, &lit).unwrap();
                 save(format!("wide-{name}-{}", if left { 0 } else { 2 }), &w);

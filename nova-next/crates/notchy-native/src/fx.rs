@@ -94,7 +94,7 @@ struct Swirl {
 
 pub struct Fx {
     kind: Kind,
-    k: f32,
+    pub k: f32,
     pub w: usize,
     pub h: usize,
     /// BGRA, opaque

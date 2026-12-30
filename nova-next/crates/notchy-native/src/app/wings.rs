@@ -1,6 +1,6 @@
 //! The windows of the two pieces beside the open island: made as the mouse arrives, gone once it closed.
 use super::*;
-use crate::scene::wings::{self, Lit, GAP, GROWS, H, LEAST, LOW, PARTS, W, WIN};
+use crate::scene::wings::{self, Lit, BEHIND, GAP, H, LEAST, LOW, PARTS, W, WIN};
 
 const CLASS: windows::core::PCWSTR = w!("NotchyWings");
 /// How far a wheel turns for 1%: a mouse's notch (120) is 3%.
@@ -16,6 +16,8 @@ struct Wing {
     /// only its glass
     scene: Scene,
     grow: Anim,
+    /// what `s` has, for `Wings::out`
+    still: Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap>,
 }
 impl Drop for Wing {
     fn drop(&mut self) {
@@ -26,11 +28,17 @@ pub struct Wings {
     both: [Wing; 2],
     /// how wide a piece is
     w: f32,
+    /// the most they grow to: their windows were made for it
+    big: f32,
+    /// on the move a piece is its picture, stretched on this
+    out: Option<Surface>,
     /// coming (1) or going (0)
     show: Anim,
     hover: [Anim; PARTS],
     press: [Anim; PARTS],
     over: Option<(bool, Option<Target>)>,
+    /// the piece the mouse was on last: its buttons alone light up
+    side: usize,
     down: Option<Target>,
     /// drawn once, and shown on the screen
     drawn: bool,
@@ -43,6 +51,17 @@ impl Wings {
     pub fn hide(&self) {
         self.both.iter().for_each(|o| grab::join(o.hwnd));
     }
+}
+
+/// How far a piece's middle is from the island's, for how wide that is now. `out`: 0 behind it, 1 in its place.
+fn beside(island: f32, w: f32, zoom: f32, out: f32) -> f32 {
+    (island + w * zoom) / 2.0 + GAP - BEHIND * (1.0 - out)
+}
+/// How wide a piece can be with `half` of the display beside the island's middle, whichever of the three grows.
+fn room(half: f32, rest: f32) -> Option<f32> {
+    let big = grown(rest);
+    let w = ((half - GAP - OPEN.0 * rest / 2.0) / big).min((half - GAP - OPEN.0 * big / 2.0) / rest).min(W);
+    (w >= LEAST).then_some(w)
 }
 
 /// Two fingers' move, not a mouse's whole notch; a 120 among theirs is theirs too.
@@ -77,23 +96,23 @@ impl App {
         }
         let p = self.spot();
         // the smaller half beside the island
-        let half = p.width as f32 / p.k / 2.0 - self.mid(&p).abs();
-        let w = (half - OPEN.0 / 2.0 - GAP - GROWS.0).min(W);
-        (w >= LEAST).then_some(w)
+        let mid = p.corner().0 + self.middle(OPEN.0 * grown(self.open_zoom()));
+        let wide = p.width as f32 / p.k;
+        room(mid.min(wide - mid), self.open_zoom())
     }
-    /// How far from the display's middle the open island is.
-    fn mid(&self, p: &Place) -> f32 {
-        let fr = Frame { w: OPEN.0, h: OPEN.1, ..self.frame(Instant::now(), None) };
-        let a = p.anchor();
-        let at = spot_in_window(&self.s, &fr, a.0, a.1);
-        (p.x() - p.left + at.0) as f32 / p.k + WIN_W / 2.0 - p.width as f32 / p.k / 2.0
-    }
-    pub fn is_wide(&self) -> bool {
+    /// Where in its window the island's middle is when it is that wide, as spot_in_window has it.
+    fn middle(&self, wide: f32) -> f32 {
+        (self.spot().anchor().0 - wide / 2.0).clamp(4.0, (WIN_W - wide - 4.0).max(4.0)) + wide / 2.0
+    }    pub fn is_wide(&self) -> bool {
         self.wing_room().is_some()
     }
 
     /// Their windows, not shown yet.
     pub fn hatch(&mut self) {
+        let big = grown(self.open_zoom());
+        if self.wings.as_ref().is_some_and(|v| v.big != big) {
+            self.wings = None;
+        }
         let Some(w) = self.wing_room().filter(|_| self.wings.is_none()) else { return };
         let made = || -> Result<[Wing; 2]> {
             unsafe {
@@ -106,35 +125,45 @@ impl App {
                 let one = || -> Result<Wing> {
                     let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED, CLASS, w!(""), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst), None)?;
                     grab::join(hwnd);
-                    let s = Surface::new(&self.kit, (WIN.0 * k).round() as i32, (WIN.1 * k).round() as i32, k)?;
-                    Ok(Wing { hwnd, s, scene: Scene::new(), grow: Anim::new(0.0) })
+                    let s = Surface::new(&self.kit, (WIN.0 * big * k).round() as i32, (WIN.1 * big * k).round() as i32, k)?;
+                    Ok(Wing { hwnd, s, scene: Scene::new(), grow: Anim::new(0.0), still: None })
                 };
                 Ok([one()?, one()?])
             }
         };
         if let Ok(both) = made() {
             let z = Anim::new(0.0);
-            self.wings = Some(Wings { both, w, show: z, hover: [z; PARTS], press: [z; PARTS], over: None, down: None, drawn: false, shown: false, moving: false });
+            self.wings = Some(Wings { both, w, big, out: None, show: z, hover: [z; PARTS], press: [z; PARTS], over: None, side: 0, down: None, drawn: false, shown: false, moving: false });
             self.glass_at = None;
         }
     }
 
-    /// Where each piece's window belongs, in device pixels.
-    pub fn wing_areas(&self) -> Vec<(HWND, RECT)> {
-        let Some(v) = &self.wings else { return vec![] };
-        let p = self.spot();
-        let fr = Frame { w: OPEN.0, h: OPEN.1, ..self.frame(Instant::now(), None) };
-        let a = p.anchor();
-        let at = spot_in_window(&self.s, &fr, a.0, a.1);
+    /// Where each piece's window belongs, in device pixels, and the piece's scale. `there`: once nothing moves.
+    fn wing_spots(&self, now: Instant, there: bool) -> Option<[(POINT, f32); 2]> {
+        let v = self.wings.as_ref()?;
+        let (p, rest) = (self.spot(), self.open_zoom());
+        let zoom = |a: &Anim| rest + (v.big - rest) * if there { a.to } else { a.get(now) };
+        let (out, wide) = if there { (1.0, OPEN.0 * zoom(&self.m.grow)) } else { (v.show.get(now), self.m.w.get(now) * self.swollen(now)) };
+        let (mid, down) = (self.middle(wide), p.anchor().1);
         let px = |v: f32| (v * p.k).round() as i32;
-        let (mid, top) = (p.x() + at.0 + px(WIN_W / 2.0), p.y() + at.1 - if p.pose == Pose::Top { 0 } else { px(LOW) });
-        let off = OPEN.0 / 2.0 + GAP + v.w / 2.0;
-        v.both.iter().zip([-off, off]).map(|(one, off)| {
-            let left = mid + px(off - WIN.0 / 2.0);
-            (one.hwnd, RECT { left, top, right: left + one.s.w, bottom: top + one.s.h })
-        }).collect()
+        Some(std::array::from_fn(|i| {
+            let one = &v.both[i];
+            let z = zoom(&one.grow);
+            let off = beside(wide, v.w, z, out) * if i == 0 { -1.0 } else { 1.0 };
+            let z = z * (0.9 + 0.1 * out);
+            let top = if p.pose == Pose::Top { 0.0 } else { down.clamp(0.0, (WIN_H - H * z - 6.0).max(0.0)) };
+            (POINT { x: p.x() + px(mid + off) - one.s.w / 2, y: p.y() + px(top) - self.wing_low() }, z)
+        }))
     }
-    pub fn wing_glass(&mut self, all: Vec<Vec<u8>>) {
+    /// How far down its window a piece starts, in device pixels: it grows and shrinks from there.
+    fn wing_low(&self) -> i32 {
+        if self.spot().pose == Pose::Top { 0 } else { (LOW * grown(self.open_zoom()) * self.place.k).round() as i32 }
+    }
+    /// What is behind each piece's window.
+    pub fn wing_areas(&self) -> Vec<(HWND, RECT)> {
+        let Some((v, at)) = self.wings.as_ref().zip(self.wing_spots(Instant::now(), true)) else { return vec![] };
+        v.both.iter().zip(at).map(|(one, (p, _))| (one.hwnd, RECT { left: p.x, top: p.y, right: p.x + one.s.w, bottom: p.y + one.s.h })).collect()
+    }    pub fn wing_glass(&mut self, all: Vec<Vec<u8>>) {
         if let Some(v) = self.wings.as_mut().filter(|_| all.len() == 2) {
             // shortcut: a new picture is there at once, where the island's own fades in; fade it too if that is ever seen
             for (one, px) in v.both.iter_mut().zip(all) {
@@ -147,7 +176,14 @@ impl App {
     /// The island with its pieces, when the mouse is anywhere on them.
     pub fn with_wings(&self, r: Rect) -> Rect {
         match &self.wings {
-            Some(v) if self.active && self.mode == Mode::Open => Rect { x: r.x - GAP - v.w, w: r.w + 2.0 * (GAP + v.w), ..r },
+            Some(v) if self.active && self.mode == Mode::Open => {
+                let (now, rest) = (Instant::now(), self.open_zoom());
+                let by = self.place.k / self.unit(now);
+                let [a, b] = [0, 1].map(|i| (rest + (v.big - rest) * v.both[i].grow.get(now)) * by);
+                // one that is taller goes down from the screen's edge, and up from its bottom
+                let more = (H * a.max(b) - r.h).max(0.0);
+                Rect { x: r.x - GAP * by - v.w * a, y: r.y - more, w: r.w + 2.0 * GAP * by + v.w * (a + b), h: r.h + 2.0 * more }
+            }
             _ => r,
         }
     }
@@ -160,11 +196,12 @@ impl App {
             self.hatch();
         }
         let on = open && self.facts.wide;
-        let areas = self.wing_areas();
         let fr = Frame { solid: self.recording, ..self.frame(now, None) };
-        let Some(v) = &mut self.wings else { return Ok(false) };
-        v.show.go(now, on as u8 as f32, if on { 0.5 } else { 0.24 }, if on { 0.05 } else { 0.0 }, if on { SPRING } else { OUT });
-        let show = v.show.get(now);
+        if let Some(v) = &mut self.wings {
+            v.show.go(now, on as u8 as f32, if on { 0.55 } else { 0.22 }, if on { 0.06 } else { 0.0 }, GLIDE);
+        }
+        let (spots, low, rest) = (self.wing_spots(now, false), self.wing_low(), self.open_zoom());
+        let Some((v, spots)) = self.wings.as_mut().zip(spots) else { return Ok(false) };        let show = v.show.get(now);
         if !on && !v.show.moving(now) && show <= 0.0 {
             // kept while the mouse is there: it is about to open
             if self.inside.is_none() || !self.facts.wide || self.covered || self.away {
@@ -176,37 +213,60 @@ impl App {
             }
             return Ok(false);
         }
-        let lights = v.hover.iter().chain(&v.press).chain(v.both.iter().map(|o| &o.grow)).any(|a| a.moving(now));
-        let moving = v.show.moving(now) || lights;
+        let lights = v.hover.iter().chain(&v.press).any(|a| a.moving(now));
+        // (one stays in its place beside the island, which may be the one that moves)
+        let moving = lights || v.show.moving(now) || v.both.iter().any(|o| o.grow.moving(now)) || self.m.w.moving(now) || self.m.grow.moving(now);
         // the landing is a frame of its own
         let landed = std::mem::replace(&mut v.moving, moving) && !moving;
         v.shown = true;
         if !(moving || landed || self.dirty || !v.drawn) {
             return Ok(false);
         }
-        let draw = lights || landed || self.dirty || !v.drawn;
-        for (i, (one, (_, area))) in v.both.iter_mut().zip(&areas).enumerate() {
-            if draw {
-                let lit = Lit { grow: one.grow.get(now), hover: v.hover.map(|a| a.get(now)), press: v.press.map(|a| a.get(now)) };
+        let again = landed || self.dirty || !v.drawn;
+        for (i, (one, (at, zoom))) in v.both.iter_mut().zip(spots).enumerate() {
+            // one that grows is drawn once at the end's size, and stretched until it is there
+            let k = self.place.k * if one.grow.to > 0.0 || one.grow.moving(now) { v.big } else { rest };
+            if again || (lights && i == v.side) || k != one.s.k {
+                one.s.set_k(k);
+                one.s.at.set((one.s.w / 2 - (WIN.0 / 2.0 * k).round() as i32, low));
+                let lit = if i == v.side { Lit { hover: v.hover.map(|a| a.get(now)), press: v.press.map(|a| a.get(now)) } } else { Lit::default() };
                 one.scene.wing(&self.scene, &self.kit, &one.s, i == 0, v.w, &fr, &self.facts, &lit)?;
+                one.still = None;
             }
-            // out from behind the island
-            let aside = ((1.0 - show) * if i == 0 { 70.0 } else { -70.0 } * self.place.k) as i32;
-            let (at, size, zero) = (POINT { x: area.left + aside, y: area.top }, SIZE { cx: one.s.w, cy: one.s.h }, POINT::default());
-            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: (show.clamp(0.0, 1.0) * 255.0) as u8, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
-            let info = UPDATELAYEREDWINDOWINFO { cbSize: std::mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32, pptDst: &at, psize: &size, hdcSrc: one.s.dc, pptSrc: &zero, pblend: &blend, dwFlags: ULW_ALPHA, ..Default::default() };
+            let by = near(self.place.k * zoom / k, 1.0);
+            let from = if by == 1.0 { &one.s } else {
+                if v.out.is_none() {
+                    v.out = Some(Surface::new(&self.kit, one.s.w, one.s.h, 1.0)?);
+                }
+                let out = v.out.as_ref().unwrap();
+                if one.still.is_none() {
+                    one.still = Some(out.bitmap_of(one.s.pixels(), one.s.w as usize, one.s.h as usize)?);
+                }
+                let (w, h, low) = (one.s.w as f32, one.s.h as f32, low as f32);
+                out.begin();
+                out.image(one.still.as_ref().unwrap(), Rect::new((w - w * by) / 2.0, low - low * by, w * by, h * by), 1.0);
+                out.end()?;
+                out
+            };
+            let (size, zero) = (SIZE { cx: one.s.w, cy: one.s.h }, POINT::default());
+            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: ((show * 1.4).clamp(0.0, 1.0) * 255.0) as u8, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };            let info = UPDATELAYEREDWINDOWINFO { cbSize: std::mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32, pptDst: &at, psize: &size, hdcSrc: from.dc, pptSrc: &zero, pblend: &blend, dwFlags: ULW_ALPHA, ..Default::default() };
             unsafe {
                 let _ = UpdateLayeredWindowIndirect(one.hwnd, &info);
                 if !self.trial.hidden && !IsWindowVisible(one.hwnd).as_bool() {
-                    let _ = SetWindowPos(one.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    // it comes out from behind the island
+                    let _ = SetWindowPos(one.hwnd, Some(self.hwnd), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
                 }
             }
-            if let Some(dir) = self.trial.film.as_ref().filter(|_| draw && std::env::var_os("NT_PICTURES").is_some()) {
-                let p = Pixels { w: one.s.w as usize, h: one.s.h as usize, px: one.s.pixels().to_vec() };
-                self.kit.write_png(&format!("{dir}/wing{i}-{:07.0}.png", (now - self.start).as_secs_f32() * 1000.0), &p)?;
+            if let Some(dir) = self.trial.film.as_ref().filter(|_| std::env::var_os("NT_PICTURES").is_some()) {
+                let p = Pixels { w: one.s.w as usize, h: one.s.h as usize, px: from.pixels().to_vec() };
+                self.kit.write_png(&format!("{dir}/wing{i}_{:07.0}_{}_{}_{}.png", (now - self.start).as_secs_f32() * 1000.0, at.x, at.y, blend.SourceConstantAlpha), &p)?;
             }
         }
         v.drawn = true;
+        if !moving {
+            v.out = None;
+            v.both.iter_mut().for_each(|o| o.still = None);
+        }
         Ok(moving)
     }
 
@@ -214,9 +274,12 @@ impl App {
     fn wing_over(&mut self, now: Instant, over: Option<(bool, Option<Target>)>) {
         let Some(v) = self.wings.as_mut() else { return };
         v.over = over;
+        if let Some(side) = over.map(|o| !o.0 as usize).filter(|s| *s != v.side) {
+            (v.side, v.drawn) = (side, false);
+        }
         for (i, one) in v.both.iter_mut().enumerate() {
             let on = over.is_some_and(|o| o.0 == (i == 0));
-            one.grow.go(now, on as u8 as f32, if on { 0.35 } else { 0.25 }, 0.0, if on { SPRING } else { OUT });
+            one.grow.go(now, on as u8 as f32, 0.32, 0.0, GLIDE);
         }
         let lit = v.down.or(over.and_then(|o| o.1)).and_then(wings::part);
         for (i, a) in v.hover.iter_mut().enumerate() {
@@ -244,14 +307,14 @@ impl App {
         let now = Instant::now();
         let Some(v) = &self.wings else { return };
         let left = v.both[0].hwnd == m.hwnd;
-        let (k, w) = (self.place.k, v.w);
-        let low = if self.spot().pose == Pose::Top { 0.0 } else { LOW };
+        let (w, wide, low) = (v.w, v.both[0].s.w as f32, self.wing_low());
+        let k = self.place.k * self.wing_spots(now, false).map_or(1.0, |s| s[!left as usize].1);
         let wheel = matches!(m.message, WM_MOUSEWHEEL | WM_MOUSEHWHEEL);
         let mut p = POINT { x: (m.lParam.0 & 0xffff) as i16 as i32, y: (m.lParam.0 >> 16 & 0xffff) as i16 as i32 };
         if wheel {
             let _ = unsafe { windows::Win32::Graphics::Gdi::ScreenToClient(m.hwnd, &mut p) };
         }
-        let (x, y) = (p.x as f32 / k - (WIN.0 - w) / 2.0, p.y as f32 / k - low);
+        let (x, y) = ((p.x as f32 - wide / 2.0) / k + w / 2.0, (p.y - low) as f32 / k);
         let on = Rect::new(0.0, 0.0, w, H).has(x, y);
         let hit = wings::hit(left, w, &self.facts, x, y);
         match m.message {
@@ -322,6 +385,21 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_gap_stays_and_all_of_it_fits() {
+        // a small laptop's half, this one's and a big display's
+        for (half, rest) in [(533.0, 0.88), (512.0, 0.88), (512.0, 0.6), (800.0, 1.15), (1067.0, 1.0)] {
+            let (big, w) = (grown(rest), room(half, rest).unwrap());
+            for (island, piece) in [(rest, rest), (big, rest), (rest, big)] {
+                let mid = beside(OPEN.0 * island, w, piece, 1.0);
+                assert!((mid - w * piece / 2.0 - OPEN.0 * island / 2.0 - GAP).abs() < 0.01);
+                assert!(mid + w * piece / 2.0 <= half + 0.01, "{rest} {half}: {mid}");
+            }
+            assert_eq!(beside(OPEN.0 * rest, w, rest, 0.0), beside(OPEN.0 * rest, w, rest, 1.0) - BEHIND);
+        }
+        assert_eq!(room(320.0, 0.88), None);
+    }
 
     #[test]
     fn small_moves_add_up() {

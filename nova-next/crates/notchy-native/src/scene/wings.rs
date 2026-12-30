@@ -2,7 +2,7 @@
 //! tools with the brightness and the volume on its right. Each has a window of its own.
 use super::*;
 
-/// A piece, and its window: room around it for the shadow and for growing under the mouse.
+/// A piece, and its window: room around it for the shadow.
 pub const W: f32 = 300.0;
 pub const H: f32 = OPEN.1;
 /// the narrowest one, on a small display
@@ -11,8 +11,8 @@ pub const GAP: f32 = 14.0;
 pub const WIN: (f32, f32) = (340.0, 300.0);
 /// How far down its window a piece is that doesn't hang from the screen's edge.
 pub const LOW: f32 = 16.0;
-/// How much bigger a piece is under the mouse.
-pub const GROWS: (f32, f32) = (8.0, 8.0);
+/// Before it comes out it is this much nearer the island's middle, behind it.
+pub const BEHIND: f32 = 92.0;
 
 /// What can light up: the tabs' tiles, then the two bars.
 pub const PARTS: usize = TABS + 2;
@@ -28,7 +28,6 @@ pub fn part(t: Target) -> Option<usize> {
 /// The pieces' moving values, worked out.
 #[derive(Clone, Copy, Default)]
 pub struct Lit {
-    pub grow: f32,
     pub hover: [f32; PARTS],
     pub press: [f32; PARTS],
 }
@@ -85,20 +84,17 @@ fn tile(kit: &Kit, s: &Surface, b: Rect, hover: f32, press: f32, on: bool) -> Re
 }
 
 impl Scene {
-    /// One piece in its window. `self` has only its glass; the clubs' pictures are the island's.
+    /// One piece in its window, from where `s.at` is. `self` has only its glass; the clubs' pictures are the island's.
     #[allow(clippy::too_many_arguments)]
     pub fn wing(&mut self, main: &Scene, kit: &Kit, s: &Surface, left: bool, w: f32, fr: &Frame, f: &Facts, lit: &Lit) -> Result<()> {
-        let k = lit.grow;
-        let top = if fr.pose == Pose::Top { 0.0 } else { LOW - GROWS.1 * k / 2.0 };
-        s.at.set((0, (top * s.k).round() as i32));
-        let fr = Frame { cx: WIN.0 / 2.0, w: w + GROWS.0 * k, h: H + GROWS.1 * k, r: OPEN.2, look: Look::Open, carded: 0.0, tint: 1.0, shadow: 1.0, party: None, ..fr.clone() };
+        kit.at(s.k);
+        let fr = Frame { cx: WIN.0 / 2.0, w, h: H, outer: 1.0, inner: 1.0, r: OPEN.2, look: Look::Open, carded: 0.0, tint: 1.0, shadow: 1.0, party: None, ..fr.clone() };
         let r = fr.rect();
         let shape = fr.pose.body(r);
         s.begin();
         self.shadows(kit, s, r, shape, &fr)?;
         self.surface(kit, s, r, shape, &fr, (0.0, None))?;
-        // what is in it stays where it was
-        let o = (WIN.0 / 2.0 - w / 2.0, if fr.pose == Pose::Top { 0.0 } else { GROWS.1 * k / 2.0 });
+        let o = (WIN.0 / 2.0 - w / 2.0, 0.0);
         for (t, b) in places(left, w, f) {
             let n = part(t).unwrap_or(0);
             let (b, h, p) = (Rect { x: b.x + o.0, y: b.y + o.1, ..b }, lit.hover[n], lit.press[n]);

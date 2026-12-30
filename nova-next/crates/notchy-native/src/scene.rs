@@ -661,6 +661,10 @@ pub struct Frame {
     pub dot: f32,
     /// seconds since a goal, or since an alert that matters
     pub party: Option<f32>,
+    /// how big the closed island's words (and the alerts'), and the open one's, are in this picture: only
+    /// what is on its way isn't 1
+    pub outer: f32,
+    pub inner: f32,
 }
 /// How long they last: a goal's band and its score, an alert's rings.
 pub const CHEER: f32 = 2.6;
@@ -1680,11 +1684,11 @@ impl Scene {
 
     /// Where the effect's picture starts: it hangs in the middle of the island, or from the screen's edge.
     pub fn fx_at(s: &Surface, fr: &Frame) -> (f32, f32) {
-        let r = fr.rect();
+        let (r, wide) = (fr.rect(), OPEN.0 * fr.inner);
         let x = match fr.pose {
             Pose::Left => r.x,
-            Pose::Right => r.x + r.w - OPEN.0,
-            _ => r.x + (r.w - OPEN.0) / 2.0,
+            Pose::Right => r.x + r.w - wide,
+            _ => r.x + (r.w - wide) / 2.0,
         };
         (s.snap(x), r.y)
     }
@@ -1748,6 +1752,7 @@ impl Scene {
 
     /// The picture, or only what is in the box only of it.
     pub fn draw_in(&mut self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: &Touch, only: Option<Rect>) -> Result<()> {
+        kit.at(s.k);
         let look = theme::now();
         let fr = &Frame { r: look.as_ref().and_then(|t| t.radius).map_or(fr.r, |r| r.min(fr.r)), ..fr.clone() };
         // the island stands on a whole device pixel, and everything in it is placed from there
@@ -1793,8 +1798,16 @@ impl Scene {
             if layer.opacity <= 0.0 {
                 continue;
             }
+            // the open island is drawn smaller than the closed one: what is on its way in or out keeps its own size
+            let q = if which == 4 { fr.inner } else { fr.outer };
+            let whole = r;
+            // the open one's stay in their places while it opens round them: no line of them wraps anew
+            let all = which == 4 && !fr.pose.side();
+            let (w, h) = if all { (OPEN.0, OPEN.1) } else { (fr.w / q, fr.h / q) };
+            let own = Frame { w, h, r: fr.r / q, outer: 1.0, inner: 1.0, ..fr.clone() };
+            let (fr, r) = if q == 1.0 && !all { (fr, r) } else { (&own, Rect { x: s.snap(own.rect().x), ..own.rect() }) };
             let black = which < 3 && theme::black_closed() && !(which == 2 && f.toast.clear());
-            if layer == Layer::IN {
+            if layer == Layer::IN && q == 1.0 {
                 theme::on_black(black, || self.layer(kit, s, which, r, fr, f, t))?;
                 continue;
             }
@@ -1804,7 +1817,11 @@ impl Scene {
                 continue;
             }
             let aside = match self.aside.take() {
-                Some(a) => a,
+                Some(a) if a.k == s.k => a,
+                Some(mut a) => {
+                    a.set_k(s.k);
+                    a
+                }
                 None => Surface::new(kit, s.w, s.h, s.k)?,
             };
             aside.begin();
@@ -1826,12 +1843,13 @@ impl Scene {
                 blur::blur::<4>(&mut p, w, h, layer.blur * s.k);
                 p.iter().map(|v| (v + 0.5) as u8).collect()
             } else {
-                rows.copied().collect()
+                // (row by row: a byte at a time this was half of the frame)
+                aside.pixels().chunks_exact(row).take(h).map(|r| &r[..w * 4]).collect::<Vec<_>>().concat()
             };
             let b = s.bitmap(&Pixels { w, h, px })?;
             self.aside = Some(aside);
-            let (cx, cy) = r.center();
-            s.transform(&about(cx, cy, layer.scale, layer.scale));
+            let ((cx, cy), (from, _), k) = (whole.center(), r.center(), layer.scale * q);
+            s.transform(&Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: cx - from * k, M32: cy - cy * layer.scale });
             s.image(&b, Rect::new(0.0, 0.0, (w * step) as f32 / s.k, (h * step) as f32 / s.k), layer.opacity);
             s.transform(&Matrix3x2::identity());
         }
@@ -1932,8 +1950,10 @@ impl Scene {
             if self.fx_bmp.is_none() {
                 self.fx_bmp = Some(s.bitmap_of(&fx.px, fx.w, fx.h)?);
             }
-            let (x, y) = Self::fx_at(s, fr);
-            s.image_in(self.fx_bmp.as_ref().unwrap(), Rect::new(x, y, fx.w as f32 / s.k, fx.h as f32 / s.k), shape, fr.r)?;
+            // (the next song's banner has it whole)
+            let by = if fr.peek.opacity > 0.0 { 1.0 } else { fr.inner };
+            let (x, y) = Self::fx_at(s, &Frame { inner: by, ..fr.clone() });
+            s.image_in(self.fx_bmp.as_ref().unwrap(), Rect::new(x, y, fx.w as f32 / fx.k * by, fx.h as f32 / fx.k * by), shape, fr.r)?;
             if theme::black_closed() {
                 theme::on_black(true, || s.fill(shape, fr.r, black(1.0 - opened)))?;
             }
