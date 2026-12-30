@@ -24,6 +24,7 @@ use windows::{
 use crate::{ai, call, closed::Face, fx, game, inbox, theme, banners, blur, settings, card, card::Card, grab, lists::{self, Key, Lists}, matches::{self, Matches}, mini, motion::*, names, paint::*, phone, prayer, prayer::Prayer, record::{self, Take}, scene::*, startup, sound::{self, Ask, Told}, song, song::Song, system, timer::{self, Done, Timer}, tray::{self, Pick}};
 
 mod alerts;
+mod bar;
 mod from_phone;
 mod new_version;
 mod month;
@@ -297,6 +298,8 @@ struct Moves {
     side: bool,
     /// a capsule at the screen's bottom, out of a browser's way
     low: bool,
+    /// the bar it opens as there
+    bar: Option<(f32, f32, f32)>,
     /// the mouse is on the open island itself, between its pieces: it grows a little as they do
     on: bool,
     /// the mouse is on the closed notch: it is a little bigger
@@ -339,7 +342,7 @@ struct Moves {
 impl Moves {
     fn new() -> Moves {
         let z = Anim::new(0.0);
-        Moves { side: false, low: false, on: false, touched: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, pull: z, ring: z, level: z, loads: [z; 4], news: z, dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
+        Moves { side: false, low: false, bar: None, on: false, touched: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, pull: z, ring: z, level: z, loads: [z; 4], news: z, dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
     }
     /// Where everything goes for this mode (style.css's transitions). `own`: the alert's or the card's size.
     fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, own: (f32, f32, f32), (alert, clear): (bool, bool), (marks, dots): (u8, bool)) {
@@ -347,6 +350,7 @@ impl Moves {
         let touched = self.touched && mode <= Mode::Compact && !line;
         let size = match mode {
             // (the page keeps another size here, wider and lower: this one is what its tabs were made for)
+            Mode::Open if self.bar.is_some() => self.bar.unwrap_or(OPEN),
             Mode::Open if self.on => (OPEN.0 + 8.0, OPEN.1 + 8.0, OPEN.2),
             Mode::Open => OPEN,
             Mode::Card | Mode::Toast => own,
@@ -368,11 +372,11 @@ impl Moves {
         // to its bigger closed size and back: quick, and no spring
         let grows = mode == Mode::Open && self.shadow.to == 1.0 && self.w.to >= OPEN.0 && !self.w.moving(now);
         let swells = !open && mode != Mode::Toast && (self.w.to - size.0).abs() == SWELL.0 && (self.h.to - size.1).abs() == SWELL.1;
-        let (dur, curve) = if grows { (0.35, SPRING) } else if swells { (0.16, OUT) } else if shrinking { (0.4, SOFT) } else { (0.5, SPRING) };
+        let (dur, curve) = if self.bar.is_some() && mode == Mode::Open { (0.42, bar::GLIDE) } else if self.bar.is_some() && !open && !swells { (0.28, bar::GLIDE) } else if grows { (0.35, SPRING) } else if swells { (0.16, OUT) } else if shrinking { (0.4, SOFT) } else { (0.5, SPRING) };
         let on = open as u8 as f32;
         self.w.go(now, size.0, dur, 0.0, curve);
         self.h.go(now, size.1, dur, 0.0, curve);
-        self.r.go(now, size.2, 0.5, 0.0, SPRING);
+        if self.bar.is_some() { self.r.go(now, size.2, dur, 0.0, curve) } else { self.r.go(now, size.2, 0.5, 0.0, SPRING) }
         self.shadow.go(now, on, 0.4, 0.0, OUT);
         self.tint.go(now, on, 0.4, 0.0, OUT);
         self.glow.go(now, ((matches!(mode, Mode::Open | Mode::Peek) && song) || mode == Mode::Card || (mode == Mode::Toast && alert)) as u8 as f32, 0.6, 0.0, OUT);
@@ -531,6 +535,7 @@ struct App {
     wings: Option<wings::Wings>,
     /// where it belongs, while it is out of a browser's way
     home: Option<Place>,
+    bar: bar::Bar,
     /// what is left of a wheel's last move, and when two fingers last made one
     turned: (i32, Option<Instant>),
     /// a made-up mouse on the screen (tests)
@@ -1024,7 +1029,7 @@ pub fn run(trial: Trial) -> Result<()> {
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, screened: false, aside: false, inside: None, pace: Pace::default(), lit_last: Vec::new(), lit_only: false, look: now, closing: false, far: true, line: false, line_off: None, browser: None, full: true, covered: true, recording: false, take: None, phone: None, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, note_h: 0.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), news: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
-            three, wings: None, home: None, turned: (0, None), mouse: None,
+            three, wings: None, home: None, bar: bar::Bar::new(), turned: (0, None), mouse: None,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, fx: Moving { t: 3.0, age: 0.0, rate: 0.0, beat: fx::Beat::default(), at: now }, over_fx: None, fx_first: None, lifting: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), layout: HKL::default(), failed: 0,
         };
@@ -1602,7 +1607,7 @@ impl App {
 
     /// The closed island's words on the screen's side.
     fn show_side(&mut self) {
-        if !self.place.pose.side() && !self.three {
+        if !self.place.pose.side() && !self.three && !self.bar_on() {
             return;
         }
         let t = unsafe { GetLocalTime() };
@@ -1947,7 +1952,7 @@ impl App {
             let mut p = POINT { x: (x * k) as i32, y: (y * k) as i32 };
             let _ = unsafe { ClientToScreen(self.hwnd, &mut p) };
             let at = self.s.at.get();
-            (p.x, p.y) = (p.x + at.0, p.y + at.1);
+            (p.x, p.y) = (p.x + at.0, p.y + at.1 - (self.card_up() * k) as i32);
             self.month = month::Month::open(self.hwnd, (p.x, p.y), k, self.facts.timer.form.date);
         }
     }
@@ -2076,7 +2081,7 @@ impl App {
     /// The held slider follows the mouse.
     fn slide_to(&mut self, now: Instant, x: f32) {
         let Some(t) = self.slide else { return };
-        let v = along_slider(t, &self.facts.sound, x);
+        let v = self.bar_along(t, x).unwrap_or_else(|| along_slider(t, &self.facts.sound, x));
         if let Target::App(i) = t {
             if let Some(a) = self.facts.sound.apps.get_mut(i) {
                 (a.vol, self.dirty) = (v, true);
@@ -2295,7 +2300,7 @@ impl App {
             let b = (b >= 0).then_some(b);
             if b.is_none() || now >= self.bright_until {
                 let changed = b.is_some() && self.facts.sys.bright.is_some() && b != self.facts.sys.bright;
-                self.dirty |= b != self.facts.sys.bright && self.mode == Mode::Open && (self.facts.tab == 4 || self.facts.wide);
+                self.dirty |= b != self.facts.sys.bright && self.mode == Mode::Open && (self.facts.tab == 4 || self.facts.wide || self.facts.bar.is_some());
                 self.facts.sys.bright = b;
                 if changed && self.mode != Mode::Open && self.features.bool("hudBrightness") {
                     let to = b.unwrap_or(0);
@@ -2436,7 +2441,7 @@ impl App {
         let (docked, slow) = (self.home.is_some(), self.is_line() || self.home.is_some());
         let line = self.is_line() && !docked;
         let moved = self.pace.see(now, (x, y), if slow { STILL } else { CALM });
-        let r = self.with_wings(self.island(now));
+        let r = self.with_card(self.with_wings(self.island(now)));
         let (fx, fy) = ((r.x - x).max(x - r.x - r.w).max(0.0), (r.y - y).max(y - r.y - r.h).max(0.0));
         self.far = fx.hypot(fy) > 400.0;
         // a mouse on its way here is seen at the display's own pace; one that rests costs nothing more
@@ -2542,6 +2547,7 @@ impl App {
         let r = Rect::new((WIN_W - OPEN.0) / 2.0, 0.0, OPEN.0, OPEN.1);
         match self.mode {
             Mode::Card => Scene::card_hit(x, y),
+            Mode::Open if self.facts.bar.is_some() => self.bar_hit(x, y),
             Mode::Open => Places::new(&self.kit, r, &self.facts, &tab_looks(self.facts.tab)).hit(&self.kit, &self.facts, x, y),
             _ => None,
         }
@@ -2759,15 +2765,16 @@ impl App {
                     self.click(now, down.unwrap());
                 }
             }
-            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == 2 && self.facts.timer.chips.len() > 3 && over_days(self.cursor().0, self.cursor().1) => {
+            WM_MOUSEWHEEL if self.bar_wheel(now, (m.wParam.0 >> 16) as i16 as i32) => {}
+            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == 2 && self.facts.timer.chips.len() > 3 && over_days(self.over_tab().0, self.over_tab().1) => {
                 // a day a notch, as the page's row settles
                 let v = &mut self.facts.timer;
                 let down = ((m.wParam.0 >> 16) as i16) < 0;
                 v.scroll = if down { (v.scroll + 1).min(v.chips.len() - 3) } else { v.scroll.saturating_sub(1) };
                 self.dirty = true;
             }
-            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == 3 && apps_over(&self.facts.sound, self.cursor().0, self.cursor().1) > 0.0 => {
-                let most = apps_over(&self.facts.sound, self.cursor().0, self.cursor().1);
+            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == 3 && apps_over(&self.facts.sound, self.over_tab().0, self.over_tab().1) > 0.0 => {
+                let most = apps_over(&self.facts.sound, self.over_tab().0, self.over_tab().1);
                 let v = &mut self.facts.sound;
                 // 100 px a notch, as the browser
                 v.scroll = (v.scroll - (m.wParam.0 >> 16) as i16 as f32 / 1.2).clamp(0.0, most);
@@ -2789,26 +2796,26 @@ impl App {
                 f.scroll = (f.scroll - (m.wParam.0 >> 16) as i16 as f32 / 1.2).clamp(0.0, whole_over(&self.kit, &f.text));
                 self.dirty = true;
             }
-            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == MATCHES && self.cursor().1 >= 54.0 && self.facts.matches.as_ref().is_some_and(|v| v.game.is_some()) => {
+            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == MATCHES && self.over_tab().1 >= 54.0 && self.facts.matches.as_ref().is_some_and(|v| v.game.is_some()) => {
                 if let Some(g) = self.facts.matches.as_ref().and_then(|v| v.game.as_ref()).filter(|g| !g.lineups) {
                     self.matches.scroll_game(g, (m.wParam.0 >> 16) as i16 <= 0);
                 }
                 self.show_matches();
             }
-            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == MATCHES && self.cursor().1 >= 54.0 && self.facts.matches.as_ref().is_some_and(|v| v.table.is_some()) => {
+            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == MATCHES && self.over_tab().1 >= 54.0 && self.facts.matches.as_ref().is_some_and(|v| v.table.is_some()) => {
                 let t = self.facts.matches.as_ref().and_then(|v| v.table.clone()).unwrap_or_default();
                 self.matches.scroll(&t, (m.wParam.0 >> 16) as i16 <= 0);
                 self.show_matches();
             }
-            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == MATCHES && self.cursor().1 >= 168.0 && self.facts.matches.as_ref().is_some_and(|v| v.rows.len() > MATCH_ROWS) => {
+            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == MATCHES && self.over_tab().1 >= 168.0 && self.facts.matches.as_ref().is_some_and(|v| v.rows.len() > MATCH_ROWS) => {
                 let v = self.facts.matches.as_mut().unwrap();
                 v.at = if (m.wParam.0 >> 16) as i16 > 0 { v.at.saturating_sub(1) } else { (v.at + 1).min(v.rows.len() - MATCH_ROWS) };
                 self.dirty = true;
             }
-            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && matches!(self.facts.tab, 5 | 6) && rows_over(self.facts.tab == 6, &self.facts.lists, self.cursor().0, self.cursor().1) > 0 => {
+            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && matches!(self.facts.tab, 5 | 6) && rows_over(self.facts.tab == 6, &self.facts.lists, self.over_tab().0, self.over_tab().1) > 0 => {
                 // the page's 100 px a notch settle on the second row on
                 let clips = self.facts.tab == 6;
-                let most = rows_over(clips, &self.facts.lists, self.cursor().0, self.cursor().1);
+                let most = rows_over(clips, &self.facts.lists, self.over_tab().0, self.over_tab().1);
                 let row = &mut self.facts.lists.scroll[clips as usize];
                 *row = if (m.wParam.0 >> 16) as i16 > 0 { row.saturating_sub(2) } else { (*row + 2).min(most) };
                 self.dirty = true;
@@ -3207,6 +3214,7 @@ impl App {
                 self.play_lock = Some((self.song.playing, now + Duration::from_millis(1800)));
                 self.take_song();
             }
+            Target::Tab(i) if self.facts.bar.is_some() => self.press_tool(now, i),
             Target::Tab(i) => self.select(now, i),
             Target::Keep => {
                 // let go, it closes once the mouse leaves
@@ -3351,6 +3359,7 @@ impl App {
     }
 
     fn select(&mut self, now: Instant, tab: usize) {
+        let tab = if !self.bar_on() { tab } else if let Some(t) = self.tool(now, Some(tab).filter(|t| *t != 0)) { t } else { return };
         if tab != self.facts.tab {
             self.leave_alerts();
             (self.facts.tab, self.dirty) = (tab, true);
@@ -3444,7 +3453,7 @@ impl App {
         let song = self.song.has && self.song.playing && !self.song.front && self.features.bool("mediaPill");
         // while it only works, the song keeps the notch
         let ai = self.ai_view.filter(|v| !song || v.state != ai::State::Working);
-        self.m.low = self.home.is_some();
+        (self.m.low, self.m.bar) = (self.home.is_some(), self.bar_on().then(|| crate::scene::bar::size(&self.facts)));
         let next = if !held && toast && (self.facts.toast.stays || self.card.is_some() || (kept && !self.hover)) {
             Mode::Toast
         } else if !held && self.card.is_some() {
@@ -3520,7 +3529,7 @@ impl App {
     // ---- a moving theme ----
     /// Its effect as it is now, in the scene; true when that is a new picture.
     fn stage(&mut self, now: Instant) -> bool {
-        let Some(kind) = theme::now().and_then(|t| t.live) else {
+        let Some(kind) = theme::now().and_then(|t| t.live).filter(|_| !self.bar_on()) else {
             (self.over_fx, self.lifting, self.fx_first) = (None, None, None);
             (self.scene.fx, self.scene.fx_bmp) = (None, None);
             return false;
@@ -3549,7 +3558,7 @@ impl App {
     }
     /// It moves: the island is open, and a song plays or it has just opened.
     fn fx_runs(&self) -> bool {
-        self.mode == Mode::Open && (self.song.playing || self.fx.age < FX_ENTRY || self.fx.rate > 0.02) && theme::now().is_some_and(|t| t.live.is_some())
+        !self.bar_on() && self.mode == Mode::Open && (self.song.playing || self.fx.age < FX_ENTRY || self.fx.rate > 0.02) && theme::now().is_some_and(|t| t.live.is_some())
     }
     fn fx_step(&self) -> Duration {
         if self.facts.sys.bat.is_some_and(|b| !b.1) { FX_SPARING } else { FX_EVERY }
@@ -3593,7 +3602,10 @@ impl App {
         if self.party.is_some_and(|t| (now - t).as_secs_f32() >= if self.mode == Mode::Peek { CHEER } else if self.mode == Mode::Toast && self.facts.toast.clear() { COMES } else { RINGS }) {
             self.party = None;
         }
-        let moving = self.m.moving(now) || self.fade > 0 || self.shaken.is_some() || self.party.is_some();
+        let tool = self.bar_step(now);
+        // over a browser there is only the whole picture: no part of it is put back alone
+        let bar_up = self.facts.bar.is_some() && self.mode == Mode::Open;
+        let moving = tool || self.m.moving(now) || self.fade > 0 || self.shaken.is_some() || self.party.is_some();
         // Landing is a frame of its own: the last one drawn on the move was still on its way, far from
         // the end after a stall, and would stay on the screen.
         let landed = std::mem::replace(&mut self.moved, moving) && !moving;
@@ -3608,7 +3620,7 @@ impl App {
             Some(v) => v * self.song.dur,
             None => self.song.now(self.song_at),
         };
-        let bar = if self.mode == Mode::Open && self.facts.tab == 0 && self.song.dur > 0.0 { (self.facts.pos as u32, (self.facts.pos / self.song.dur * 244.0 * self.place.k).round() as i32) } else if self.timer.active() && (self.mode == Mode::Compact || (self.mode == Mode::Open && self.facts.tab == 2)) {
+        let bar = if bar_up && self.facts.tab == 0 { (0, 0) } else if self.mode == Mode::Open && self.facts.tab == 0 && self.song.dur > 0.0 { (self.facts.pos as u32, (self.facts.pos / self.song.dur * 244.0 * self.place.k).round() as i32) } else if self.timer.active() && (self.mode == Mode::Compact || (self.mode == Mode::Open && self.facts.tab == 2)) {
             // its seconds, and its ring by half pixels
             let v = &self.facts.timer;
             (v.left.ceil() as u32, if self.mode == Mode::Open { (v.part * 707.0 * self.place.k) as i32 } else { 0 })
@@ -3627,10 +3639,10 @@ impl App {
             Mode::Card => !self.facts.paused,
             Mode::Peek => self.song.playing && !self.goal_shown(),
             Mode::Compact => !self.is_line() && !self.facts.timer.notch && !self.facts.taken(),
-            Mode::Open => self.song.playing && self.facts.tab == 0,
+            Mode::Open => self.song.playing && self.facts.tab == 0 && !bar_up,
             _ => false,
         };
-        let meters = self.mode == Mode::Open && self.facts.tab == 4;
+        let meters = self.mode == Mode::Open && self.facts.tab == 4 && !bar_up;
         // where only a button's light landed, its own place is enough
         let light = landed && self.lit_only && (self.under.is_some() || !(wave || meters));
         self.dirty |= landed && !light;
@@ -3684,12 +3696,12 @@ impl App {
             self.m.thumb[0].go(now, to.0, 0.42, 0.0, SPRING);
             self.m.thumb[1].go(now, to.1, 0.42, 0.0, SPRING);
         }
-        let fr = Frame { cx: WIN_W / 2.0 + shaken + self.m.pull.get(now), left: if moving || !wave { self.time_left() } else { None }, ..self.frame(now, if moving { Some(self.clock(now)) } else { None }) };
+        let fr = Frame { cx: WIN_W / 2.0 + shaken + self.m.pull.get(now), left: if moving || !wave { self.time_left() } else { None }, ..self.frame(now, if moving || bar_up { Some(self.clock(now)) } else { None }) };
         let t = Touch { hover: self.m.hover.map(|a| a.get(now)), press: self.m.press.map(|a| a.get(now)) };
         // a second of the timer in a still picture: only its own box, in the picture and on the screen
-        let still = !moving && !light && self.over_fx.is_none() && self.shown && !self.dirty && !wave && !meters && (self.timer.active() || (self.mode == Mode::Compact && self.facts.ai_shown().is_some())) && self.facts.rec.is_none() && self.facts.face != Face::Ring;
+        let still = !bar_up && !moving && !light && self.over_fx.is_none() && self.shown && !self.dirty && !wave && !meters && (self.timer.active() || (self.mode == Mode::Compact && self.facts.ai_shown().is_some())) && self.facts.rec.is_none() && self.facts.face != Face::Ring;
         // a button that lights up: only its own place, the rest of the picture stays
-        let button = ((moving || light) && self.mode == Mode::Open && self.shown && !self.dirty && bar == self.drawn_bar && self.fade == 0 && self.shaken.is_none() && self.party.is_none() && !self.m.travels(now) && self.over_fx.is_none() && self.scene.fx.is_none()).then(|| {
+        let button = (!bar_up && (moving || light) && self.mode == Mode::Open && self.shown && !self.dirty && bar == self.drawn_bar && self.fade == 0 && self.shaken.is_none() && self.party.is_none() && !self.m.travels(now) && self.over_fx.is_none() && self.scene.fx.is_none()).then(|| {
             let p = Places::new(&self.kit, fr.room(), &self.facts, &fr.tabs);
             let b = self.m.lit(now).chain(self.lit_last.iter().copied()).map(|i| p.area(i)).reduce(|a, b| a.with(b))?;
             // what moves on its own over the picture is not in it: a box across that is the whole picture's
@@ -3984,7 +3996,7 @@ impl App {
     fn put(&self, part: Option<RECT>) {
         let size = SIZE { cx: self.s.w, cy: self.s.h };
         let (at, zero) = (POINT { x: self.spot().x(), y: self.spot().y() }, POINT::default());
-        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
+        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: self.bar.alpha, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
         let part = part.as_ref().map_or(std::ptr::null(), |r| r as *const RECT);
         let info = UPDATELAYEREDWINDOWINFO { cbSize: std::mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32, pptDst: &at, psize: &size, hdcSrc: self.s.dc, pptSrc: &zero, pblend: &blend, dwFlags: ULW_ALPHA, prcDirty: part, ..Default::default() };
         unsafe {

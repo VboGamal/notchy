@@ -4,6 +4,7 @@
 use windows::{core::Result, Win32::{Foundation::RECT, Graphics::Direct2D::ID2D1Bitmap}};
 use windows_numerics::{Matrix3x2, Vector2};
 
+pub mod bar;
 pub mod wings;
 
 use crate::{ai, fx::{self, Fx}, closed, closed::{Face, Mood}, inbox, theme, blur, card, card::Card, paint::*, lists::{self, Kind}, matches::{self, Stage}, names, prayer, qr, sound, system, timer::{self, Phase}};
@@ -186,6 +187,8 @@ fn hsl(h: u32, s: f32, l: f32) -> Rgba {
 /// The song and the small facts the open island shows.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Facts {
+    /// it is at the bottom, over a browser, and opens as a bar
+    pub bar: Option<bar::View>,
     /// the player's name
     pub app: String,
     pub time: String,
@@ -775,6 +778,10 @@ pub struct Scene {
     pub fx_bmp: Option<ID2D1Bitmap>,
     /// this colour in the effect's place: what lies over it is taken apart from two such pictures
     pub plate: Option<Rgba>,
+    /// it opens as the bar over a browser: see-through or not
+    veil: Option<bool>,
+    /// the bar's tool while its card comes or goes: drawn once, then only moved
+    tool_pic: Option<bar::Picture>,
     glass: Option<Pixels>,
     glass_bmp: Option<ID2D1Bitmap>,
     art: Art,
@@ -1577,11 +1584,11 @@ fn about(x: f32, y: f32, sx: f32, sy: f32) -> Matrix3x2 {
 
 impl Scene {
     pub fn new() -> Scene {
-        Scene { fx: None, fx_bmp: None, plate: None, crests: Default::default(), apps: Default::default(), glass: None, glass_bmp: None, art: Art::default(), card: None, art_bmp: [None, None], pic: None, aside: None }
+        Scene { fx: None, fx_bmp: None, plate: None, veil: None, tool_pic: None, crests: Default::default(), apps: Default::default(), glass: None, glass_bmp: None, art: Art::default(), card: None, art_bmp: [None, None], pic: None, aside: None }
     }
     /// What belongs to a surface that is gone is made again.
     pub fn renew(&mut self) {
-        (self.glass_bmp, self.art_bmp, self.aside) = (None, [None, None], None);
+        (self.glass_bmp, self.art_bmp, self.aside, self.tool_pic) = (None, [None, None], None, None);
     }
     pub fn set_glass(&mut self, g: Option<Vec<u8>>) {
         self.set_glass_of(g, WIN_W as usize, WIN_H as usize);
@@ -1748,6 +1755,7 @@ impl Scene {
 
     /// The picture, or only what is in the box only of it.
     pub fn draw_in(&mut self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: &Touch, only: Option<Rect>) -> Result<()> {
+        self.veil = f.bar.map(|b| b.clear);
         let look = theme::now();
         let fr = &Frame { r: look.as_ref().and_then(|t| t.radius).map_or(fr.r, |r| r.min(fr.r)), ..fr.clone() };
         // the island stands on a whole device pixel, and everything in it is placed from there
@@ -1850,6 +1858,7 @@ impl Scene {
                 _ if fr.pose.side() && fr.open == Layer::OUT => (r.x + (r.w - run) / 2.0 + along, r.y + 10.0),
                 Dots::Closed => (r.x + r.w - 12.0 - run + along, r.y + (r.h - d) / 2.0),
                 Dots::Toast => (r.x + r.w - 6.0 - d, r.y + (r.h - run) / 2.0 + along),
+                Dots::Open if f.bar.is_some() && fr.look == Look::Open => (r.x + (r.w - run) / 2.0 + along, r.y + 3.0),
                 _ => (r.x + r.w - 26.0 - run + along, r.y + 12.0),
             };
             let b = Rect::new(x, y, d, d).inset(d / 2.0 * (1.0 - fr.dot));
@@ -1863,6 +1872,9 @@ impl Scene {
             s.fill(b, b.w / 2.0, c)?;
         }
         s.pop();
+        if let Some(v) = f.bar {
+            self.bar_card(kit, s, fr, f, v, t)?;
+        }
         if only.is_some() {
             s.pop_box();
         }
@@ -1914,6 +1926,12 @@ impl Scene {
     }
 
     fn surface(&mut self, kit: &Kit, s: &Surface, r: Rect, shape: Rect, fr: &Frame, paint: (f32, Option<(Rgba, f32)>)) -> Result<()> {
+        if let Some(clear) = self.veil.filter(|_| matches!(fr.look, Look::Open | Look::Closed)) {
+            self.veil = None;
+            let done = self.bar_surface(kit, s, r, shape, fr, paint, clear);
+            self.veil = Some(clear);
+            return done;
+        }
         let look = theme::now();
         // every coat has its own soft edge, as in the page: together they make the corners fuller
         let (smoke, hue) = paint;
@@ -2057,6 +2075,7 @@ impl Scene {
             }
             5 => self.peek(kit, s, r, fr, f),
             3 => self.reminder(kit, s, r, fr, f, t),
+            _ if f.bar.is_some() => self.bar(kit, s, r, fr, f, f.bar.unwrap_or_default(), t),
             _ => self.open(kit, s, Rect { x: s.snap(fr.room().x), ..fr.room() }, fr, f, t),
         }
     }

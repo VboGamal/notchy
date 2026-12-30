@@ -72,7 +72,7 @@ pub fn steps(left: &mut i32, delta: i32) -> f32 {
 impl App {
     /// How wide each piece is here; None: the island is one card.
     fn wing_room(&self) -> Option<f32> {
-        if !self.three || self.spot().pose.side() {
+        if !self.three || self.spot().pose.side() || self.bar_on() {
             return None;
         }
         let p = self.spot();
