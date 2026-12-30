@@ -45,17 +45,21 @@ impl Wings {
     }
 }
 
-/// Which way the user's fingers go: up is more, on a touchpad too, where Windows turns the page the
-/// other way unless Settings says so.
-fn upwards(delta: i32) -> i32 {
-    // shortcut: a mouse's notches are whole 120s and a touchpad's steps are not; a mouse with a finer wheel is taken for one, until raw input is read
-    if delta % 120 == 0 {
-        return delta;
+/// Two fingers' move, not a mouse's whole notch; a 120 among theirs is theirs too.
+// shortcut: a mouse with a finer wheel is taken for a touchpad, until raw input is read
+fn fingers(delta: i32, last: &mut Option<Instant>, now: Instant) -> bool {
+    let on = delta % 120 != 0 || last.is_some_and(|t| now - t < Duration::from_millis(300));
+    if on {
+        *last = Some(now);
     }
+    on
+}
+/// Two fingers up are more: Windows says it the other way round unless its Settings do not.
+fn upwards(delta: i32) -> i32 {
     let mut v = 0u32;
     let mut n = 4u32;
     let read = unsafe { windows::Win32::System::Registry::RegGetValueW(windows::Win32::System::Registry::HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad"), w!("ScrollDirection"), windows::Win32::System::Registry::RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as *mut _), Some(&mut n)) };
-    if read.is_ok() && v == 0 { -delta } else { delta }
+    if read.is_err() || v == 0 { -delta } else { delta }
 }
 /// Whole steps of 1% out of small moves; what is left waits for the next.
 pub fn steps(left: &mut i32, delta: i32) -> f32 {
@@ -208,7 +212,7 @@ impl App {
 
     /// Which piece the mouse is on, for the light and for its growing.
     fn wing_over(&mut self, now: Instant, over: Option<(bool, Option<Target>)>) {
-        let Some(v) = self.wings.as_mut().filter(|v| v.over != over) else { return };
+        let Some(v) = self.wings.as_mut() else { return };
         v.over = over;
         for (i, one) in v.both.iter_mut().enumerate() {
             let on = over.is_some_and(|o| o.0 == (i == 0));
@@ -222,6 +226,9 @@ impl App {
     }
     /// The mouse went on without a word: the pieces are looked at with the island.
     pub fn wing_poll(&mut self, now: Instant) {
+        if self.mouse.is_some() {
+            return;
+        }
         let mut p = POINT::default();
         let _ = unsafe { GetCursorPos(&mut p) };
         let under = unsafe { WindowFromPoint(p) };
@@ -258,21 +265,22 @@ impl App {
                 let Some(t) = hit else { return };
                 let v = self.wings.as_mut().unwrap();
                 v.down = Some(t);
+                // let go of beside it, it is let go of too
+                unsafe { SetCapture(m.hwnd) };
                 if let Some(i) = wings::part(t).filter(|i| *i < TABS) {
                     v.press[i].go(now, 1.0, 0.2, 0.0, OUT);
                     return;
                 }
-                unsafe { SetCapture(m.hwnd) };
                 self.set_level(now, t, wings::along(t, w, &self.facts, x));
             }
             WM_LBUTTONUP => {
                 let v = self.wings.as_mut().unwrap();
                 v.press.iter_mut().for_each(|a| a.go(now, 0.0, 0.35, 0.0, SPRING));
                 let down = v.down.take();
-                if matches!(down, Some(Target::Bright | Target::Volume)) {
-                    let _ = unsafe { ReleaseCapture() };
-                    self.wing_over(now, on.then_some((left, hit)));
-                } else if let Some(t) = down.filter(|t| Some(*t) == hit) {
+                let _ = unsafe { ReleaseCapture() };
+                // (nothing is held now: another part may be lit)
+                self.wing_over(now, on.then_some((left, hit)));
+                if let Some(t) = down.filter(|t| Some(*t) == hit && !matches!(t, Target::Bright | Target::Volume)) {
                     self.click(now, t);
                 }
             }
@@ -292,7 +300,8 @@ impl App {
 
     /// A wheel's or two fingers' move over the brightness or the volume. False: too small to change it yet.
     pub fn turn(&mut self, now: Instant, t: Target, delta: i32) -> bool {
-        let step = steps(&mut self.turned, upwards(delta));
+        let delta = if fingers(delta, &mut self.turned.1, now) { upwards(delta) } else { delta };
+        let step = steps(&mut self.turned.0, delta);
         if step == 0.0 {
             return false;
         }
@@ -321,5 +330,14 @@ mod tests {
         assert!((sum - 0.03).abs() < 1e-6 && left == 0, "{sum} {left}");
         // a mouse's notch is 3%, as before
         assert_eq!(steps(&mut left, -120), -0.03);
+    }
+
+    #[test]
+    fn a_touchpad_is_known_by_its_steps() {
+        let (now, mut last) = (Instant::now(), None);
+        assert!(!fingers(120, &mut last, now));
+        assert!(fingers(-37, &mut last, now));
+        assert!(fingers(-120, &mut last, now + Duration::from_millis(20)));
+        assert!(!fingers(120, &mut last, now + Duration::from_secs(2)));
     }
 }

@@ -531,8 +531,10 @@ struct App {
     wings: Option<wings::Wings>,
     /// where it belongs, while it is out of a browser's way
     home: Option<Place>,
-    /// what is left of a wheel's last move
-    turned: i32,
+    /// what is left of a wheel's last move, and when two fingers last made one
+    turned: (i32, Option<Instant>),
+    /// a made-up mouse on the screen (tests)
+    mouse: Option<POINT>,
     hwnd: HWND,
     trial: Trial,
     times: Vec<(f32, f32, f32)>,
@@ -1022,7 +1024,7 @@ pub fn run(trial: Trial) -> Result<()> {
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, screened: false, aside: false, inside: None, pace: Pace::default(), lit_last: Vec::new(), lit_only: false, look: now, closing: false, far: true, line: false, line_off: None, browser: None, full: true, covered: true, recording: false, take: None, phone: None, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, note_h: 0.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), news: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
-            three, wings: None, home: None, turned: 0,
+            three, wings: None, home: None, turned: (0, None), mouse: None,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, fx: Moving { t: 3.0, age: 0.0, rate: 0.0, beat: fx::Beat::default(), at: now }, over_fx: None, fx_first: None, lifting: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), layout: HKL::default(), failed: 0,
         };
@@ -1264,7 +1266,10 @@ impl App {
     /// Settings changed something.
     fn settle(&mut self, now: Instant) {
         let found_by_itself = self.features.bool("autoLocation");
+        let spot = |f: &Features| (f.bool("browserLine"), f.get()["browserSpot"].clone());
+        let was = spot(&self.features);
         self.features = Features::load(Store::new(self.dir.clone()));
+        let moves = spot(&self.features) != was;
         *self.ctx.features.lock().unwrap() = self.features.get();
         self.dots.store(self.features.bool("privacyDots"), std::sync::atomic::Ordering::Relaxed);
         self.facts.alerts = self.features.bool("prayerAlerts");
@@ -1273,10 +1278,13 @@ impl App {
         theme::set_accent(self.features.get()["accent"].as_str().and_then(css_color));
         self.three = self.features.get()["openLook"] != "card";
         self.wings = None;
-        if let Some(p) = self.home.take() {
-            self.go_to(p);
+        // beside a browser another way: from where it belongs
+        if moves {
+            if let Some(p) = self.home.take() {
+                self.go_to(p);
+            }
+            self.line = false;
         }
-        self.line = false;
         theme::wear_closed(self.features.bool("closedTheme"));
         if names::choose(self.features.get()["teamName"].as_str().unwrap_or("")) && cfg!(feature = "store") {
             self.scene.forget_names();
@@ -2307,7 +2315,8 @@ impl App {
             self.battery(now, was, bat);
         }
         let px = |k: &str| v["browser"][k].as_i64().unwrap_or(0) as i32;
-        self.browser = v["browser"].is_object().then(|| RECT { left: px("x"), top: px("y"), right: px("x") + px("w"), bottom: px("y") + px("h") });
+        // (hidden, only a made-up one: what is really in front doesn't count)
+        self.browser = if self.trial.hidden { self.browser } else { v["browser"].is_object().then(|| RECT { left: px("x"), top: px("y"), right: px("x") + px("w"), bottom: px("y") + px("h") }) };
         if let Some(n) = v["clip"].as_f64() {
             // private copies (from password managers) are never read, and a trial reads none
             let new = self.copies.replace(n).is_some_and(|was| was != n) && v["clipPriv"] != true && !self.trial.hidden;
@@ -2387,6 +2396,7 @@ impl App {
         unsafe {
             let _ = GetCursorPos(&mut p);
         }
+        let p = self.mouse.unwrap_or(p);
         let (at, p2) = (self.s.at.get(), self.spot());
         ((p.x - p2.x() - at.0) as f32 / p2.k, (p.y - p2.y() - at.1) as f32 / p2.k)
     }
@@ -2441,7 +2451,7 @@ impl App {
         // an alert or a card is there to be clicked: it takes the mouse at once
         let clickable = self.mode == Mode::Card || (self.mode == Mode::Toast && self.facts.toast.stays);
         let pad = if self.active { 8.0 } else if self.is_line() { 6.0 } else { 2.0 };
-        if fx > pad || fy > pad || self.trial.hidden {
+        if fx > pad || fy > pad || (self.trial.hidden && self.mouse.is_none()) {
             if !self.active && self.inside.is_some() {
                 self.warm(0);
             }
@@ -2608,17 +2618,18 @@ impl App {
                     self.home = Some(p);
                     self.line = to.pose.side();
                     self.go_to(to);
+                    // it grows in where it comes
+                    self.m.w = Anim::new(24.0);
                 }
                 _ => {
                     self.line = want;
                     if let Some(home) = self.home.take() {
                         self.go_to(home);
+                        self.m.w = Anim::new(24.0);
                     }
                     self.come();
                 }
             }
-            // it grows in where it comes
-            self.m.w = Anim::new(24.0);
         }
     }
 
@@ -2950,6 +2961,12 @@ impl App {
                     2 => phone::News::Text("See you at the station at six".into()),
                     _ => phone::News::Text("https://example.com/recipe".into()),
                 }),
+                // a browser fills the display (1) or is gone (0); the mouse at x + 65536 y on the screen, or nowhere (-1)
+                32 => {
+                    let p = self.home.unwrap_or(self.place);
+                    self.browser = (m.lParam.0 != 0).then(|| RECT { left: p.left, top: p.top, right: p.left + p.width, bottom: p.top + (p.work.1 * p.k) as i32 });
+                }
+                33 => self.mouse = (m.lParam.0 >= 0).then(|| POINT { x: (m.lParam.0 & 0xffff) as i32, y: (m.lParam.0 >> 16) as i32 }),
                 n => self.select(now, n - 3),
             },
             MOVED => {
