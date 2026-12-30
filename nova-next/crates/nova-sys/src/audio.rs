@@ -1,33 +1,66 @@
-//! The default speaker's volume and mute (Audio in NovaHelper.cs). The device is looked up on
-//! every call, so switching to headphones is followed without any extra work.
+//! The default speaker's volume and mute (Audio in NovaHelper.cs). Which device is the default is
+//! asked on every call, so switching to headphones is followed without any extra work.
+use std::{cell::RefCell, sync::atomic::{AtomicU32, Ordering::Relaxed}};
+
 use windows::{
-    core::GUID,
+    core::{GUID, HSTRING},
     Win32::{
-        Media::Audio::{eMultimedia, eRender, Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator, MMDeviceEnumerator},
+        Media::Audio::{eMultimedia, eRender, EDataFlow, Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator, MMDeviceEnumerator},
         System::Com::{CoCreateInstance, CLSCTX_ALL},
     },
 };
 
-fn endpoint() -> windows::core::Result<IAudioEndpointVolume> {
+/// Another speaker was found to be the default: what is kept of the last one is of no use.
+static SPEAKER: AtomicU32 = AtomicU32::new(0);
+
+/// Asks the default speaker's (or microphone's) volume control. It is kept as long as the default
+/// stays the same: making one takes six times as long as asking it, and it is asked all day.
+fn endpoint<T>(flow: EDataFlow, ask: impl FnOnce(&IAudioEndpointVolume) -> windows::core::Result<T>) -> windows::core::Result<T> {
+    type Kept = Option<(IMMDeviceEnumerator, HSTRING, IAudioEndpointVolume)>;
+    thread_local!(static KEPT: RefCell<[Kept; 2]> = const { RefCell::new([None, None]) });
+    let i = (flow == eCapture) as usize;
+    // out of its place while it is used, and not put back after an error: the device went, or
+    // Windows' sound service did, and the next call starts anew
+    let mut kept = KEPT.with_borrow_mut(|all| all[i].take());
     unsafe {
-        let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        let dev = en.GetDefaultAudioEndpoint(eRender, eMultimedia)?;
-        dev.Activate(CLSCTX_ALL, None)
+        let en = match &kept {
+            Some(k) => k.0.clone(),
+            None => {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?
+            }
+        };
+        let dev = en.GetDefaultAudioEndpoint(flow, eMultimedia)?;
+        let p = dev.GetId()?;
+        let id = p.to_hstring();
+        CoTaskMemFree(Some(p.0 as _));
+        if kept.as_ref().is_none_or(|k| k.1 != id) {
+            kept = Some((en, id, dev.Activate(CLSCTX_ALL, None)?));
+            if flow == eRender {
+                SPEAKER.fetch_add(1, Relaxed);
+            }
+        }
+        let k = kept.unwrap();
+        let answer = ask(&k.2)?;
+        KEPT.with_borrow_mut(|all| all[i] = Some(k));
+        Ok(answer)
     }
 }
 
 /// How loud what is played is now, 0 to 1. The meter is kept: it is asked for at every step of the sound line.
 pub fn peak() -> windows::core::Result<f32> {
     use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
-    thread_local!(static METER: std::cell::RefCell<Option<IAudioMeterInformation>> = const { std::cell::RefCell::new(None) });
+    thread_local!(static METER: RefCell<Option<(u32, IAudioMeterInformation)>> = const { RefCell::new(None) });
     METER.with_borrow_mut(|m| {
-        if m.is_none() {
+        // (the meter of a speaker that is no longer the default answers on, with silence)
+        let speaker = SPEAKER.load(Relaxed);
+        if m.as_ref().is_none_or(|m| m.0 != speaker) {
             unsafe {
                 let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-                *m = Some(en.GetDefaultAudioEndpoint(eRender, eMultimedia)?.Activate(CLSCTX_ALL, None)?);
+                *m = Some((speaker, en.GetDefaultAudioEndpoint(eRender, eMultimedia)?.Activate(CLSCTX_ALL, None)?));
             }
         }
-        let level = unsafe { m.as_ref().unwrap().GetPeakValue() };
+        let level = unsafe { m.as_ref().unwrap().1.GetPeakValue() };
         // the device went: ask anew next time
         if level.is_err() {
             *m = None;
@@ -37,19 +70,19 @@ pub fn peak() -> windows::core::Result<f32> {
 }
 
 pub fn volume() -> windows::core::Result<f32> {
-    unsafe { endpoint()?.GetMasterVolumeLevelScalar() }
+    endpoint(eRender, |e| unsafe { e.GetMasterVolumeLevelScalar() })
 }
 
 pub fn muted() -> windows::core::Result<bool> {
-    unsafe { Ok(endpoint()?.GetMute()?.as_bool()) }
+    endpoint(eRender, |e| unsafe { Ok(e.GetMute()?.as_bool()) })
 }
 
 pub fn set_volume(v: f32) -> windows::core::Result<()> {
-    unsafe { endpoint()?.SetMasterVolumeLevelScalar(v, &GUID::zeroed()) }
+    endpoint(eRender, |e| unsafe { e.SetMasterVolumeLevelScalar(v, &GUID::zeroed()) })
 }
 
 pub fn set_mute(m: bool) -> windows::core::Result<()> {
-    unsafe { endpoint()?.SetMute(m, &GUID::zeroed()) }
+    endpoint(eRender, |e| unsafe { e.SetMute(m, &GUID::zeroed()) })
 }
 
 // my version: the speakers and microphones, and making one the default (for every app).
@@ -149,20 +182,12 @@ mod tests {
 }
 
 /// my version: the default microphone muted or not (for Ctrl+Alt+M on the island).
-fn mic_endpoint() -> windows::core::Result<IAudioEndpointVolume> {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        en.GetDefaultAudioEndpoint(eCapture, eMultimedia)?.Activate(CLSCTX_ALL, None)
-    }
-}
-
 pub fn mic_muted() -> windows::core::Result<bool> {
-    unsafe { Ok(mic_endpoint()?.GetMute()?.as_bool()) }
+    endpoint(eCapture, |e| unsafe { Ok(e.GetMute()?.as_bool()) })
 }
 
 pub fn set_mic_mute(m: bool) -> windows::core::Result<()> {
-    unsafe { mic_endpoint()?.SetMute(m, &GUID::zeroed()) }
+    endpoint(eCapture, |e| unsafe { e.SetMute(m, &GUID::zeroed()) })
 }
 
 // my version: each app's own volume (Windows' Volume mixer), on the default speaker.
