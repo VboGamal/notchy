@@ -42,7 +42,13 @@
   const song = (v) => songs.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.song === v)));
   // the open notch's layout
   const opens = [...document.querySelectorAll('[data-open]')];
-  opens.forEach((b) => b.addEventListener('click', () => window.prefs.setFeatures({ openLook: b.dataset.open })));
+  // each look brings its own way over a browser; what the user chose there (the side, staying) is kept
+  const over = { card: ['bottom', 'line'], three: ['line', 'bottom'] };
+  opens.forEach((b) => b.addEventListener('click', async () => {
+    const [from, to] = over[b.dataset.open];
+    const f = await window.prefs.features();
+    window.prefs.setFeatures({ openLook: b.dataset.open, ...(f.browserSpot === from && { browserSpot: to }) });
+  }));
   // its colour: the brand's first, or any other
   const COLOURS = { '#7ef0c8': 'Mint', '#7cc4ff': 'Sky', '#b8a4ff': 'Violet', '#ff9ec7': 'Rose', '#ff9f7a': 'Coral', '#ffd479': 'Gold', '#eef1f6': 'White' };
   const pick = (v) => window.prefs.setFeatures({ accent: v });

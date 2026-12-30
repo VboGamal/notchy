@@ -73,7 +73,11 @@ fn set_sizes(f: &Features) -> bool {
 }
 /// How much bigger than WIN_W x WIN_H the window is: a big open island over a small closed notch needs it.
 fn window_grows((closed, open): (f32, f32)) -> f32 {
-    (OPEN_REST * open / closed).max(1.0)
+    (open_rest() * open / closed).max(1.0)
+}
+/// The classic card is as big as it was.
+fn open_rest() -> f32 {
+    if theme::classic() { 1.0 } else { OPEN_REST }
 }
 
 /// When the notch makes way for a browser and when it comes back: only for what lasts, so one that is
@@ -1083,8 +1087,9 @@ pub fn run(trial: Trial) -> Result<()> {
         let _ = crate::FOLDER.set(own_folder(&trial));
         let features = Features::load(Store::new(own_folder(&trial)));
         set_sizes(&features);
-        let place = Place::load(&own_folder(&trial));
         let three = features.get()["openLook"] != "card";
+        theme::set_classic(!three);
+        let place = Place::load(&own_folder(&trial));
         theme::set(features.get()["theme"].as_str().unwrap_or("liquid"));
         theme::set_accent(features.get()["accent"].as_str().and_then(css_color));
         theme::wear_closed(features.bool("closedTheme"));
@@ -1359,7 +1364,9 @@ impl App {
         self.facts.hush = self.features.bool("notifyMuted");
         theme::set(self.features.get()["theme"].as_str().unwrap_or("liquid"));
         theme::set_accent(self.features.get()["accent"].as_str().and_then(css_color));
-        self.three = self.features.get()["openLook"] != "card";
+        let three = self.features.get()["openLook"] != "card";
+        let another = std::mem::replace(&mut self.three, three) != three;
+        theme::set_classic(!three);
         self.wings = None;
         // beside a browser another way: from where it belongs
         if moves {
@@ -1369,7 +1376,7 @@ impl App {
             self.line = false;
             self.land();
         }
-        if set_sizes(&self.features) {
+        if set_sizes(&self.features) | another {
             self.resize();
         }
         theme::wear_closed(self.features.bool("closedTheme"));
@@ -4204,10 +4211,13 @@ mod tests {
     }
     #[test]
     fn the_window_holds_the_open_island_at_any_size() {
-        for c in [70.0, 100.0, 130.0] {
-            for o in [70.0, 100.0, 130.0] {
-                let (zoom, by) = (OPEN_REST * o / c, window_grows((c, o)));
-                assert!(OPEN.0 * zoom + 64.0 <= WIN_W * by && OPEN.1 * zoom + 32.0 <= WIN_H * by, "{c} {o}");
+        for classic in [true, false] {
+            theme::set_classic(classic);
+            for c in [70.0, 100.0, 130.0] {
+                for o in [70.0, 100.0, 130.0] {
+                    let (zoom, by) = (open_rest() * o / c, window_grows((c, o)));
+                    assert!(OPEN.0 * zoom + 64.0 <= WIN_W * by && OPEN.1 * zoom + 32.0 <= WIN_H * by, "{c} {o}");
+                }
             }
         }
         assert_eq!(window_grows((100.0, 100.0)), 1.0);
