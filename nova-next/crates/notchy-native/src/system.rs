@@ -108,7 +108,7 @@ pub fn work(seen: Receiver<(bool, bool, bool)>, dots: &std::sync::atomic::Atomic
     let (mut pinged, mut gpu_at): (Option<Instant>, Option<Instant>) = (None, None);
     let due = |at: Option<Instant>, every: u64| at.is_none_or(|t| t.elapsed() >= Duration::from_secs(every));
     loop {
-        if dots.load(std::sync::atomic::Ordering::Relaxed) {
+        if dots.load(std::sync::atomic::Ordering::Relaxed) && changes.any() {
             let now = [privacy::query("microphone"), privacy::query("webcam")];
             if now != used {
                 used = now.clone();
@@ -130,6 +130,7 @@ pub fn work(seen: Receiver<(bool, bool, bool)>, dots: &std::sync::atomic::Atomic
             if let Some((load, temp)) = out.ok().and_then(|o| parse_gpu(&String::from_utf8_lossy(&o.stdout))) {
                 tell(Told::Gpu(load, temp));
             }
+    let changes = privacy::Changes::new();
         }
         if open && due(pinged, 10) {
             netspeed::ping_now();

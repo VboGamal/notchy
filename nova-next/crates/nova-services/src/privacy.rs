@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::json;
 use windows::{
     core::{HSTRING, PWSTR},
-    Win32::System::Registry::*,
+    Win32::{Foundation::{CloseHandle, HANDLE, WAIT_TIMEOUT}, System::{Registry::*, Threading::{CreateEventW, SetEvent, WaitForSingleObject}}},
 };
 
 use crate::ctx::{Ctx, Wake};
@@ -84,6 +84,44 @@ pub fn query(device: &str) -> Vec<String> {
     out
 }
 
+/// Tells whether anything in the store changed since the last time it was asked: walking it all
+/// every 2 s to find it as it was is most of what that costs.
+pub struct Changes(HKEY, HANDLE);
+impl Changes {
+    pub fn new() -> Changes {
+        let mut key = HKEY::default();
+        unsafe {
+            let _ = RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(BASE), None, KEY_NOTIFY, &mut key);
+        }
+        Changes::under(key)
+    }
+    fn under(key: HKEY) -> Changes {
+        // signalled from the start: the first answer is yes
+        Changes(key, unsafe { CreateEventW(None, false, true, None) }.unwrap_or_default())
+    }
+    /// Yes also when Windows can't tell.
+    pub fn any(&self) -> bool {
+        unsafe {
+            if WaitForSingleObject(self.1, 0) == WAIT_TIMEOUT {
+                return false;
+            }
+            // asked again before the store is read, so nothing between the two is missed
+            if RegNotifyChangeKeyValue(self.0, true, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(self.1), true).is_err() {
+                let _ = SetEvent(self.1);
+            }
+            true
+        }
+    }
+}
+impl Drop for Changes {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = RegCloseKey(self.0);
+            let _ = CloseHandle(self.1);
+        }
+    }
+}
+
 pub struct Privacy {
     ctx: Ctx,
     enabled: Mutex<bool>,
@@ -128,5 +166,39 @@ impl Privacy {
             self.ctx.send("privacy", json!({ "mic": [], "cam": [] }));
         }
         self.wake.wake();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // on a registry file of its own: the user's is left alone
+    #[test]
+    fn an_app_that_starts_using_the_microphone_is_a_change() {
+        let file = std::env::temp_dir().join(format!("notchy-changes-{}.hiv", std::process::id()));
+        unsafe {
+            let (mut hive, mut app) = (HKEY::default(), HKEY::default());
+            RegLoadAppKeyW(&HSTRING::from(file.as_os_str()), &mut hive, KEY_ALL_ACCESS.0, 0, None).ok().unwrap();
+            RegCreateKeyW(hive, &HSTRING::from(r"microphone\app"), &mut app).ok().unwrap();
+            let c = Changes::under(hive);
+            assert!(c.any(), "the first time");
+            for stop in [0u64, 5] {
+                assert!(!c.any(), "nothing changed");
+                RegSetValueExW(app, &HSTRING::from("LastUsedTimeStop"), None, REG_QWORD, Some(&stop.to_le_bytes())).ok().unwrap();
+                assert!(c.any(), "a value deep in it");
+            }
+            assert!(!c.any());
+            let _ = RegCloseKey(app);
+        }
+        for e in ["", ".LOG1", ".LOG2"] {
+            let _ = std::fs::remove_file(format!("{}{e}", file.display()));
+        }
+    }
+
+    #[test]
+    fn without_the_key_every_look_is_a_change() {
+        let c = Changes::under(HKEY::default());
+        assert!(c.any() && c.any() && c.any());
     }
 }
