@@ -963,6 +963,15 @@ fn own_folder(trial: &Trial) -> PathBuf {
     dir
 }
 
+/// What being open needed goes back to Windows: the heap keeps the pages it freed for the next time.
+fn give_back() {
+    use windows::Win32::System::Memory::*;
+    let version_and_flags = [1u32, 0];
+    unsafe {
+        let _ = HeapSetInformation(None, HeapOptimizeResources, Some(version_and_flags.as_ptr() as *const _), 8);
+    }
+}
+
 /// Plain text to the clipboard.
 fn copy_text(hwnd: HWND, s: &str) -> Result<()> {
     use windows::Win32::System::{DataExchange::*, Memory::*};
@@ -1186,6 +1195,7 @@ impl App {
         let mut second = Instant::now();
         let mut msg = MSG::default();
         // the wave needs steps finer than the 15.6 ms a plain wait is counted in; Windows 10 before 1803 only has the plain one
+        let mut opened = None;
         let timer = unsafe { CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0).or_else(|_| CreateWaitableTimerExW(None, None, 0, TIMER_ALL_ACCESS.0))? };
         loop {
             while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
@@ -1228,7 +1238,11 @@ impl App {
             }
             if now >= slow {
                 slow = now + Duration::from_secs(5);
-                let time = clock();
+                // well after it closed: this takes half a millisecond
+                if opened.is_some_and(|t| now - t > Duration::from_secs(2)) {
+                    opened = None;
+                    give_back();
+                }                let time = clock();
                 let temp = temperature(&self.dir);
                 if time != self.facts.time || temp != self.facts.temp {
                     (self.facts.time, self.facts.temp, self.dirty) = (time, temp, true);
