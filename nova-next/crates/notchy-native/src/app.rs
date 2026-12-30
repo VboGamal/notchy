@@ -1048,6 +1048,9 @@ pub fn run(trial: Trial) -> Result<()> {
                 let next = if open.is_some() { shots.recv_timeout(GLASS_LOOK) } else { shots.recv().map_err(|_| RecvTimeoutError::Disconnected) };
                 match (next, &mut open) {
                     (Ok(s), _) => open = Some((s, 0)),
+        // nothing here goes by the browser's tabs or address bar: it is not asked for them
+        nova_sys::tabs::WANTED.store(false, Relaxed);
+        nova_sys::omni::WANTED.store(false, Relaxed);
                     (Err(RecvTimeoutError::Disconnected), _) => return,
                     // not asked for again: it closed
                     (_, Some((s, n))) if !s.seen || *n > 20 => {
