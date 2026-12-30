@@ -275,3 +275,16 @@ impl Features {
         let _ = self.store.save("features.json", &Value::Object(self.values.clone()));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_known_looks_places_and_colours_are_kept() {
+        let d = defaults();
+        assert_eq!(pick(&json!({ "openLook": "card", "browserSpot": "side", "accent": "#ff9ec7" }), &d).len(), 3);
+        assert_eq!(pick(&json!({ "openLook": "four", "browserSpot": "top", "accent": "red" }), &d).len(), 0);
+        assert_eq!(pick(&json!({ "accent": "#12345é" }), &d).len(), 0);
+    }
+}
