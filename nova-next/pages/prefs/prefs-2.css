@@ -158,3 +158,6 @@ body:not(.tabbed) { visibility: hidden; animation: untabbed 0s 1.5s forwards; }
 .swatch.own { appearance: none; background: conic-gradient(#ff8a8a, #ffd479, #8ff0a4, #7cc4ff, #b8a4ff, #ff8a8a); }
 .swatch.own::-webkit-color-swatch-wrapper { padding: 7px; }
 .swatch.own::-webkit-color-swatch { border: 0; border-radius: 50%; }
+/* Notchy: four places over a browser, too many beside their name */
+.row:has([data-browser]) { flex-direction: column; align-items: stretch; gap: 10px; }
+.row:has([data-browser]) .seg button { flex: auto; white-space: nowrap; }
