@@ -161,3 +161,12 @@ body:not(.tabbed) { visibility: hidden; animation: untabbed 0s 1.5s forwards; }
 /* Notchy: four places over a browser, too many beside their name */
 .row:has([data-browser]) { flex-direction: column; align-items: stretch; gap: 10px; }
 .row:has([data-browser]) .seg button { flex: auto; white-space: nowrap; }
+/* Notchy: the two sizes */
+.size { display: flex; align-items: center; gap: 14px; flex: 0 1 340px; }
+.size input { appearance: none; flex: 1; min-width: 0; height: 24px; margin: 0; background: none; cursor: pointer; }
+.size input::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, #2fbf93 var(--part, 50%), rgba(128, 128, 128, .3) 0); }
+[dir="rtl"] .size input::-webkit-slider-runnable-track { background: linear-gradient(to left, #2fbf93 var(--part, 50%), rgba(128, 128, 128, .3) 0); }
+.size input::-webkit-slider-thumb { appearance: none; width: 24px; height: 24px; margin-top: -9px; border-radius: 50%; background: #fff; box-shadow: 0 1px 5px rgba(0, 0, 0, .4); }
+.size input:focus-visible, .size button:focus-visible { outline: 2px solid #2fbf93; outline-offset: 2px; border-radius: 12px; }
+.size button { width: 56px; padding: 6px 0; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; font-weight: 600; font-variant-numeric: tabular-nums; direction: ltr; cursor: pointer; }
+.size button:hover { background: rgba(128, 128, 128, .18); }

@@ -63,7 +63,35 @@
   own.setAttribute('aria-label', 'Your own colour');
   own.addEventListener('change', () => pick(own.value));
   document.querySelector('#accent .swatches').append(...swatches, own);
+  // how big: the notch follows the knob, five times a second at most
+  const sizes = [['closedSize', '#closed-size'], ['openSize', '#open-size']].map(([key, at]) => {
+    const [bar, back] = document.querySelectorAll(`${at} input, ${at} button`);
+    let timer = 0;
+    const draw = (v) => {
+      bar.value = v;
+      bar.style.setProperty('--part', `${(bar.value - 70) / 60 * 100}%`);
+      bar.setAttribute('aria-valuetext', back.textContent = `${bar.value}%`);
+    };
+    const save = () => {
+      timer = 0;
+      window.prefs.setFeatures({ [key]: +bar.value });
+    };
+    bar.addEventListener('input', () => {
+      draw(bar.value);
+      timer ||= setTimeout(save, 200);
+    });
+    const whole = () => {
+      draw(100);
+      clearTimeout(timer);
+      save();
+    };
+    back.addEventListener('click', whole);
+    bar.addEventListener('dblclick', whole);
+    // what was saved a moment ago doesn't pull the knob back
+    return (f) => f[key] && !timer && draw(f[key]);
+  });
   function show(f) {
+    sizes.forEach((s) => s(f));
     if (f.openLook) opens.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.open === f.openLook)));
     if (f.accent) {
       swatches.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.accent === f.accent)));

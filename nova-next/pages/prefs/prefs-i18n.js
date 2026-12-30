@@ -38,6 +38,8 @@
     'White': 'أبيض',
     'Your own colour': 'لون من اختيارك',
     'One card': 'كارت واحد',
+    'Size': 'الحجم',
+    'Back to 100%': 'رجّعه 100%',
     'Colour': 'اللون',
     'A theme has its own': 'كل ثيم ليه لونه',
     'Focus': 'التركيز',

@@ -58,6 +58,7 @@
   ];
   const looks = group('Closed notch', 'What you see most of the day', [row('#closed-look'), row('#closed-song'), f('closedTheme')]);
   const opened = group('Open notch', '', [row('#open-look'), row('#accent')]);
+  const size = group('Size', '', [row('#closed-size'), row('#open-size')]);
   const themes = $('#themes').closest('.group');
   const h = document.createElement('h2');
   h.textContent = 'Theme';
@@ -72,7 +73,8 @@
     page.append(...groups);
   }
   const appearance = $('#themes-page');
-  appearance.insertBefore(opened, themes);
+  appearance.insertBefore(size, themes);
+  appearance.insertBefore(opened, size);
   appearance.insertBefore(looks, opened);
   if (hint) $('#general .group').append(hint);
 
