@@ -483,6 +483,7 @@ mod tests {
         unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
         const K: f32 = 2.0;
         const NOW: f64 = 1.8e12;
+        crate::theme::set_classic(std::env::var_os("NOTCHY_CLASSIC").is_some());
         crate::theme::set_accent(std::env::var("NOTCHY_ACCENT").ok().as_deref().and_then(css_color));
         let kit = Kit::new(K).unwrap();
         let s = Surface::new(&kit, (WIN_W * K) as i32, (WIN_H * K) as i32, K).unwrap();
@@ -642,6 +643,7 @@ mod tests {
         unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
         const K: f32 = 1.5;
         const NOW: f64 = 1.8e12;
+        crate::theme::set_classic(std::env::var_os("NOTCHY_CLASSIC").is_some());
         crate::theme::set_accent(std::env::var("NOTCHY_ACCENT").ok().as_deref().and_then(css_color));
         let kit = Kit::new(K).unwrap();
         let s = Surface::new(&kit, (WIN_W * K) as i32, (WIN_H * K) as i32, K).unwrap();

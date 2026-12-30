@@ -2033,15 +2033,17 @@ impl Scene {
             if let Some(c) = dark.filter(|_| !warn) {
                 theme::on_black(true, || s.fill(shape, fr.r, c))?;
             }
-            return self.edge(kit, s, r, shape, fr, t.line_w, if dark.is_some() { t.line.alpha(opened) } else { t.line });
+            return self.edge(kit, s, r, shape, fr, t.line_w, if dark.is_some() { t.line.alpha(opened) } else { t.line }, None);
         }
         let (a, end) = if matches!(fr.look, Look::Open | Look::Note | Look::Card) { (0.16, 0.38) } else { (0.06, 0.45) };
-        s.linear(shape, fr.r, r, 180.0, &[(0.0, white(a)), (end, white(0.0))])
+        s.linear(shape, fr.r, r, 180.0, &[(0.0, white(a)), (end, white(0.0))])?;
+        let e = if theme::classic() { fr.tint } else { 0.0 };
+        self.edge(kit, s, r, shape, fr, e, white(0.22 * e), Some(white(0.55 * e)))
     }
 
-    /// A theme's line just inside the island's edge, `e` wide.
+    /// The line just inside the island's edge, `e` wide (a theme's, or the classic look's), and the light on its top.
     #[allow(clippy::too_many_arguments)]
-    fn edge(&self, kit: &Kit, s: &Surface, r: Rect, shape: Rect, fr: &Frame, e: f32, line: Rgba) -> Result<()> {
+    fn edge(&self, kit: &Kit, s: &Surface, r: Rect, shape: Rect, fr: &Frame, e: f32, line: Rgba, light: Option<Rgba>) -> Result<()> {
         if e > 0.0 {
             let inner = Rect::new(r.x + e, r.y + e, r.w - 2.0 * e, r.h - 2.0 * e);
             // the top corners are square: the inner edge's top is drawn above the box and cut
@@ -2052,11 +2054,20 @@ impl Scene {
             s.ring(kit, shape, fr.r, open_in, (fr.r - e).max(0.0), line)?;
             if fr.pose == Pose::Top {
                 s.fill(Rect::new(inner.x, r.y, inner.w, e), 0.0, line)?;
+                if let Some(c) = light {
+                    s.fill(Rect::new(r.x, r.y, r.w, e), 0.0, c)?;
+                }
             } else {
                 match fr.pose {
                     Pose::Left => s.fill(Rect { x: r.x, w: e, ..inner }, 0.0, line)?,
                     Pose::Right => s.fill(Rect { x: r.x + r.w - e, w: e, ..inner }, 0.0, line)?,
                     _ => {}
+                }
+                // the light on its top edge follows the round corners
+                if let Some(c) = light {
+                    s.push_box(Rect { h: r.h / 2.0, ..shape });
+                    s.ring(kit, shape, fr.r, Rect { y: shape.y + e, ..shape }, fr.r, c)?;
+                    s.pop_box();
                 }
             }
         }

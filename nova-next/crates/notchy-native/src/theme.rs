@@ -65,6 +65,7 @@ thread_local! {
     static CLOSED: Cell<bool> = const { Cell::new(false) };
     static ON_BLACK: Cell<bool> = const { Cell::new(false) };
     static ACCENT: Cell<Rgba> = const { Cell::new(MINT) };
+    static CLASSIC: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn now() -> Option<Rc<Theme>> {
@@ -84,6 +85,14 @@ pub fn set_accent(c: Option<Rgba>) {
     let c = c.unwrap_or(MINT);
     let light = (0.299 * c.0 + 0.587 * c.1 + 0.114 * c.2) / 255.0;
     ACCENT.set(if light < 0.55 { c.mix(Rgba(255.0, 255.0, 255.0, 1.0), (0.55 - light) / (1.0 - light)) } else { c });
+}
+
+/// The look up to 2.4.0 (Settings, Layout): one card, in Windows' own font, with a bright line on its edge.
+pub fn set_classic(on: bool) {
+    CLASSIC.set(on);
+}
+pub fn classic() -> bool {
+    CLASSIC.get()
 }
 
 /// The closed notch wears the theme too (Settings); it is black under every theme otherwise.

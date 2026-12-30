@@ -159,7 +159,7 @@ impl Kit {
             let round = d2d.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, dashCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 10.0, ..Default::default() }, None)?;
             let tabular = dw.CreateTypography()?;
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
-            let family = FAMILIES.into_iter().find(|f| installed(&dw, *f).is_some()).unwrap_or(FAMILIES[FAMILIES.len() - 1]);
+            let family = FAMILIES.into_iter().skip(theme::classic() as usize).find(|f| installed(&dw, *f).is_some()).unwrap_or(FAMILIES[FAMILIES.len() - 1]);
             Ok(Kit { k: Cell::new(k), d2d, dw, wic, round, masks: Default::default(), shadows: Default::default(), formats: Default::default(), icons: Default::default(), tabular, mono: theme::now().is_some_and(|t| t.mono), family, quran: Default::default() })
         }
     }

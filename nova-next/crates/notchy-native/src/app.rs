@@ -65,15 +65,13 @@ fn grown(rest: f32) -> f32 {
 fn near(v: f32, to: f32) -> f32 {
     if (v - to).abs() < 0.0005 * to { to } else { v }
 }
-/// The open island's three pieces at 100% in Settings, beside that. (The one card keeps the size it had.)
+/// The open island at 100% in Settings, beside that.
 const OPEN_REST: f32 = 0.88;
 /// Settings' two sizes, percent: the closed notch's (all that isn't open goes with it) and the open island's.
 static SIZES: [std::sync::atomic::AtomicU32; 2] = [std::sync::atomic::AtomicU32::new(100), std::sync::atomic::AtomicU32::new(100)];
-/// It opens as one card, the look it had before the three pieces.
-static ONE_CARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-fn sizes() -> (f32, f32, bool) {
+fn sizes() -> (f32, f32) {
     let at = |i: usize| SIZES[i].load(std::sync::atomic::Ordering::Relaxed) as f32;
-    (at(0), at(1), ONE_CARD.load(std::sync::atomic::Ordering::Relaxed))
+    (at(0), at(1))
 }
 /// True when Settings has others than before.
 fn set_sizes(f: &Features) -> bool {
@@ -81,16 +79,19 @@ fn set_sizes(f: &Features) -> bool {
     for (to, key) in SIZES.iter().zip(["closedSize", "openSize"]) {
         to.store(f.get()[key].as_f64().unwrap_or(100.0).clamp(70.0, 130.0) as u32, std::sync::atomic::Ordering::Relaxed);
     }
-    ONE_CARD.store(f.get()["openLook"] == "card", std::sync::atomic::Ordering::Relaxed);
     sizes() != was
 }
 /// How much bigger than WIN_W x WIN_H the window is: a big open island over a small closed notch needs it.
-fn window_grows(sizes: (f32, f32, bool)) -> f32 {
+fn window_grows(sizes: (f32, f32)) -> f32 {
     rest(sizes).max(1.0)
 }
 /// The open island's scale beside the closed one's.
-fn rest((closed, open, card): (f32, f32, bool)) -> f32 {
-    if card { open / closed } else { OPEN_REST * open / closed }
+fn rest((closed, open): (f32, f32)) -> f32 {
+    open_rest() * open / closed
+}
+/// The classic card is as big as it was.
+fn open_rest() -> f32 {
+    if theme::classic() { 1.0 } else { OPEN_REST }
 }
 
 /// When the notch makes way for a browser and when it comes back: only for what lasts, so one that is
@@ -1110,8 +1111,9 @@ pub fn run(trial: Trial) -> Result<()> {
         let _ = crate::FOLDER.set(own_folder(&trial));
         let features = Features::load(Store::new(own_folder(&trial)));
         set_sizes(&features);
-        let place = Place::load(&own_folder(&trial));
         let three = features.get()["openLook"] != "card";
+        theme::set_classic(!three);
+        let place = Place::load(&own_folder(&trial));
         theme::set(features.get()["theme"].as_str().unwrap_or("liquid"));
         theme::set_accent(features.get()["accent"].as_str().and_then(css_color));
         theme::wear_closed(features.bool("closedTheme"));
@@ -1386,7 +1388,9 @@ impl App {
         self.facts.hush = self.features.bool("notifyMuted");
         theme::set(self.features.get()["theme"].as_str().unwrap_or("liquid"));
         theme::set_accent(self.features.get()["accent"].as_str().and_then(css_color));
-        self.three = self.features.get()["openLook"] != "card";
+        let three = self.features.get()["openLook"] != "card";
+        let another = std::mem::replace(&mut self.three, three) != three;
+        theme::set_classic(!three);
         self.wings = None;
         // beside a browser another way: from where it belongs
         if moves {
@@ -1396,7 +1400,7 @@ impl App {
             self.line = false;
             self.land();
         }
-        if set_sizes(&self.features) {
+        if set_sizes(&self.features) | another {
             self.resize();
         }
         theme::wear_closed(self.features.bool("closedTheme"));
@@ -4273,15 +4277,17 @@ mod tests {
     }
     #[test]
     fn the_window_holds_the_open_island_at_any_size() {
-        for c in [70.0, 100.0, 130.0] {
-            for o in [70.0, 100.0, 130.0] {
-                // with the mouse on it
-                let (zoom, by) = (grown(rest((c, o, false))), window_grows((c, o, false)));
-                assert!(OPEN.0 * zoom + 64.0 <= WIN_W * by && OPEN.1 * zoom + 32.0 <= WIN_H * by, "{c} {o}");
+        for classic in [true, false] {
+            theme::set_classic(classic);
+            for c in [70.0, 100.0, 130.0] {
+                for o in [70.0, 100.0, 130.0] {
+                    // the pieces with the mouse on them too
+                    let (zoom, by) = (if classic { rest((c, o)) } else { grown(rest((c, o))) }, window_grows((c, o)));
+                    assert!(OPEN.0 * zoom + 64.0 <= WIN_W * by && OPEN.1 * zoom + 32.0 <= WIN_H * by, "{c} {o}");
+                }
             }
         }
-        // the one card is as it was
-        assert_eq!((window_grows((100.0, 100.0, false)), window_grows((100.0, 100.0, true)), rest((100.0, 100.0, true))), (1.0, 1.0, 1.0));
+        assert_eq!(window_grows((100.0, 100.0)), 1.0);
     }
     #[test]
     fn a_swipe_is_one_song() {
