@@ -40,7 +40,36 @@
     song(b.dataset.song);
   }));
   const song = (v) => songs.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.song === v)));
+  // the open notch's layout
+  const opens = [...document.querySelectorAll('[data-open]')];
+  opens.forEach((b) => b.addEventListener('click', () => window.prefs.setFeatures({ openLook: b.dataset.open })));
+  // its colour: the brand's first, or any other
+  const COLOURS = { '#7ef0c8': 'Mint', '#7cc4ff': 'Sky', '#b8a4ff': 'Violet', '#ff9ec7': 'Rose', '#ff9f7a': 'Coral', '#ffd479': 'Gold', '#eef1f6': 'White' };
+  const pick = (v) => window.prefs.setFeatures({ accent: v });
+  const swatches = Object.entries(COLOURS).map(([v, name]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'swatch';
+    b.style.background = v;
+    b.dataset.accent = v;
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-label', name);
+    b.addEventListener('click', () => pick(v));
+    return b;
+  });
+  const own = document.createElement('input');
+  own.type = 'color';
+  own.className = 'swatch own';
+  own.setAttribute('aria-label', 'Your own colour');
+  own.addEventListener('change', () => pick(own.value));
+  document.querySelector('#accent .swatches').append(...swatches, own);
   function show(f) {
+    if (f.openLook) opens.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.open === f.openLook)));
+    if (f.accent) {
+      swatches.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.accent === f.accent)));
+      own.toggleAttribute('data-on', !COLOURS[f.accent]);
+      own.value = f.accent;
+    }
     if (f.closedSong) song(f.closedSong);
     cards.forEach(([key, card]) => card.setAttribute('aria-checked', String(key === (f.closedLook || 'classic'))));
   }

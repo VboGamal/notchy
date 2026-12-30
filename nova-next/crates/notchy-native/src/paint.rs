@@ -131,8 +131,8 @@ pub struct Kit {
     quran: std::cell::OnceCell<(IDWriteFontCollection, windows::core::HSTRING)>,
 }
 
-/// What the page writes in, in its order: the first two came with Windows 11, Windows 10 has the last.
-const FAMILIES: [PCWSTR; 3] = [w!("Segoe UI Variable Display"), w!("Segoe UI Variable Text"), w!("Segoe UI")];
+/// What everything is written in: Bahnschrift comes with Windows 10 and 11, the others stand in for it.
+const FAMILIES: [PCWSTR; 4] = [w!("Bahnschrift"), w!("Segoe UI Variable Display"), w!("Segoe UI Variable Text"), w!("Segoe UI")];
 
 /// One of the computer's font families; None when it isn't there.
 fn installed(dw: &IDWriteFactory, name: PCWSTR) -> Option<IDWriteFontFamily> {
@@ -159,7 +159,7 @@ impl Kit {
             let round = d2d.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, dashCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 10.0, ..Default::default() }, None)?;
             let tabular = dw.CreateTypography()?;
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
-            let family = FAMILIES.into_iter().find(|f| installed(&dw, *f).is_some()).unwrap_or(FAMILIES[2]);
+            let family = FAMILIES.into_iter().find(|f| installed(&dw, *f).is_some()).unwrap_or(FAMILIES[FAMILIES.len() - 1]);
             Ok(Kit { k, d2d, dw, wic, round, masks: Default::default(), shadows: Default::default(), formats: Default::default(), icons: Default::default(), tabular, mono: theme::now().is_some_and(|t| t.mono), family, quran: Default::default() })
         }
     }
@@ -173,9 +173,10 @@ impl Kit {
         }
         let made = unsafe {
             let fmt = self.dw.CreateTextFormat(family, None, DWRITE_FONT_WEIGHT(f.weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, f.size, w!("en-us"))?;
-            // a font that isn't there: DirectWrite writes in another one, in Segoe UI's line
+            // everything was laid out in Segoe UI's line, and Bahnschrift is written on the same one; so is a
+            // font that isn't there, for which DirectWrite takes another
             let mut m = DWRITE_FONT_METRICS { designUnitsPerEm: 2048, ascent: 2210, descent: 514, ..Default::default() };
-            if let Some(face) = installed(&self.dw, family).and_then(|x| x.GetFirstMatchingFont(DWRITE_FONT_WEIGHT(f.weight), DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL).ok()) {
+            if let Some(face) = installed(&self.dw, family).filter(|_| family != FAMILIES[0]).and_then(|x| x.GetFirstMatchingFont(DWRITE_FONT_WEIGHT(f.weight), DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL).ok()) {
                 face.GetMetrics(&mut m);
             }
             let px = |v: u16| (v as f32 / m.designUnitsPerEm as f32 * f.size * self.k).round();
@@ -693,13 +694,14 @@ impl Surface {
         }
     }
 
-    /// An icon's paths (viewBox 24) in a box: stroked `Some(width)` (viewBox units) or filled. It
-    /// starts on a whole device pixel.
+    /// An icon's paths (viewBox 24) in a box: stroked `Some(width)` (viewBox units) or filled. It is
+    /// a whole number of device pixels, as near the middle of its box as they allow.
     pub fn icon(&self, kit: &Kit, paths: &[&'static str], r: Rect, stroke: Option<f32>, c: Rgba) -> Result<()> {
         unsafe {
-            // nothing of it shows outside its own box
-            self.rt.PushAxisAlignedClip(&self.snap_rect(r).d2d(), D2D1_ANTIALIAS_MODE_ALIASED);
-            let r = Rect { x: self.snap(r.x), y: self.snap(r.y), ..r };
+            let ((mx, my), w, h) = (r.center(), self.snap(r.w), self.snap(r.h));
+            let r = Rect::new(self.snap(mx - w / 2.0), self.snap(my - h / 2.0), w, h);
+            // nothing of it shows outside its own box, but for the soft edge of a line on it
+            self.rt.PushAxisAlignedClip(&r.inset(-1.0 / self.k).d2d(), D2D1_ANTIALIAS_MODE_ALIASED);
             let mut was = Matrix3x2::identity();
             self.rt.GetTransform(&mut was);
             self.rt.SetTransform(&(Matrix3x2 { M11: r.w / 24.0, M12: 0.0, M21: 0.0, M22: r.h / 24.0, M31: r.x, M32: r.y } * was));

@@ -96,9 +96,6 @@ pub fn saturate(p: &mut [f32], s: f32) {
     }
 }
 
-pub const GLASS_W: usize = 640;
-pub const GLASS_H: usize = 360;
-
 /// A row of `row` (4 channels a pixel) at `at`: which pixels, and how much of the second.
 fn across(row: impl Fn(usize) -> f32, at: &[(usize, usize, f32)], to: &mut [f32]) {
     for (t, &(l, r, a)) in to.as_chunks_mut::<4>().0.iter_mut().zip(at) {
@@ -122,11 +119,11 @@ fn stretch(line: impl Fn(usize, usize) -> f32, xs: &[(usize, usize, f32)], ys: i
     }
 }
 
-/// The glass behind the open island: the small screen picture (BGRA) stretched to the window, then
+/// The glass behind an open window: the small screen picture (BGRA) stretched to it, `gw` x `gh`, then
 /// over it the same, 24 px larger each way, with blur(22px) saturate(180%) brightness(.92).
-pub fn glass(small: &[u8], sw: usize, sh: usize) -> Vec<u8> {
+pub fn glass(small: &[u8], sw: usize, sh: usize, gw: usize, gh: usize) -> Vec<u8> {
     const M: usize = 24;
-    let (w, h) = (GLASS_W + 2 * M, GLASS_H + 2 * M);
+    let (w, h) = (gw + 2 * M, gh + 2 * M);
     // a third of the size is plenty under a 22 px blur, and nine times less work
     const D: usize = 2;
     let (lw, lh) = (w / D, h / D);
@@ -152,10 +149,10 @@ pub fn glass(small: &[u8], sw: usize, sh: usize) -> Vec<u8> {
         let f = ((i + M) as f32 + 0.5) / D as f32 - 0.5;
         ((f as usize).min(of - 1), (f as usize + 1).min(of - 1), f.fract())
     });
-    let (sharp_x, sharp_y): (Vec<_>, Vec<_>) = (fit(GLASS_W, sw).collect(), fit(GLASS_H, sh).collect());
-    let mut out = vec![255u8; GLASS_W * GLASS_H * 4];
-    stretch(|y, x| big[y * lw * 4 + x], &inner(GLASS_W, lw).collect::<Vec<_>>(), inner(GLASS_H, lh), |y, t, b, a| {
-        for (x, (o, (t, b))) in out[y * GLASS_W * 4..][..GLASS_W * 4].as_chunks_mut::<4>().0.iter_mut().zip(t.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0)).enumerate() {
+    let (sharp_x, sharp_y): (Vec<_>, Vec<_>) = (fit(gw, sw).collect(), fit(gh, sh).collect());
+    let mut out = vec![255u8; gw * gh * 4];
+    stretch(|y, x| big[y * lw * 4 + x], &inner(gw, lw).collect::<Vec<_>>(), inner(gh, lh), |y, t, b, a| {
+        for (x, (o, (t, b))) in out[y * gw * 4..][..gw * 4].as_chunks_mut::<4>().0.iter_mut().zip(t.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0)).enumerate() {
             let mut p: [f32; 4] = std::array::from_fn(|c| t[c] * (1.0 - a) + b[c] * a);
             let part = p[3] / 255.0;
             if part < 0.999 {
@@ -188,8 +185,8 @@ mod tests {
 
     #[test]
     fn grey_glass_is_grey_times_brightness() {
-        let g = glass(&vec![100u8; 213 * 120 * 4], 213, 120);
-        let mid = (180 * GLASS_W + 320) * 4;
+        let g = glass(&vec![100u8; 213 * 120 * 4], 213, 120, 640, 360);
+        let mid = (180 * 640 + 320) * 4;
         assert_eq!(&g[mid..mid + 4], &[92, 92, 92, 255]);
     }
 }

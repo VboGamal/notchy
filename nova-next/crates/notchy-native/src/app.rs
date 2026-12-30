@@ -27,6 +27,7 @@ mod alerts;
 mod from_phone;
 mod new_version;
 mod month;
+mod wings;
 use alerts::*;
 use from_phone::Phone;
 
@@ -34,7 +35,7 @@ use from_phone::Phone;
 const HOVER_CALM: Duration = Duration::from_millis(120);
 const HOVER_INTENT: Duration = Duration::from_millis(280);
 /// As the line by a browser's tabs: only a mouse that stays still.
-const LINE_INTENT: Duration = Duration::from_millis(700);
+const LINE_INTENT: Duration = Duration::from_millis(1000);
 /// Slower than this the mouse has stopped, CSS px a second: on the notch, on the line.
 const CALM: f32 = 150.0;
 const STILL: f32 = 50.0;
@@ -42,6 +43,10 @@ const LINE_KEEP: Duration = Duration::from_millis(1500);
 const HOVER_OUT: Duration = Duration::from_millis(160);
 /// How much bigger the closed notch is under the mouse: it answers at once, and opens a moment later.
 const SWELL: (f32, f32) = (8.0, 3.0);
+/// Everything is this much bigger than the page's CSS pixels.
+const SCALE: f32 = 1.2;
+/// The island on the screen's side beside a browser: a thin handle.
+const EDGE: (f32, f32, f32) = (6.0, 110.0, 3.0);
 /// How long the island is on its way open or closed.
 const MOVE_MS: u64 = 500;
 const GLASS_EVERY: Duration = Duration::from_millis(700);
@@ -76,7 +81,8 @@ enum Event {
     Shot(Pixels, bool),
     Numbers(system::Told),
     /// None: the screen behind is the same as last time
-    Glass(Option<Vec<u8>>),
+    /// the island's, then the ones of the two pieces beside it
+    Glass(Option<Vec<Vec<u8>>>),
 }
 
 /// The strips around the open island, one at each look, and the window in front: a change there gives the glass a new
@@ -122,6 +128,8 @@ struct Shot {
     origin: (i32, i32),
     k: f64,
     size: (i32, i32),
+    /// the windows of the pieces beside it, where each is, and its picture's size
+    wings: Vec<(isize, RECT, (i32, i32))>,
 }
 
 #[derive(Clone, Copy, PartialEq, PartialOrd, Debug)]
@@ -287,6 +295,10 @@ impl Fade {
 struct Moves {
     /// on the screen's side
     side: bool,
+    /// a capsule at the screen's bottom, out of a browser's way
+    low: bool,
+    /// the mouse is on the open island itself, between its pieces: it grows a little as they do
+    on: bool,
     /// the mouse is on the closed notch: it is a little bigger
     touched: bool,
     w: Anim,
@@ -294,7 +306,6 @@ struct Moves {
     r: Anim,
     shadow: Anim,
     tint: Anim,
-    edge: Anim,
     glow: Anim,
     info: Fade,
     compact: Fade,
@@ -328,7 +339,7 @@ struct Moves {
 impl Moves {
     fn new() -> Moves {
         let z = Anim::new(0.0);
-        Moves { side: false, touched: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, edge: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, pull: z, ring: z, level: z, loads: [z; 4], news: z, dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
+        Moves { side: false, low: false, on: false, touched: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, pull: z, ring: z, level: z, loads: [z; 4], news: z, dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
     }
     /// Where everything goes for this mode (style.css's transitions). `own`: the alert's or the card's size.
     fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, own: (f32, f32, f32), (alert, clear): (bool, bool), (marks, dots): (u8, bool)) {
@@ -336,9 +347,11 @@ impl Moves {
         let touched = self.touched && mode <= Mode::Compact && !line;
         let size = match mode {
             // (the page keeps another size here, wider and lower: this one is what its tabs were made for)
+            Mode::Open if self.on => (OPEN.0 + 8.0, OPEN.1 + 8.0, OPEN.2),
             Mode::Open => OPEN,
             Mode::Card | Mode::Toast => own,
             Mode::Peek => PEEK,
+            _ if line && self.side => EDGE,
             _ if line => LINE,
             Mode::Compact if self.side => SIDE_COMPACT,
             Mode::Idle if self.side => SIDE_IDLE,
@@ -346,21 +359,22 @@ impl Moves {
             Mode::Idle => (IDLE.0 + wider(true, marks, dots), IDLE.1, IDLE.2),
         };
         let size = if touched { (size.0 + SWELL.0, size.1 + SWELL.1, size.2) } else { size };
+        let size = if self.low && mode <= Mode::Compact && !self.side { (size.0, size.1, size.1 / 2.0) } else { size };
         if open {
             let to = (mode == Mode::Card) as u8 as f32;
             // from closed there is nothing to change from
             if self.shadow.get(now) <= 0.0 { self.carded = Anim::new(to) } else { self.carded.go(now, to, 0.4, 0.0, OUT) }
         }
         // to its bigger closed size and back: quick, and no spring
+        let grows = mode == Mode::Open && self.shadow.to == 1.0 && self.w.to >= OPEN.0 && !self.w.moving(now);
         let swells = !open && mode != Mode::Toast && (self.w.to - size.0).abs() == SWELL.0 && (self.h.to - size.1).abs() == SWELL.1;
-        let (dur, curve) = if swells { (0.16, OUT) } else if shrinking { (0.4, SOFT) } else { (0.5, SPRING) };
+        let (dur, curve) = if grows { (0.35, SPRING) } else if swells { (0.16, OUT) } else if shrinking { (0.4, SOFT) } else { (0.5, SPRING) };
         let on = open as u8 as f32;
         self.w.go(now, size.0, dur, 0.0, curve);
         self.h.go(now, size.1, dur, 0.0, curve);
         self.r.go(now, size.2, 0.5, 0.0, SPRING);
         self.shadow.go(now, on, 0.4, 0.0, OUT);
         self.tint.go(now, on, 0.4, 0.0, OUT);
-        self.edge.go(now, on, 0.2, 0.0, EASE);
         self.glow.go(now, ((matches!(mode, Mode::Open | Mode::Peek) && song) || mode == Mode::Card || (mode == Mode::Toast && alert)) as u8 as f32, 0.6, 0.0, OUT);
         self.info.show(now, mode == Mode::Idle && !line);
         self.compact.show(now, mode == Mode::Compact && !line);
@@ -391,7 +405,7 @@ impl Moves {
     }
     /// Anything but the buttons' light.
     fn travels(&self, now: Instant) -> bool {
-        [self.w, self.h, self.r, self.shadow, self.tint, self.edge, self.glow, self.art, self.art_glow, self.pull, self.ring, self.level, self.dot, self.news, self.carded, self.view]
+        [self.w, self.h, self.r, self.shadow, self.tint, self.glow, self.art, self.art_glow, self.pull, self.ring, self.level, self.dot, self.news, self.carded, self.view]
             .iter()
             .chain(self.tabs.iter().flatten())
             .chain(&self.thumb)
@@ -464,7 +478,7 @@ impl Place {
             let _ = GetMonitorInfoW(m, &mut mi);
             let (mut dx, mut dy) = (96, 96);
             let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-            let (width, k) = ((mi.rcMonitor.right - mi.rcMonitor.left).max(1), dx as f32 / 96.0);
+            let (width, k) = ((mi.rcMonitor.right - mi.rcMonitor.left).max(1), dx as f32 / 96.0 * SCALE);
             let work = ((mi.rcWork.top - mi.rcMonitor.top) as f32 / k, (mi.rcWork.bottom - mi.rcMonitor.top) as f32 / k);
             let pose = if pose.side() { pose } else if down < 28.0 { Pose::Top } else { Pose::Low };
             let room = (width as f32 / k / 2.0 - HALF.0).max(0.0);
@@ -512,6 +526,13 @@ pub struct Trial {
 }
 
 struct App {
+    /// the open island has a piece on each side (Settings), and these while the mouse is near
+    three: bool,
+    wings: Option<wings::Wings>,
+    /// where it belongs, while it is out of a browser's way
+    home: Option<Place>,
+    /// what is left of a wheel's last move
+    turned: i32,
     hwnd: HWND,
     trial: Trial,
     times: Vec<(f32, f32, f32)>,
@@ -930,14 +951,21 @@ pub fn run(trial: Trial) -> Result<()> {
                     _ => continue,
                 }
                 let Some((s, _)) = &open else { continue };
-                let new = grab::behind(HWND(window as *mut _), s.r, s.origin, s.k, s.size.0, s.size.1);
-                let made = new.filter(|px| {
-                    let key: Vec<u8> = px.iter().step_by(997).copied().collect();
+                let own: Vec<HWND> = [window].into_iter().chain(s.wings.iter().map(|w| w.0)).map(|h| HWND(h as *mut _)).collect();
+                let areas: Vec<_> = [(s.r, s.size)].into_iter().chain(s.wings.iter().map(|w| (w.1, w.2))).collect();
+                let new = grab::behind(&own, &areas, s.origin, s.k);
+                let made = new.filter(|all| {
+                    let key: Vec<u8> = all.iter().flatten().step_by(997).copied().collect();
                     let changed = key != last;
                     last = key;
                     changed
                 });
-                send(&t, Event::Glass(made.map(|px| blur::glass(&px, s.size.0 as usize, s.size.1 as usize))));
+                send(&t, Event::Glass(made.map(|all| {
+                    all.iter().zip(&areas).enumerate().map(|(i, (px, (_, (w, h))))| {
+                        let to = if i == 0 { (WIN_W, WIN_H) } else { crate::scene::wings::WIN };
+                        blur::glass(px, *w as usize, *h as usize, to.0 as usize, to.1 as usize)
+                    }).collect()
+                })));
             }
         })?;
 
@@ -971,7 +999,9 @@ pub fn run(trial: Trial) -> Result<()> {
         let _ = crate::FOLDER.set(own_folder(&trial));
         let place = Place::load(&own_folder(&trial));
         let features = Features::load(Store::new(own_folder(&trial)));
+        let three = features.get()["openLook"] != "card";
         theme::set(features.get()["theme"].as_str().unwrap_or("liquid"));
+        theme::set_accent(features.get()["accent"].as_str().and_then(css_color));
         theme::wear_closed(features.bool("closedTheme"));
         names::choose(features.get()["teamName"].as_str().unwrap_or(""));
         let kit = Kit::new(place.k)?;
@@ -992,6 +1022,7 @@ pub fn run(trial: Trial) -> Result<()> {
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, screened: false, aside: false, inside: None, pace: Pace::default(), lit_last: Vec::new(), lit_only: false, look: now, closing: false, far: true, line: false, line_off: None, browser: None, full: true, covered: true, recording: false, take: None, phone: None, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, note_h: 0.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), news: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
+            three, wings: None, home: None, turned: 0,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, fx: Moving { t: 3.0, age: 0.0, rate: 0.0, beat: fx::Beat::default(), at: now }, over_fx: None, fx_first: None, lifting: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), layout: HKL::default(), failed: 0,
         };
@@ -1052,7 +1083,9 @@ impl App {
                     }
                     return self.report();
                 }
-                if msg.hwnd == self.hwnd {
+                if self.is_wing(msg.hwnd) {
+                    self.wing_input(&msg);
+                } else if msg.hwnd == self.hwnd {
                     let done = self.input(&msg);
                     self.carry_on(done)?;
                 } else if msg.message == WM_KEYDOWN && msg.wParam.0 == VK_ESCAPE.0 as usize && self.month.as_ref().is_some_and(|m| m.0 == msg.hwnd) {
@@ -1106,7 +1139,8 @@ impl App {
             self.facts.rec = rec;
             self.set_mode(now);
             self.lyric();
-            let due = match self.step(now) {
+            let done = self.fly(now).and_then(|flies| self.step(now).map(|due| if flies { Due::Now } else { due }));
+            let due = match done {
                 Ok(due) => {
                     self.failed = 0;
                     due
@@ -1236,6 +1270,13 @@ impl App {
         self.facts.alerts = self.features.bool("prayerAlerts");
         self.facts.hush = self.features.bool("notifyMuted");
         theme::set(self.features.get()["theme"].as_str().unwrap_or("liquid"));
+        theme::set_accent(self.features.get()["accent"].as_str().and_then(css_color));
+        self.three = self.features.get()["openLook"] != "card";
+        self.wings = None;
+        if let Some(p) = self.home.take() {
+            self.go_to(p);
+        }
+        self.line = false;
         theme::wear_closed(self.features.bool("closedTheme"));
         if names::choose(self.features.get()["teamName"].as_str().unwrap_or("")) && cfg!(feature = "store") {
             self.scene.forget_names();
@@ -1484,7 +1525,7 @@ impl App {
                 (v.chips, self.dirty) = (chips, true);
             }
         }
-        if self.facts.tab == 1 && self.mode == Mode::Open {
+        if (self.facts.tab == 1 || self.facts.wide) && self.mode == Mode::Open {
             let v = self.prayer.as_ref().map(|p| p.view(now_ms(), self.features.bool("slidePrayer")));
             if v != self.facts.prayer {
                 (self.facts.prayer, self.dirty) = (v, true);
@@ -1553,7 +1594,7 @@ impl App {
 
     /// The closed island's words on the screen's side.
     fn show_side(&mut self) {
-        if !self.place.pose.side() {
+        if !self.place.pose.side() && !self.three {
             return;
         }
         let t = unsafe { GetLocalTime() };
@@ -1601,6 +1642,7 @@ impl App {
             Ok(t) => {
                 // out of the video from its first picture
                 grab::hide(self.hwnd, true);
+                self.wings.iter().for_each(|v| v.hide());
                 self.take = Some(t);
             }
             Err(_) => self.recorded(now, record::News::Failed),
@@ -2033,9 +2075,7 @@ impl App {
                 self.app_due = Some((a.pid, v));
             }
         } else if t == Target::Bright {
-            let b = (v * 100.0).round() as i64;
-            (self.facts.sys.bright, self.bright_due, self.dirty) = (Some(b), Some(b), true);
-            self.bright_until = now + Duration::from_millis(2500);
+            self.set_level(now, t, v);
         } else {
             self.set_volume(now, v);
         }
@@ -2166,7 +2206,9 @@ impl App {
             Event::Shot(p, tall) => self.shot(Instant::now(), p, tall),
             Event::Glass(g) => {
                 self.glass_asked = false;
-                if let Some(g) = g {
+                if let Some(mut all) = g {
+                    let g = all.remove(0);
+                    self.wing_glass(all);
                     if self.front_glass.is_empty() || !self.clear() {
                         self.front_glass = g;
                         self.fade = 0;
@@ -2236,7 +2278,7 @@ impl App {
                 let changed = self.vol_known && ((vol - self.facts.vol).abs() > 0.004 || muted != self.facts.muted);
                 self.dirty |= vol != self.facts.vol || muted != self.facts.muted;
                 (self.facts.vol, self.facts.muted, self.vol_known) = (vol, muted, true);
-                if changed && !(self.mode == Mode::Open && self.facts.tab == 0) && self.features.bool("hudVolume") {
+                if changed && !(self.mode == Mode::Open && (self.facts.tab == 0 || self.facts.wide)) && self.features.bool("hudVolume") {
                     self.show_volume(now);
                 }
             }
@@ -2245,7 +2287,7 @@ impl App {
             let b = (b >= 0).then_some(b);
             if b.is_none() || now >= self.bright_until {
                 let changed = b.is_some() && self.facts.sys.bright.is_some() && b != self.facts.sys.bright;
-                self.dirty |= b != self.facts.sys.bright && self.mode == Mode::Open && self.facts.tab == 4;
+                self.dirty |= b != self.facts.sys.bright && self.mode == Mode::Open && (self.facts.tab == 4 || self.facts.wide);
                 self.facts.sys.bright = b;
                 if changed && self.mode != Mode::Open && self.features.bool("hudBrightness") {
                     let to = b.unwrap_or(0);
@@ -2380,9 +2422,11 @@ impl App {
             self.month = None;
         }
         self.aside = self.facts.kept && !self.trial.hidden && unsafe { FindWindowW(settings::CLASS, None) }.is_ok_and(|h| h == front);
-        let line = self.is_line();
-        let moved = self.pace.see(now, (x, y), if line { STILL } else { CALM });
-        let r = self.island(now);
+        // out of a browser's way it waits as the line does, but a press on it is meant for it
+        let (docked, slow) = (self.home.is_some(), self.is_line() || self.home.is_some());
+        let line = self.is_line() && !docked;
+        let moved = self.pace.see(now, (x, y), if slow { STILL } else { CALM });
+        let r = self.with_wings(self.island(now));
         let (fx, fy) = ((r.x - x).max(x - r.x - r.w).max(0.0), (r.y - y).max(y - r.y - r.h).max(0.0));
         self.far = fx.hypot(fy) > 400.0;
         // a mouse on its way here is seen at the display's own pace; one that rests costs nothing more
@@ -2423,9 +2467,9 @@ impl App {
             // it slipped off for a moment: the island is still open, or on its way closed
             let back = !self.active && (self.out_at.is_some() || (self.closing && self.mode <= Mode::Compact && self.m.w.get(now) > 260.0));
             let resting = !clickable && self.rest.is_some_and(|t| now < t);
-            let click = !self.is_line() && !self.touch && unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000 != 0;
-            self.set_touch(!self.is_line());
-            let opens = self.pace.opens(since, line);
+            let click = !line && !self.touch && unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000 != 0;
+            self.set_touch(!line);
+            let opens = self.pace.opens(since, slow);
             if let Some(t) = opens.filter(|t| !self.active && *t > now) {
                 // the last stretch of the wait: the line by a browser's tabs waits longer than the notch
                 if t - now <= HOVER_INTENT {
@@ -2444,6 +2488,11 @@ impl App {
         self.m.touched = self.touch && self.inside.is_some() && !self.active && self.facts.rec.is_none();
         let over = if self.active && self.mode >= Mode::Card { self.hit(x, y) } else { None };
         self.set_over(now, over);
+        self.m.on = self.wings.is_some() && self.active && !theme::moving() && self.mode == Mode::Open && self.island(now).has(x, y);
+        self.wing_poll(now);
+        if self.inside.is_some() || self.mode == Mode::Open {
+            self.hatch();
+        }
         // the glass is taken as the cursor arrives, so it is ready when the island opens
         // (closed, only another theme lets it through: less often)
         let seen = self.clear() || self.inside.is_some();
@@ -2535,18 +2584,41 @@ impl App {
 
     /// The thin line over a browser's tabs.
     fn update_line(&mut self, now: Instant) {
-        if self.active || self.mode >= Mode::Toast || self.place.pose.side() {
+        // it is where it belongs that counts, not where it went
+        let p = self.home.unwrap_or(self.place);
+        if self.active || self.mode >= Mode::Toast || p.pose.side() || self.press.is_some() {
             return;
         }
-        let k = self.place.k;
+        let k = p.k;
         let (w, h, _) = if self.mode == Mode::Compact { COMPACT } else { IDLE };
-        let (x, y) = (self.place.x() as f32 + (self.place.anchor().0 - w / 2.0) * k, self.place.top as f32 + self.place.down * k);
+        let (x, y) = (p.x() as f32 + (p.anchor().0 - w / 2.0) * k, p.top as f32 + p.down * k);
         let want = self.facts.rec.is_none() && self.features.bool("browserLine") && self.browser.is_some_and(|b| x < b.right as f32 && x + w * k > b.left as f32 && y < b.top as f32 + TAB_BAND * k && y + h * k > b.top as f32);
-        if want == self.line {
+        if want == (self.line || self.home.is_some()) {
             self.line_off = None;
         } else if want || now - *self.line_off.get_or_insert(now) >= LINE_KEEP {
-            (self.line, self.line_off, self.dirty) = (want, None, true);
-            self.come();
+            (self.line_off, self.dirty) = (None, true);
+            let to = match self.features.get()["browserSpot"].as_str() {
+                Some("line") => None,
+                Some("side") => Some(Place::at(POINT { x: p.left + p.width / 2, y: p.top }, 0.0, (p.work.0 + p.work.1) / 2.0, Pose::Left)),
+                // just above the taskbar
+                _ => Some(Place::at(POINT { x: p.left + p.width / 2, y: p.top }, 0.0, p.work.1, Pose::Low)),
+            };
+            match to {
+                Some(to) if want => {
+                    self.home = Some(p);
+                    self.line = to.pose.side();
+                    self.go_to(to);
+                }
+                _ => {
+                    self.line = want;
+                    if let Some(home) = self.home.take() {
+                        self.go_to(home);
+                    }
+                    self.come();
+                }
+            }
+            // it grows in where it comes
+            self.m.w = Anim::new(24.0);
         }
     }
 
@@ -2759,8 +2831,9 @@ impl App {
             }
             WM_MOUSEWHEEL if self.active || self.touch => {
                 // one notch is 3%
-                let step = ((m.wParam.0 >> 16) as i16 as f32 / 120.0 * 0.03).clamp(-0.05, 0.05);
-                self.set_volume(now, self.facts.vol + step);
+                if !self.turn(now, Target::Volume, (m.wParam.0 >> 16) as i16 as i32) {
+                    return Ok(());
+                }
                 if self.mode == Mode::Open {
                     // the Sound tab has its own bar
                     self.vol_shown = Some(now + Duration::from_millis(1600)).filter(|_| self.facts.tab != 3);
@@ -2880,7 +2953,7 @@ impl App {
                 n => self.select(now, n - 3),
             },
             MOVED => {
-                self.place = Place::load(&self.dir);
+                (self.place, self.home, self.line, self.wings) = (Place::load(&self.dir), None, false, None);
                 self.rescale()?;
             }
             WM_DROPFILES => {
@@ -2917,7 +2990,8 @@ impl App {
     // ---- dragging it ----
     /// The cursor moved with the island pressed; true once it is a drag.
     fn drag(&mut self) -> Result<bool> {
-        let Some((from, dragging)) = self.press else { return Ok(false) };
+        // (out of a browser's way it stays where it is)
+        let Some((from, dragging)) = self.press.filter(|_| self.home.is_none()) else { return Ok(false) };
         let mut p = POINT::default();
         let _ = unsafe { GetCursorPos(&mut p) };
         let (dx, dy) = ((p.x - from.x) as f32 / self.place.k, (p.y - from.y) as f32 / self.place.k);
@@ -2991,13 +3065,14 @@ impl App {
     }
 
     fn go_home(&mut self) {
+        self.home = None;
         self.go_to(Place::at(POINT::default(), 0.0, 0.0, Pose::Top));
         self.keep_place();
     }
 
     /// On the nearest side of its display, or off it again (core.rs set_vertical).
     fn stand(&mut self, on: bool) {
-        let p = self.place;
+        let p = self.home.take().unwrap_or(self.place);
         if on == p.pose.side() {
             return;
         }
@@ -3352,6 +3427,7 @@ impl App {
         let song = self.song.has && self.song.playing && !self.song.front && self.features.bool("mediaPill");
         // while it only works, the song keeps the notch
         let ai = self.ai_view.filter(|v| !song || v.state != ai::State::Working);
+        self.m.low = self.home.is_some();
         let next = if !held && toast && (self.facts.toast.stays || self.card.is_some() || (kept && !self.hover)) {
             Mode::Toast
         } else if !held && self.card.is_some() {
@@ -3418,7 +3494,9 @@ impl App {
         let k = (wide / 3.0).round() / wide;
         let (w, h) = p.size();
         let r = RECT { left: p.x(), top: p.y(), right: p.x() + w, bottom: p.y() + h };
-        self.glass_asked = self.glass.send(Shot { seen: self.clear() || self.inside.is_some(), r, origin: (p.left, p.top), k: k / p.k as f64, size: ((WIN_W as f64 * k).round() as i32, (WIN_H as f64 * k).round() as i32) }).is_ok();
+        let small = |v: f32| (v as f64 * k).round() as i32;
+        let wings = self.wing_areas().into_iter().map(|(h, r)| (h.0 as isize, r, (small(crate::scene::wings::WIN.0), small(crate::scene::wings::WIN.1)))).collect();
+        self.glass_asked = self.glass.send(Shot { wings, seen: self.clear() || self.inside.is_some(), r, origin: (p.left, p.top), k: k / p.k as f64, size: (small(WIN_W), small(WIN_H)) }).is_ok();
         self.glass_at = Some(now);
     }
 
@@ -3595,7 +3673,7 @@ impl App {
         let still = !moving && !light && self.over_fx.is_none() && self.shown && !self.dirty && !wave && !meters && (self.timer.active() || (self.mode == Mode::Compact && self.facts.ai_shown().is_some())) && self.facts.rec.is_none() && self.facts.face != Face::Ring;
         // a button that lights up: only its own place, the rest of the picture stays
         let button = ((moving || light) && self.mode == Mode::Open && self.shown && !self.dirty && bar == self.drawn_bar && self.fade == 0 && self.shaken.is_none() && self.party.is_none() && !self.m.travels(now) && self.over_fx.is_none() && self.scene.fx.is_none()).then(|| {
-            let p = Places::new(&self.kit, fr.rect(), &self.facts, &fr.tabs);
+            let p = Places::new(&self.kit, fr.room(), &self.facts, &fr.tabs);
             let b = self.m.lit(now).chain(self.lit_last.iter().copied()).map(|i| p.area(i)).reduce(|a, b| a.with(b))?;
             // what moves on its own over the picture is not in it: a box across that is the whole picture's
             let apart = self.under.as_ref().is_none_or(|(rc, _)| {
@@ -3610,7 +3688,7 @@ impl App {
         let clock = self.say_volume();
         // (while the island grows its effect stands still: nothing more to draw then)
         if self.mode >= Mode::Peek || moving {
-            if fr.open == Layer::IN && fr.w == OPEN.0 && fr.h == OPEN.1 {
+            if fr.open == Layer::IN && fr.w >= OPEN.0 && fr.h >= OPEN.1 {
                 self.fx_goes(now);
             }
             if self.mode >= Mode::Peek {
@@ -3797,7 +3875,6 @@ impl App {
                 _ => Look::Closed,
             },
             carded: m.carded.get(now),
-            edge: m.edge.get(now),
             glow: m.glow.get(now),
             info: m.info.get(now),
             compact: m.compact.get(now),
@@ -3954,8 +4031,9 @@ mod tests {
             m.thumb[1].go(at, to.1, 0.42, 0.0, SPRING);
         }
         println!("farthest: {far:?}");
-        // the box is a frame late in the page at times: in one it runs 3 px and narrows 2
-        assert!(rows.len() > 100 && far.iter().zip([3.5, 2.1, 1.0, 0.04, 0.3, 1.0, 0.04, 0.3, 0.04, 0.3]).all(|(f, most)| *f <= most), "{far:?}");
+        // the box is a frame late in the page at times: in one it runs 3 px and narrows 2 (and a name's
+        // room ends with its own width, in Notchy's font)
+        assert!(rows.len() > 100 && far.iter().zip([3.5, 2.1, 2.5, 0.04, 0.3, 2.5, 0.04, 0.3, 0.04, 0.3]).all(|(f, most)| *f <= most), "{far:?}");
     }
 
     #[test]
@@ -4048,7 +4126,7 @@ mod tests {
         assert_eq!(opens_after(false, |_| 16.0), None, "passing, 1000 px a second");
         assert!((280..=296).contains(&opens_after(false, |_| 5.0).unwrap()), "slowly over it: as before");
         // over a browser's tabs only a still one
-        assert!((700..=740).contains(&opens_after(true, |_| 0.0).unwrap()));
+        assert!((1000..=1040).contains(&opens_after(true, |_| 0.0).unwrap()));
         assert_eq!(opens_after(true, |_| 2.0), None);
     }
 

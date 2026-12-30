@@ -14,15 +14,26 @@ pub fn hide(hwnd: HWND, on: bool) {
     let _ = unsafe { SetWindowDisplayAffinity(hwnd, if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) };
 }
 
-/// The island is left out of the picture: out of captures for one frame, then back at once.
-pub fn behind(hwnd: HWND, r: RECT, origin: (i32, i32), k: f64, cw: i32, ch: i32) -> Option<Vec<u8>> {
+/// Another of its windows is out of them too, when the island is.
+pub fn join(hwnd: HWND) {
+    if *OUT.lock().unwrap() {
+        let _ = unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) };
+    }
+}
+
+/// What is under each area (and how big its picture is), without Notchy's own windows: they are out of
+/// captures for one frame, then back at once.
+pub fn behind(own: &[HWND], areas: &[(RECT, (i32, i32))], origin: (i32, i32), k: f64) -> Option<Vec<Vec<u8>>> {
     let out = OUT.lock().unwrap();
     unsafe {
-        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        let all = |to| own.iter().for_each(|h| {
+            let _ = SetWindowDisplayAffinity(*h, to);
+        });
+        all(WDA_EXCLUDEFROMCAPTURE);
         let _ = DwmFlush();
-        let g = grab(r, origin, k, cw, ch);
+        let g = areas.iter().map(|(r, (cw, ch))| grab(*r, origin, k, *cw, *ch)).collect();
         if !*out {
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_NONE);
+            all(WDA_NONE);
         }
         g
     }

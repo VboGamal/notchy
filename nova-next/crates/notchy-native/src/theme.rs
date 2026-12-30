@@ -64,6 +64,7 @@ thread_local! {
     static NOW: RefCell<Option<Rc<Theme>>> = const { RefCell::new(None) };
     static CLOSED: Cell<bool> = const { Cell::new(false) };
     static ON_BLACK: Cell<bool> = const { Cell::new(false) };
+    static ACCENT: Cell<Rgba> = const { Cell::new(MINT) };
 }
 
 pub fn now() -> Option<Rc<Theme>> {
@@ -73,6 +74,16 @@ pub fn now() -> Option<Rc<Theme>> {
 pub fn set(name: &str) {
     let css = nova_web::asset("themes.css").map_or(String::new(), |(b, _)| String::from_utf8_lossy(b).into_owned());
     NOW.set(if name == "liquid" { None } else { read(&css, name).map(Rc::new) });
+}
+
+/// Notchy's own colour (Halo's mint).
+const MINT: Rgba = Rgba(126.0, 240.0, 200.0, 1.0);
+/// The user's colour in the default look; a theme has its own. A dark one is made lighter: it is read
+/// on dark glass, and dark words are read on it.
+pub fn set_accent(c: Option<Rgba>) {
+    let c = c.unwrap_or(MINT);
+    let light = (0.299 * c.0 + 0.587 * c.1 + 0.114 * c.2) / 255.0;
+    ACCENT.set(if light < 0.55 { c.mix(Rgba(255.0, 255.0, 255.0, 1.0), (0.55 - light) / (1.0 - light)) } else { c });
 }
 
 /// The closed notch wears the theme too (Settings); it is black under every theme otherwise.
@@ -94,7 +105,8 @@ pub fn on_black<T>(on: bool, f: impl FnOnce() -> T) -> T {
 pub fn flow_colors() -> [[f32; 3]; 2] {
     let c = |c: Rgba| [c.0 / 255.0, c.1 / 255.0, c.2 / 255.0];
     NOW.with_borrow(|t| match t {
-        None => [c(Rgba(126.0, 240.0, 200.0, 1.0)), c(Rgba(60.0, 140.0, 255.0, 1.0))],
+        None if ACCENT.get() != MINT => [c(ACCENT.get()), c(ACCENT.get().mix(Rgba(255.0, 255.0, 255.0, 1.0), 0.45))],
+        None => [c(MINT), c(Rgba(60.0, 140.0, 255.0, 1.0))],
         Some(t) => [c(t.hi), c(if t.glow.3 > 0.0 { t.glow } else { Rgba(t.hi.2, t.hi.0, t.hi.1, 1.0).mix(t.hi, 0.4) })],
     })
 }
@@ -110,11 +122,11 @@ pub fn moving() -> bool {
 /// picture, so the tabs know nothing of themes.
 pub fn paint(c: Rgba) -> Rgba {
     NOW.with_borrow(|t| {
-        let Some(t) = t else { return c };
         let is = |r, g, b| c.0 == r && c.1 == g && c.2 == b;
-        if is(126.0, 240.0, 200.0) {
-            return t.hi.alpha(c.3);
+        if is(MINT.0, MINT.1, MINT.2) {
+            return t.as_ref().map_or(ACCENT.get(), |t| t.hi).alpha(c.3);
         }
+        let Some(t) = t else { return c };
         if ON_BLACK.get() {
             return c;
         }

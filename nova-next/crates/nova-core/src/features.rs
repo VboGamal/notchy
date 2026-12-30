@@ -59,6 +59,9 @@ pub fn defaults() -> Map<String, Value> {
         ("closedLook", json!("classic")), // Notchy: the look of the closed notch
         ("closedTheme", json!(false)), // Notchy: the closed notch wears the theme too (off: black under all of them)
         ("closedSong", json!("full")), // Notchy: a song on the closed notch
+        ("openLook", json!("three")),  // Notchy: the open island is three pieces side by side, or one card
+        ("browserSpot", json!("bottom")), // Notchy: where it goes from over a browser's tabs (browserLine)
+        ("accent", json!("#7ef0c8")),  // Notchy: its colour, the brand's mint or the user's
         ("teamName", json!("slash")), // Notchy: the look of a team's short name, in the Store's package
         ("autoLocation", json!(true)), // Notchy: find the city from the internet address
         ("prefsLang", json!("en")),    // the Settings window in English or Arabic (1.8: "en" | "ar")
@@ -121,7 +124,7 @@ fn range(key: &str) -> Option<(f64, f64)> {
         "remindEvery" => (1.0, 240.0),
         "remindFor" => (5.0, 300.0),
         "quietFrom" | "quietTo" => (0.0, 1439.0),
-        "focusMin" => (5.0, 120.0),
+        "focusMin" => (5.0, 180.0),
         "breakMin" => (1.0, 60.0),
         "longBreakMin" => (5.0, 60.0),
         "hijriAdjust" => (-2.0, 2.0),
@@ -165,6 +168,18 @@ pub fn pick(obj: &Value, defaults: &Map<String, Value>) -> Map<String, Value> {
             }
         } else if k == "teamName" {
             if v.as_str().is_some_and(|s| TEAM_NAMES.contains(&s)) {
+                out.insert(k.clone(), v.clone());
+            }
+        } else if k == "openLook" {
+            if v.as_str().is_some_and(|s| ["three", "card"].contains(&s)) {
+                out.insert(k.clone(), v.clone());
+            }
+        } else if k == "browserSpot" {
+            if v.as_str().is_some_and(|s| ["bottom", "side", "line"].contains(&s)) {
+                out.insert(k.clone(), v.clone());
+            }
+        } else if k == "accent" {
+            if v.as_str().is_some_and(|s| s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|c| c.is_ascii_hexdigit())) {
                 out.insert(k.clone(), v.clone());
             }
         } else if k == "closedSong" {

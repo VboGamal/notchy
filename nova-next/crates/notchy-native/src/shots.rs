@@ -9,10 +9,10 @@ const IDLE: (f32, f32, f32) = (150.0, 30.0, 12.0);
 const COMPACT: (f32, f32, f32) = (170.0, 30.0, 12.0);
 
 pub fn still(size: (f32, f32, f32)) -> Frame {
-    Frame { pose: Pose::Top, cx: 320.0, w: size.0, h: size.1, r: size.2, is_line: false, shadow: 0.0, tint: 0.0, look: Look::Closed, carded: 0.0, edge: 0.0, glow: 0.0, info: Layer::OUT, compact: Layer::OUT, toast: Layer::OUT, card: Layer::OUT, open: Layer::OUT, peek: Layer::OUT, tabs: tab_looks(0), thumb: (3.0, 86.0), view: 1.0, left: Some(1.0), art: 1.0, art_glow: 1.0, wave: Some(0.0), gear: 0.0, solid: false, mark: false, dots: Dots::None, dot: 1.0, party: None }
+    Frame { pose: Pose::Top, cx: 320.0, w: size.0, h: size.1, r: size.2, is_line: false, shadow: 0.0, tint: 0.0, look: Look::Closed, carded: 0.0, glow: 0.0, info: Layer::OUT, compact: Layer::OUT, toast: Layer::OUT, card: Layer::OUT, open: Layer::OUT, peek: Layer::OUT, tabs: tab_looks(0), thumb: (3.0, 86.0), view: 1.0, left: Some(1.0), art: 1.0, art_glow: 1.0, wave: Some(0.0), gear: 0.0, solid: false, mark: false, dots: Dots::None, dot: 1.0, party: None }
 }
 fn opened(glow: f32) -> Frame {
-    Frame { shadow: 1.0, tint: 1.0, look: Look::Open, edge: 1.0, glow, open: Layer::IN, ..still(OPEN) }
+    Frame { shadow: 1.0, tint: 1.0, look: Look::Open, glow, open: Layer::IN, ..still(OPEN) }
 }
 
 /// The Prayer tab as ref.mjs sets it up.
@@ -32,7 +32,7 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
     std::fs::create_dir_all(out)?;
     let kit = Kit::new(K)?;
     let s = Surface::new(&kit, (WIN_W * K) as i32, (WIN_H * K) as i32, K)?;
-    let glass = blur::glass(&std::fs::read(format!("{refs}/backdrop.bgra"))?, 213, 120);
+    let glass = blur::glass(&std::fs::read(format!("{refs}/backdrop.bgra"))?, 213, 120, 640, 360);
     let art = Art::from_bytes(&kit, &std::fs::read(format!("{refs}/art.png"))?, K)?;
     let long = "A much longer song title that cannot fit on one line of the card";
     let song = Facts { time: "9:41 PM".into(), temp: Some("17°".into()), has: true, title: "Blinding Lights".into(), artist: "The Weeknd".into(), playing: true, pos: 83.0, dur: 200.0, browser: false, lyric: None, vol: 0.4, alerts: true, ..Default::default() };
@@ -149,7 +149,7 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
         states.push((name, Frame { toast: Layer::IN, look: if lost { Look::Lost } else { Look::Closed }, glow: lost as u8 as f32, ..still(toast.room()) }, Facts { toast, ..none.clone() }, true));
     }
     let song = Facts { app: "Spotify".into(), has: true, playing: true, ..none.clone() };
-    states.push(("peek", Frame { shadow: 1.0, tint: 1.0, look: Look::Open, edge: 1.0, glow: 1.0, peek: Layer::IN, ..still(PEEK) }, song, true));
+    states.push(("peek", Frame { shadow: 1.0, tint: 1.0, look: Look::Open, glow: 1.0, peek: Layer::IN, ..still(PEEK) }, song, true));
     let looks = tab_looks(6);
     let clip = |text: &str, pinned: bool| lists::Clip { text: text.into(), pinned, ..Default::default() };
     let missed = vec![("Outlook".into(), "Weekly report: The numbers for this week are ready for you to read before the meeting".into()), ("WhatsApp".into(), "Sara: See you at seven".into())];
@@ -208,7 +208,7 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
             let t = std::time::Instant::now();
             let made = Card::new(&kit, item, K, 0.0)?;
             println!("{name:<16} {:.0} px high, laid out in {:.1} ms", made.h, t.elapsed().as_secs_f32() * 1000.0);
-            let fr = Frame { shadow: 1.0, tint: 1.0, look: Look::Card, carded: 1.0, edge: 1.0, glow: 1.0, card: Layer::IN, ..still((card::WIDTH, made.h, CARD_R)) };
+            let fr = Frame { shadow: 1.0, tint: 1.0, look: Look::Card, carded: 1.0, glow: 1.0, card: Layer::IN, ..still((card::WIDTH, made.h, CARD_R)) };
             cards.insert(name, made);
             states.push((name, fr, none.clone(), true));
         }
@@ -437,7 +437,7 @@ fn speed(kit: &Kit, s: &Surface, glass: &[u8], art: &Art) -> Result<()> {
     time("back to bytes", &mut || { std::hint::black_box(half.iter().map(|v| (v + 0.5) as u8).collect::<Vec<u8>>()); });
     let small = vec![90u8; 213 * 120 * 4];
     let t = std::time::Instant::now();
-    blur::glass(&small, 213, 120);
+    blur::glass(&small, 213, 120, 640, 360);
     println!("a new glass (its own thread) {:.1} ms", t.elapsed().as_secs_f32() * 1000.0);
     Ok(())
 }
@@ -455,7 +455,7 @@ mod tests {
         const DOWN: usize = 50;
         let kit = Kit::new(K).unwrap();
         let s = Surface::new(&kit, (WIN_W * K) as i32, (WIN_H * K) as i32, K).unwrap();
-        let glass = blur::glass(&[90u8; 213 * 120 * 4], 213, 120);
+        let glass = blur::glass(&[90u8; 213 * 120 * 4], 213, 120, 640, 360);
         for tab in 0..crate::scene::TABS {
             let (looks, f) = (tab_looks(tab), Facts { tab, ..Default::default() });
             let r = Rect::new(70.0, 0.0, OPEN.0, OPEN.1);
@@ -485,7 +485,7 @@ mod tests {
         const NOW: f64 = 1.8e12;
         let kit = Kit::new(K).unwrap();
         let s = Surface::new(&kit, (WIN_W * K) as i32, (WIN_H * K) as i32, K).unwrap();
-        let glass = blur::glass(&std::fs::read(format!("{dir}/wallpaper.bgra")).unwrap(), 213, 120);
+        let glass = blur::glass(&std::fs::read(format!("{dir}/wallpaper.bgra")).unwrap(), 213, 120, 640, 360);
         let art = Art::from_bytes(&kit, &std::fs::read(format!("{dir}/cover.png")).unwrap(), K).unwrap();
         // every tab is there, the Matches one too
         let mut g = Matches::default();
@@ -581,7 +581,7 @@ mod tests {
             if full {
                 t.size.1 = h;
             }
-            states.push((name, Frame { toast: Layer::IN, shadow: 1.0, tint: 1.0, edge: 1.0, look: Look::Note, ..still(t.room()) }, Facts { toast: t, ..none.clone() }));
+            states.push((name, Frame { toast: Layer::IN, shadow: 1.0, tint: 1.0, look: Look::Note, ..still(t.room()) }, Facts { toast: t, ..none.clone() }));
         }
         let mut alert = |name: &'static str, t: Toast| states.push((name, Frame { toast: Layer::IN, ..still(t.room()) }, Facts { toast: t, ..none.clone() }));
         alert("phone", Toast { note: Note::Phone, label: "Send and receive".into(), value: "Waiting".into(), code: crate::qr::code("https://github.com/VboGamal/notchy"), ..Default::default() });
@@ -596,7 +596,7 @@ mod tests {
         g.made_up(NOW, 1);
         let goal = g.made_up(NOW, 2);
         let goal = Facts { matches: g.view(NOW, "Africa/Cairo").map(|v| crate::matches::View { goal, ..v }), ..none.clone() };
-        let banner = Frame { shadow: 1.0, tint: 1.0, look: Look::Open, edge: 1.0, glow: 1.0, peek: Layer::IN, ..still(PEEK) };
+        let banner = Frame { shadow: 1.0, tint: 1.0, look: Look::Open, glow: 1.0, peek: Layer::IN, ..still(PEEK) };
         states.push(("goal-band", Frame { party: Some(1.0), ..banner.clone() }, goal.clone()));
         states.push(("goal", banner, goal));
         for (name, frame, facts) in states {
@@ -626,6 +626,52 @@ mod tests {
             s.at.set(crate::app::spot_in_window(&s, &frame, 320.0, 0.0));
             scene.draw(&kit, &s, &frame, &facts, &Touch::default()).unwrap();
             kit.write_png(&format!("{dir}/{name}.png"), &Pixels { w: s.w as usize, h: s.h as usize, px: s.pixels().to_vec() }).unwrap();
+        }
+    }
+
+    /// The open island with its two pieces, made-up content: a folder as for `pictures`.
+    #[test]
+    #[ignore]
+    fn wide() {
+        use crate::scene::wings::{self, Lit};
+        let Ok(dir) = std::env::var("NOTCHY_PICTURES") else { return };
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
+        const K: f32 = 1.5;
+        const NOW: f64 = 1.8e12;
+        crate::theme::set_accent(std::env::var("NOTCHY_ACCENT").ok().as_deref().and_then(css_color));
+        let kit = Kit::new(K).unwrap();
+        let s = Surface::new(&kit, (WIN_W * K) as i32, (WIN_H * K) as i32, K).unwrap();
+        let small = std::fs::read(format!("{dir}/wallpaper.bgra")).unwrap();
+        let glass = blur::glass(&small, 213, 120, 640, 360);
+        let art = Art::from_bytes(&kit, &std::fs::read(format!("{dir}/cover.png")).unwrap(), K).unwrap();
+        let mut g = Matches::default();
+        g.made_up(NOW, 2);
+        let day = Side { day: "Thu 24".into(), sky: Some(crate::system::sky(1, false)), ..Default::default() };
+        let next = crate::prayer::View { name: "العشاء", left: "1:12:40".into(), at: "7:02 PM".into(), hijri: "5 رجب 1448".into(), ramadan: None, rows: vec![], foot: "Cairo".into() };
+        let facts = Facts { wide: true, time: "5:49 PM".into(), temp: Some("17°".into()), vol: 0.62, side: day, prayer: Some(next), matches: g.view(NOW, "Africa/Cairo"), inbox: Some(Default::default()), sys: crate::system::View { bright: Some(75), ..Default::default() }, has: true, title: "Night Drive".into(), artist: "The Lanterns".into(), playing: true, pos: 83.0, dur: 200.0, lyric: Some("City lights are calling me home".into()), ..Default::default() };
+        for (name, tab, pose, over) in [("song", 0, Pose::Top, None), ("timer", 2, Pose::Low, Some(3)), ("system", 4, Pose::Top, Some(10))] {
+            let f = Facts { tab, ..facts.clone() };
+            let mut scene = Scene::new();
+            scene.set_glass(Some(glass.clone()));
+            scene.set_art(art.clone());
+            for id in ["83", "86", "1", "2", "3", "4", "5", "6"] {
+                scene.set_crest(&kit, id, &std::fs::read(format!("{dir}/crest-{id}.png")).unwrap(), K);
+            }
+            let fr = Frame { pose, ..opened(1.0) };
+            scene.draw(&kit, &s, &fr, &f, &Touch::default()).unwrap();
+            let save = |name: String, s: &Surface| kit.write_png(&format!("{dir}/{name}.png"), &Pixels { w: s.w as usize, h: s.h as usize, px: s.pixels().to_vec() }).unwrap();
+            save(format!("wide-{name}-1"), &s);
+            for left in [true, false] {
+                let w = Surface::new(&kit, (wings::WIN.0 * K) as i32, (wings::WIN.1 * K) as i32, K).unwrap();
+                let mut one = Scene::new();
+                one.set_glass_of(Some(blur::glass(&small, 213, 120, wings::WIN.0 as usize, wings::WIN.1 as usize)), wings::WIN.0 as usize, wings::WIN.1 as usize);
+                let mut lit = Lit::default();
+                if let Some(i) = over.filter(|_| !left) {
+                    (lit.grow, lit.hover[i]) = (1.0, 1.0);
+                }
+                one.wing(&scene, &kit, &w, left, wings::W, &fr, &f, &lit).unwrap();
+                save(format!("wide-{name}-{}", if left { 0 } else { 2 }), &w);
+            }
         }
     }
 }

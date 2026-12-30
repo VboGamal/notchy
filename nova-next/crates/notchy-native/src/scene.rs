@@ -4,6 +4,8 @@
 use windows::{core::Result, Win32::{Foundation::RECT, Graphics::Direct2D::ID2D1Bitmap}};
 use windows_numerics::{Matrix3x2, Vector2};
 
+pub mod wings;
+
 use crate::{ai, fx::{self, Fx}, closed, closed::{Face, Mood}, inbox, theme, blur, card, card::Card, paint::*, lists::{self, Kind}, matches::{self, Stage}, names, prayer, qr, sound, system, timer::{self, Phase}};
 
 pub const WIN_W: f32 = 640.0;
@@ -188,6 +190,8 @@ pub struct Facts {
     pub app: String,
     pub time: String,
     pub temp: Option<String>,
+    /// the pieces beside it have the tabs and the time: its top row says only where it is
+    pub wide: bool,
     /// how a song shows on the closed notch
     pub played: Played,
     pub side: Side,
@@ -626,7 +630,6 @@ pub struct Frame {
     pub look: Look,
     /// 0: the open island's tint and shadows, 1: the card's
     pub carded: f32,
-    pub edge: f32,
     pub glow: f32,
     pub info: Layer,
     pub compact: Layer,
@@ -666,6 +669,11 @@ pub const RINGS: f32 = 1.5;
 impl Frame {
     pub fn rect(&self) -> Rect {
         Rect::new(self.cx - self.w / 2.0, 0.0, self.w, self.h)
+    }
+    /// The open island's own part of it: what is in it stays where it is while it grows under the mouse.
+    pub fn room(&self) -> Rect {
+        let (w, h) = (self.w.min(OPEN.0), self.h.min(OPEN.1));
+        Rect::new(self.cx - w / 2.0, 0.0, w, h)
     }
 }
 
@@ -898,7 +906,7 @@ impl Places {
         let mut tabs = [Rect::new(0.0, 0.0, 0.0, 0.0); TABS];
         // the more there are, the closer they stand
         let (more, pad) = (f.matches.is_some(), 2.0 * tab_pad(f));
-        for i in ROW.into_iter().filter(|i| (more || *i != MATCHES) && (f.inbox.is_some() || *i != ALERTS)) {
+        for i in ROW.into_iter().filter(|i| !f.wide && (more || *i != MATCHES) && (f.inbox.is_some() || *i != ALERTS)) {
             let l = looks[i];
             let name = if l.room > 0.0 { l.room.min(kit.measure(TAB_NAMES[i], tab_font(i == f.tab))) } else { 0.0 };
             let w = if i == f.tab { 24.0 } else { pad } + 16.0 + l.gap + name;
@@ -1052,7 +1060,7 @@ fn tabs_shown(f: &Facts) -> usize {
     TABS - f.matches.is_none() as usize - f.inbox.is_none() as usize
 }
 
-pub const PRESETS: [u32; 4] = [1, 5, 10, 25];
+pub const PRESETS: [u32; 4] = [5, 10, 25, 50];
 const PRESET: Font = Font { size: 14.0, weight: 600, spacing: 0.0, tabular: true, mono: false };
 const CHIP: f32 = 101.988; // a third of the row, as the page rounds it
 
@@ -1576,7 +1584,11 @@ impl Scene {
         (self.glass_bmp, self.art_bmp, self.aside) = (None, [None, None], None);
     }
     pub fn set_glass(&mut self, g: Option<Vec<u8>>) {
-        self.glass = g.map(|px| Pixels { w: blur::GLASS_W, h: blur::GLASS_H, px });
+        self.set_glass_of(g, WIN_W as usize, WIN_H as usize);
+    }
+    /// The glass of a window that isn't the island's, in its size.
+    pub fn set_glass_of(&mut self, g: Option<Vec<u8>>, w: usize, h: usize) {
+        self.glass = g.map(|px| Pixels { w, h, px });
         self.glass_bmp = None;
     }
     pub fn has_crest(&self, id: &str) -> bool {
@@ -1655,7 +1667,7 @@ impl Scene {
 
     /// What a running timer changes in a still picture, or Claude's time.
     pub fn timer_box(&self, fr: &Frame, f: &Facts) -> Rect {
-        let r = fr.rect();
+        let r = fr.room();
         if fr.compact == Layer::IN && f.ai_shown().is_some() {
             return Rect::new(r.x + 8.0, 4.0, r.w - 16.0, 22.0);
         }
@@ -1725,7 +1737,7 @@ impl Scene {
     pub fn ticking(&self, kit: &Kit, fr: &Frame, f: &Facts) -> Option<Rect> {
         match f.tab {
             0 if f.dur > 0.0 => {
-                let p = Places::new(kit, fr.rect(), f, &fr.tabs);
+                let p = Places::new(kit, fr.room(), f, &fr.tabs);
                 let at = p.title.0 - 2.0;
                 Some(Rect::new(at, p.progress - 1.0, p.bar.x + p.bar.w + 46.0 - at, 20.0))
             }
@@ -1937,7 +1949,7 @@ impl Scene {
                 }
                 // it lies still in the window, wherever the island is drawn in it
                 let at = s.at.get();
-                let (b, all) = (self.glass_bmp.as_ref().unwrap(), Rect::new(-at.0 as f32 / s.k, -at.1 as f32 / s.k, WIN_W, WIN_H));
+                let (b, all) = (self.glass_bmp.as_ref().unwrap(), Rect::new(-at.0 as f32 / s.k, -at.1 as f32 / s.k, s.w as f32 / s.k, s.h as f32 / s.k));
                 s.image_in(b, all, shape, fr.r)?;
                 // thick glass: towards its edge it bends what is behind more and more
                 if fr.look == Look::Note {
@@ -1981,17 +1993,15 @@ impl Scene {
             if let Some(c) = dark.filter(|_| !warn) {
                 theme::on_black(true, || s.fill(shape, fr.r, c))?;
             }
-            return self.edge(kit, s, r, shape, fr, t.line_w, if dark.is_some() { t.line.alpha(opened) } else { t.line }, None);
+            return self.edge(kit, s, r, shape, fr, t.line_w, if dark.is_some() { t.line.alpha(opened) } else { t.line });
         }
         let (a, end) = if matches!(fr.look, Look::Open | Look::Note | Look::Card) { (0.16, 0.38) } else { (0.06, 0.45) };
-        s.linear(shape, fr.r, r, 180.0, &[(0.0, white(a)), (end, white(0.0))])?;
-        let e = fr.edge;
-        self.edge(kit, s, r, shape, fr, e, white(0.22 * e), Some(white(0.55 * e)))
+        s.linear(shape, fr.r, r, 180.0, &[(0.0, white(a)), (end, white(0.0))])
     }
 
-    /// The line just inside the island's edge, `e` wide, and the light on its top.
+    /// A theme's line just inside the island's edge, `e` wide.
     #[allow(clippy::too_many_arguments)]
-    fn edge(&self, kit: &Kit, s: &Surface, r: Rect, shape: Rect, fr: &Frame, e: f32, line: Rgba, light: Option<Rgba>) -> Result<()> {
+    fn edge(&self, kit: &Kit, s: &Surface, r: Rect, shape: Rect, fr: &Frame, e: f32, line: Rgba) -> Result<()> {
         if e > 0.0 {
             let inner = Rect::new(r.x + e, r.y + e, r.w - 2.0 * e, r.h - 2.0 * e);
             // the top corners are square: the inner edge's top is drawn above the box and cut
@@ -2002,20 +2012,11 @@ impl Scene {
             s.ring(kit, shape, fr.r, open_in, (fr.r - e).max(0.0), line)?;
             if fr.pose == Pose::Top {
                 s.fill(Rect::new(inner.x, r.y, inner.w, e), 0.0, line)?;
-                if let Some(c) = light {
-                    s.fill(Rect::new(r.x, r.y, r.w, e), 0.0, c)?;
-                }
             } else {
                 match fr.pose {
                     Pose::Left => s.fill(Rect { x: r.x, w: e, ..inner }, 0.0, line)?,
                     Pose::Right => s.fill(Rect { x: r.x + r.w - e, w: e, ..inner }, 0.0, line)?,
                     _ => {}
-                }
-                // the light on its top edge follows the round corners
-                if let Some(c) = light {
-                    s.push_box(Rect { h: r.h / 2.0, ..shape });
-                    s.ring(kit, shape, fr.r, Rect { y: shape.y + e, ..shape }, fr.r, c)?;
-                    s.pop_box();
                 }
             }
         }
@@ -2056,7 +2057,7 @@ impl Scene {
             }
             5 => self.peek(kit, s, r, fr, f),
             3 => self.reminder(kit, s, r, fr, f, t),
-            _ => self.open(kit, s, r, fr, f, t),
+            _ => self.open(kit, s, Rect { x: s.snap(fr.room().x), ..fr.room() }, fr, f, t),
         }
     }
 
@@ -2064,7 +2065,7 @@ impl Scene {
     /// They go straight into the pixels: Direct2D keeps its helper threads awake after each drawing,
     /// and for five bars 60 times a second that was most of a core.
     pub fn wave(&self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: Option<f32>) -> Rect {
-        let r = Rect { x: s.snap(fr.rect().x), ..fr.rect() };
+        let r = Rect { x: s.snap(fr.room().x), ..fr.room() };
         if f.taken() && fr.compact == Layer::IN {
             return Rect::new(r.x, r.y, 0.0, 0.0);
         }
@@ -2104,7 +2105,7 @@ impl Scene {
     /// The System tab's bars over a still picture drawn without them, straight into the pixels as
     /// the wave is. Gives back the part they are in.
     pub fn bars(&self, s: &Surface, fr: &Frame, f: &Facts) -> Rect {
-        let r = Rect { x: s.snap(fr.rect().x), ..fr.rect() };
+        let r = Rect { x: s.snap(fr.room().x), ..fr.room() };
         for b in full_bars(s, r, &f.sys).into_iter().filter(|b| b.w > 0.0) {
             s.pill(b, (3f32.min(b.w / 2.0), 2.5), MINT);
         }
@@ -2557,7 +2558,31 @@ impl Scene {
 
     fn open(&mut self, kit: &Kit, s: &Surface, r: Rect, fr: &Frame, f: &Facts, t: &Touch) -> Result<()> {
         let p = Places::new(kit, r, f, &fr.tabs);
-        // the top row
+        if f.wide {
+            // the tabs and the time are in the pieces beside it
+            s.text(kit, TAB_NAMES[f.tab], font(19.0, 700), p.art.x + 4.0, 16.0, 24.0, 200.0, false, WHITE)?;
+        } else {
+            self.top_row(kit, s, fr, f, t, &p)?;
+        }
+        self.top_buttons(kit, s, fr, f, t, &p)?;
+
+        if fr.view == 1.0 {
+            return self.tab(kit, s, r, &p, fr, f, t);
+        }
+        // the tab arrives: @keyframes viewin
+        let (cx, cy) = (r.x + r.w / 2.0, 54.0 + (r.h - 70.0) / 2.0);
+        let k = 0.98 + 0.02 * fr.view;
+        s.push_opacity(Rect::new(0.0, 0.0, WIN_W, WIN_H), fr.view);
+        let m = about(cx, cy, k, k);
+        s.transform(&Matrix3x2 { M32: m.M32 + 8.0 * (1.0 - fr.view), ..m });
+        let done = self.tab(kit, s, r, &p, fr, f, t);
+        s.transform(&Matrix3x2::identity());
+        s.pop();
+        done
+    }
+
+    /// The tabs in a row, and the weather and the time.
+    fn top_row(&self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: &Touch, p: &Places) -> Result<()> {
         let seg = s.snap_rect(p.seg);
         // over a moving effect the boxes are darker, so what is on them is read at once
         let live = theme::now().filter(|t| t.live.is_some());
@@ -2590,7 +2615,11 @@ impl Scene {
         if let Some((d, x)) = f.temp.as_ref().zip(p.temp) {
             s.text(kit, d, f13, x, 28.0 - kit.line(f13) / 2.0, 0.0, 1000.0, false, WHITE)?;
         }
-        s.text(kit, &f.time[..p.time_len], TIME, p.clock, 20.3, 15.4, 1000.0, false, WHITE)?;
+        s.text(kit, &f.time[..p.time_len], TIME, p.clock, 20.3, 15.4, 1000.0, false, WHITE)
+    }
+
+    /// The gear, the pin and the bell.
+    fn top_buttons(&self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: &Touch, p: &Places) -> Result<()> {
         let g = t.hover[Target::Settings.index()];
         s.fill(p.gear, 13.0, FILL_1.alpha(g))?;
         let (gx, gy) = p.gear.center();
@@ -2602,21 +2631,7 @@ impl Scene {
         s.icon(kit, PIN, Rect::new(p.keep.x + 5.5, p.keep.y + 5.5, 15.0, 15.0), S, if f.kept { MINT } else { DIM.mix(WHITE, g) })?;
         let g = t.hover[Target::Hush.index()];
         s.fill(p.hush, 13.0, if f.hush { ORANGE.alpha(0.18 + 0.08 * g) } else { FILL_1.alpha(g) })?;
-        s.icon(kit, if f.hush { BELL_OFF } else { BELL }, Rect::new(p.hush.x + 5.5, p.hush.y + 5.5, 15.0, 15.0), S, if f.hush { ORANGE } else { DIM.mix(WHITE, g) })?;
-
-        if fr.view == 1.0 {
-            return self.tab(kit, s, r, &p, fr, f, t);
-        }
-        // the tab arrives: @keyframes viewin
-        let (cx, cy) = (r.x + r.w / 2.0, 54.0 + (r.h - 70.0) / 2.0);
-        let k = 0.98 + 0.02 * fr.view;
-        s.push_opacity(Rect::new(0.0, 0.0, WIN_W, WIN_H), fr.view);
-        let m = about(cx, cy, k, k);
-        s.transform(&Matrix3x2 { M32: m.M32 + 8.0 * (1.0 - fr.view), ..m });
-        let done = self.tab(kit, s, r, &p, fr, f, t);
-        s.transform(&Matrix3x2::identity());
-        s.pop();
-        done
+        s.icon(kit, if f.hush { BELL_OFF } else { BELL }, Rect::new(p.hush.x + 5.5, p.hush.y + 5.5, 15.0, 15.0), S, if f.hush { ORANGE } else { DIM.mix(WHITE, g) })
     }
 
     #[allow(clippy::too_many_arguments)]
