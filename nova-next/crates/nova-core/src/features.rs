@@ -62,6 +62,9 @@ pub fn defaults() -> Map<String, Value> {
         ("openLook", json!("three")),  // Notchy: the open island is three pieces side by side, or one card
         ("browserSpot", json!("bottom")), // Notchy: where it goes from over a browser's tabs (browserLine)
         ("accent", json!("#7ef0c8")),  // Notchy: its colour, the brand's mint or the user's
+        ("openSize", json!(100)),      // Notchy: how big the open island is, percent
+        ("closedSize", json!(100)),    // Notchy: and the closed notch
+        ("barClear", json!(false)),    // Notchy: the small bar over a browser lets the page through
         ("teamName", json!("slash")), // Notchy: the look of a team's short name, in the Store's package
         ("autoLocation", json!(true)), // Notchy: find the city from the internet address
         ("prefsLang", json!("en")),    // the Settings window in English or Arabic (1.8: "en" | "ar")
@@ -124,6 +127,7 @@ fn range(key: &str) -> Option<(f64, f64)> {
         "remindEvery" => (1.0, 240.0),
         "remindFor" => (5.0, 300.0),
         "quietFrom" | "quietTo" => (0.0, 1439.0),
+        "openSize" | "closedSize" => (70.0, 130.0),
         "focusMin" => (5.0, 180.0),
         "breakMin" => (1.0, 60.0),
         "longBreakMin" => (5.0, 60.0),
@@ -286,5 +290,6 @@ mod tests {
         assert_eq!(pick(&json!({ "openLook": "card", "browserSpot": "side", "accent": "#ff9ec7" }), &d).len(), 3);
         assert_eq!(pick(&json!({ "openLook": "four", "browserSpot": "top", "accent": "red" }), &d).len(), 0);
         assert_eq!(pick(&json!({ "accent": "#12345é" }), &d).len(), 0);
+        assert_eq!(pick(&json!({ "openSize": 400, "closedSize": 5 }), &d), *json!({ "openSize": 130.0, "closedSize": 70.0 }).as_object().unwrap());
     }
 }
