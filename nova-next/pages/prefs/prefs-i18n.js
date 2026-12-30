@@ -45,6 +45,7 @@
     'Focus': 'التركيز',
     'Short break': 'راحة قصيرة',
     'Long break': 'راحة طويلة',
+    'See-through over the browser': 'شفافة فوق المتصفح',
     'At the bottom': 'تحت',
     'On the side': 'على الجنب',
     'Goes above the taskbar; click it or rest on it for a second': 'بتنزل فوق شريط المهام، دوس عليها أو اقف عليها ثانية',

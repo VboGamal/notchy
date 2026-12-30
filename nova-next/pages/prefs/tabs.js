@@ -41,7 +41,7 @@
       group('Location', 'For prayer times and the weather', locRows),
     ]],
     ['island', [
-      group('Place', '', [row('[data-orient]'), row('[data-browser]'), row('[data-general-action=resetPosition]')]),
+      group('Place', '', [row('[data-orient]'), row('[data-browser]'), f('barClear'), row('[data-general-action=resetPosition]')]),
       group('Focus timer', '', [row('#focus-min'), row('#break-min'), row('#long-break-min')]),
       group('Shows while closed', '', [f('mediaPill'), f('trackPeek'), f('slidePrayer'), f('slideStats'), f('aiStatus')]),
       group('Games and full screen', '', [f('hideFullscreen'), f('gameStats')]),

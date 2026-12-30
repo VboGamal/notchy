@@ -681,4 +681,46 @@ mod tests {
             }
         }
     }
+
+    /// The bar over a browser's white page, made-up content: a folder with a cover.png.
+    #[test]
+    #[ignore]
+    fn bar() {
+        use crate::scene::{bar, Target};
+        let Ok(dir) = std::env::var("NOTCHY_PICTURES") else { return };
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
+        const K: f32 = 1.5;
+        let kit = Kit::new(K).unwrap();
+        let (w, h) = ((WIN_W * K) as usize, (WIN_H * K) as usize);
+        let new = || Surface::new(&kit, w as i32, h as i32, K).unwrap();
+        let page = new();
+        page.begin();
+        page.fill(Rect::new(0.0, 0.0, WIN_W, WIN_H), 0.0, Rgba(255.0, 255.0, 255.0, 1.0)).unwrap();
+        for i in 0..18 {
+            page.text(&kit, "The quick brown fox jumps over the lazy dog, and the page goes on with more words to read here.", font(13.0, 400), 20.0, 6.0 + 20.0 * i as f32, 0.0, 1000.0, false, Rgba(32.0, 33.0, 36.0, 1.0)).unwrap();
+        }
+        page.end().unwrap();
+        let small: Vec<u8> = (0..120 * 213).flat_map(|i| { let at = ((i / 213) * h / 120 * w + (i % 213) * w / 213) * 4; page.pixels()[at..at + 4].to_vec() }).collect();
+        let glass = blur::glass(&small, 213, 120, 640, 360);
+        let art = Art::from_bytes(&kit, &std::fs::read(format!("{dir}/cover.png")).unwrap(), K).unwrap();
+        let day = Side { day: "24 Thu".into(), ..Default::default() };
+        let song = Facts { time: "5:49 PM".into(), vol: 0.62, side: day, inbox: Some(Default::default()), sys: system::View { bright: Some(75), stats: Some(system::Stats { rx: 2.5e6, tx: 150e3, ping: Some(42), cpu: 0.23, ram: 0.61 }), gpu: Some((0.12, 54.0)), bat: Some((76, true)), bars: [0.23, 0.12, 0.61, 0.76], ..Default::default() }, has: true, title: "Night Drive".into(), artist: "The Lanterns".into(), playing: true, pos: 83.0, dur: 200.0, ..Default::default() };
+        for clear in [false, true] {
+            for (name, tool, pop, tab, has, over) in [("bar", None, 0.0, 0, true, None), ("sound", Some(3), 1.0, 0, true, Some(Target::Tab(3))), ("system", Some(4), 1.0, 4, true, None), ("timer", Some(2), 1.0, 2, true, None), ("notes", Some(5), 1.0, 5, true, None), ("way", Some(4), 0.5, 4, true, None), ("quiet", None, 0.0, 0, false, Some(Target::Tab(5)))] {
+                let f = Facts { tab, has, bar: Some(bar::View { tool, pop, clear }), ..song.clone() };
+                let mut scene = Scene::new();
+                scene.set_glass(Some(glass.clone()));
+                scene.set_art(art.clone());
+                let s = new();
+                s.at.set((0, (294.0 * K) as i32));
+                let mut t = Touch::default();
+                if let Some(o) = over {
+                    t.hover[o.index()] = 1.0;
+                }
+                scene.draw(&kit, &s, &Frame { pose: Pose::Low, shadow: 1.0, tint: 1.0, look: Look::Open, open: Layer::IN, ..still(bar::size(&f)) }, &f, &t).unwrap();
+                let px = page.pixels().chunks_exact(4).zip(s.pixels().chunks_exact(4)).flat_map(|(a, b)| std::array::from_fn::<u8, 4, _>(|i| (b[i] as u32 + a[i] as u32 * (255 - b[3] as u32) / 255).min(255) as u8)).collect();
+                kit.write_png(&format!("{dir}/bar-{name}{}.png", if clear { "-clear" } else { "" }), &Pixels { w, h, px }).unwrap();
+            }
+        }
+    }
 }
