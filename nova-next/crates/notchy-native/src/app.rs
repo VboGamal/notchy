@@ -986,7 +986,10 @@ fn copy_text(hwnd: HWND, s: &str) -> Result<()> {
             std::ptr::copy_nonoverlapping(t.as_ptr(), GlobalLock(m) as *mut u16, t.len());
             let _ = GlobalUnlock(m);
             // CF_UNICODETEXT; the memory is the clipboard's from here on
-            SetClipboardData(13, Some(HANDLE(m.0)))?;
+            if let Err(e) = SetClipboardData(13, Some(HANDLE(m.0))) {
+                let _ = GlobalFree(Some(m));
+                return Err(e);
+            }
             Ok(())
         })();
         let _ = CloseClipboard();
@@ -1045,6 +1048,9 @@ pub fn run(trial: Trial) -> Result<()> {
             let _ = PostMessageW(Some(HWND(window as *mut _)), WAKE, WPARAM(0), LPARAM(0));
         };
         let t = tx.clone();
+        // nothing here goes by the browser's tabs or address bar: it is not asked for them
+        nova_sys::tabs::WANTED.store(false, Relaxed);
+        nova_sys::omni::WANTED.store(false, Relaxed);
         let system = nova_sys::start(move |l| send(&t, Event::System(l)));
         let (glass, shots) = channel::<Shot>();
         let t = tx.clone();
@@ -1057,9 +1063,6 @@ pub fn run(trial: Trial) -> Result<()> {
                 let next = if open.is_some() { shots.recv_timeout(GLASS_LOOK) } else { shots.recv().map_err(|_| RecvTimeoutError::Disconnected) };
                 match (next, &mut open) {
                     (Ok(s), _) => open = Some((s, 0)),
-        // nothing here goes by the browser's tabs or address bar: it is not asked for them
-        nova_sys::tabs::WANTED.store(false, Relaxed);
-        nova_sys::omni::WANTED.store(false, Relaxed);
                     (Err(RecvTimeoutError::Disconnected), _) => return,
                     // not asked for again: it closed
                     (_, Some((s, n))) if !s.seen || *n > 20 => {
@@ -1192,10 +1195,10 @@ pub fn run(trial: Trial) -> Result<()> {
 impl App {
     fn live(&mut self, rx: Receiver<Event>) -> Result<()> {
         let mut slow = Instant::now();
+        let mut opened = None;
         let mut second = Instant::now();
         let mut msg = MSG::default();
         // the wave needs steps finer than the 15.6 ms a plain wait is counted in; Windows 10 before 1803 only has the plain one
-        let mut opened = None;
         let timer = unsafe { CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0).or_else(|_| CreateWaitableTimerExW(None, None, 0, TIMER_ALL_ACCESS.0))? };
         loop {
             while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
@@ -1235,6 +1238,9 @@ impl App {
                 if self.shown {
                     self.look = self.look.min(now + Duration::from_millis(if self.far { 100 } else { 40 }));
                 }
+            }
+            if self.mode == Mode::Open {
+                opened = Some(now);
             }
             if now >= slow {
                 slow = now + Duration::from_secs(5);
