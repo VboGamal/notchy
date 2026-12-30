@@ -70,7 +70,7 @@
   own.addEventListener('change', () => pick(own.value));
   document.querySelector('#accent .swatches').append(...swatches, own);
   // how big: the notch follows the knob, five times a second at most
-  const sizes = [['closedSize', '#closed-size'], ['openSize', '#open-size']].map(([key, at]) => {
+  const sizes = [['closedSize', '#closed-size'], ['openSize', '#open-size'], ['browserSize', '#browser-size']].map(([key, at]) => {
     const [bar, back] = document.querySelectorAll(`${at} input, ${at} button`);
     let timer = 0;
     const draw = (v) => {

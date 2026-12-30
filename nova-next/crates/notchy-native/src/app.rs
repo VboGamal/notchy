@@ -26,6 +26,7 @@ use crate::{ai, call, closed::Face, fx, game, inbox, theme, banners, blur, setti
 mod alerts;
 mod bar;
 mod from_phone;
+mod glide;
 mod new_version;
 mod month;
 mod wings;
@@ -50,6 +51,14 @@ const IN_FOR: f32 = 0.38;
 const GLIDE: [f32; 4] = [0.16, 1.0, 0.3, 1.0];
 /// The way out gathers speed: with GLIDE it was gone in three pictures.
 const LEAVE: [f32; 4] = [0.4, 0.0, 0.8, 0.7];
+/// How long the island waits for its glass before it opens without.
+const GLASS_WAIT: Duration = Duration::from_millis(250);
+/// The three pieces close: how long the middle one waits for the others, and how long it takes, in
+/// seconds; soft at both ends. (design/wide/motion.js, the second one, a little quicker)
+const SHUT_AFTER: f32 = 0.1;
+const SHUT_FOR: f32 = 0.33;
+pub const WINGS_BACK: f32 = 0.27;
+pub const BACK: [f32; 4] = [0.35, 0.2, 0.3, 1.0];
 const HOVER_OUT: Duration = Duration::from_millis(160);
 /// How much bigger the closed notch is under the mouse: it answers at once, and opens a moment later.
 const SWELL: (f32, f32) = (8.0, 3.0);
@@ -67,19 +76,21 @@ fn near(v: f32, to: f32) -> f32 {
 }
 /// The open island at 100% in Settings, beside that.
 const OPEN_REST: f32 = 0.88;
-/// Settings' two sizes, percent: the closed notch's (all that isn't open goes with it) and the open island's.
-static SIZES: [std::sync::atomic::AtomicU32; 2] = [std::sync::atomic::AtomicU32::new(100), std::sync::atomic::AtomicU32::new(100)];
-fn sizes() -> (f32, f32) {
+/// Settings' sizes, percent: the closed notch's (all that isn't open goes with it), the open island's, and
+/// what it is over a browser (the bar it opens as there goes with that).
+static SIZES: [std::sync::atomic::AtomicU32; 3] = [const { std::sync::atomic::AtomicU32::new(100) }; 3];
+/// The closed notch's, docked out of a browser's way or not, and the open island's.
+fn sizes(docked: bool) -> (f32, f32) {
     let at = |i: usize| SIZES[i].load(std::sync::atomic::Ordering::Relaxed) as f32;
-    (at(0), at(1))
+    (at(if docked { 2 } else { 0 }), at(1))
 }
 /// True when Settings has others than before.
 fn set_sizes(f: &Features) -> bool {
-    let was = sizes();
-    for (to, key) in SIZES.iter().zip(["closedSize", "openSize"]) {
+    let was = (sizes(false), sizes(true));
+    for (to, key) in SIZES.iter().zip(["closedSize", "openSize", "browserSize"]) {
         to.store(f.get()[key].as_f64().unwrap_or(100.0).clamp(70.0, 130.0) as u32, std::sync::atomic::Ordering::Relaxed);
     }
-    sizes() != was
+    (sizes(false), sizes(true)) != was
 }
 /// How much bigger than WIN_W x WIN_H the window is: a big open island over a small closed notch needs it.
 fn window_grows(sizes: (f32, f32)) -> f32 {
@@ -356,6 +367,20 @@ impl Fade {
             s.go(now, Layer::OUT.scale, 0.3, 0.0, OUT);
         }
     }
+    /// The three pieces close: the words of the middle one go with it, and those of the closed notch come
+    /// once it is nearly that small.
+    fn show_shut(&mut self, now: Instant, on: bool) {
+        let [o, b, s] = &mut self.0;
+        if on {
+            o.go(now, 1.0, 0.18, 0.24, EASE);
+            b.go(now, 0.0, 0.18, 0.24, EASE);
+            s.go(now, 1.0, 0.18, 0.24, OUT);
+        } else {
+            o.go(now, 0.0, 0.2, SHUT_AFTER, EASE);
+            b.go(now, Layer::OUT.blur, 0.0, 0.34, EASE);
+            s.go(now, Layer::OUT.scale, 0.0, 0.34, OUT);
+        }
+    }
     /// The reminder card comes in a little slower than the rest.
     fn show_card(&mut self, now: Instant, on: bool) {
         if on {
@@ -386,6 +411,8 @@ struct Moves {
     zoom: f32,
     /// the mouse is on the open island itself, between its pieces: it is bigger, as they are
     grow: Anim,
+    /// closing, the middle piece gets smaller with all that is in it
+    fold: Anim,
     /// the mouse is on the closed notch: it is a little bigger
     touched: bool,
     w: Anim,
@@ -426,7 +453,7 @@ struct Moves {
 impl Moves {
     fn new() -> Moves {
         let z = Anim::new(0.0);
-        Moves { side: false, low: false, bar: None, three: false, zoom: 1.0, grow: z, touched: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, pull: z, ring: z, level: z, loads: [z; 4], news: z, dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
+        Moves { side: false, low: false, bar: None, three: false, zoom: 1.0, grow: z, fold: z, touched: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, pull: z, ring: z, level: z, loads: [z; 4], news: z, dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
     }
     /// Where everything goes for this mode (style.css's transitions). `own`: the alert's or the card's size.
     fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, own: (f32, f32, f32), (alert, clear): (bool, bool), (marks, dots): (u8, bool)) {
@@ -460,20 +487,33 @@ impl Moves {
         }
         let swells = !open && mode != Mode::Toast && (self.w.to - size.0).abs() == SWELL.0 && (self.h.to - size.1).abs() == SWELL.1;
         let low = self.bar.is_some();
-        let (dur, curve) = if low && opened { (0.42, bar::GLIDE) } else if low && !open && !swells { (0.28, bar::GLIDE) } else if opened && self.three { (0.5, QUART) } else if shuts { (0.28, QUART) } else if swells { (0.16, OUT) } else if shrinking { (0.4, SOFT) } else { (0.5, SPRING) };
+        let (dur, curve) = if low && opened { (0.42, bar::GLIDE) } else if low && !open && !swells { (0.28, bar::GLIDE) } else if opened && self.three { (0.5, QUART) } else if shuts && !low { (SHUT_FOR, BACK) } else if shuts { (0.28, QUART) } else if swells { (0.16, OUT) } else if shrinking { (0.4, SOFT) } else { (0.5, SPRING) };
         let on = open as u8 as f32;
-        self.w.go(now, size.0, dur, 0.0, curve);
-        self.h.go(now, size.1, dur, 0.0, curve);
-        if (opened && self.three) || shuts || low { self.r.go(now, size.2, dur, 0.0, curve) } else { self.r.go(now, size.2, 0.5, 0.0, SPRING) }
-        let dark = if shuts && !low { 0.28 } else { 0.4 };
-        self.shadow.go(now, on, dark, 0.0, OUT);
-        self.tint.go(now, on, dark, 0.0, OUT);
+        // the pieces beside it go first
+        let (after, midway) = (if shuts && !low { SHUT_AFTER } else { 0.0 }, self.w.moving(now));
+        self.w.go(now, size.0, dur, after, curve);
+        self.h.go(now, size.1, dur, after, curve);
+        if opened != (self.fold.to == 0.0) {
+            self.fold.go(now, !opened as u8 as f32, if midway { 0.1 } else { 0.0 }, 0.0, OUT);
+        }
+        if (opened && self.three) || shuts || low { self.r.go(now, size.2, dur, after, curve) } else { self.r.go(now, size.2, 0.5, 0.0, SPRING) }
+        let dark = if shuts && !low { SHUT_FOR } else { 0.4 };
+        self.shadow.go(now, on, dark, after, OUT);
+        // it opens as glass at once: black for long, it seemed to become glass only later
+        // and closing it is glass until it is small
+        let (dark, wait) = if opened && self.three { (0.1, 0.0) } else if after > 0.0 { (0.22, 0.2) } else { (dark, 0.0) };
+        self.tint.go(now, on, dark, wait, if wait > 0.0 { EASE } else { OUT });
         self.glow.go(now, ((matches!(mode, Mode::Open | Mode::Peek) && song) || mode == Mode::Card || (mode == Mode::Toast && alert)) as u8 as f32, 0.6, 0.0, OUT);
-        self.info.show(now, mode == Mode::Idle && !line);
-        self.compact.show(now, mode == Mode::Compact && !line);
+        let (idle, compact) = (mode == Mode::Idle && !line, mode == Mode::Compact && !line);
+        if after > 0.0 && (idle || compact) {
+            (if idle { &mut self.info } else { &mut self.compact }).show_shut(now, true);
+        } else {
+            self.info.show(now, idle);
+            self.compact.show(now, compact);
+        }
         self.toast.show(now, mode == Mode::Toast);
         self.card.show_card(now, mode == Mode::Card);
-        self.open.show_open(now, mode == Mode::Open, if self.three { QUART } else { SPRING });
+        if after > 0.0 && !open { self.open.show_shut(now, false) } else if opened || self.open.0[0].to > 0.0 { self.open.show_open(now, opened, if self.three { QUART } else { SPRING }) }
         self.peek.show(now, mode == Mode::Peek);
     }
     fn looks(&self, now: Instant) -> [TabLook; TABS] {
@@ -569,13 +609,22 @@ impl Place {
 
     /// On the display at `p`, that far from its middle and its top. Near the top it is on the edge.
     fn at(p: POINT, mid: f32, down: f32, pose: Pose) -> Place {
+        Place::sized_at(p, mid, down, pose, sizes(false))
+    }
+    /// The same, out of a browser's way: on the display's bottom or its left side.
+    fn docked(p: POINT, pose: Pose) -> Place {
+        let at = |down| Place::sized_at(p, 0.0, down, pose, sizes(true));
+        let (from, to) = at(0.0).work;
+        at(if pose.side() { (from + to) / 2.0 } else { to })
+    }
+    fn sized_at(p: POINT, mid: f32, down: f32, pose: Pose, sizes: (f32, f32)) -> Place {
         unsafe {
             let m = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
             let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
             let _ = GetMonitorInfoW(m, &mut mi);
             let (mut dx, mut dy) = (96, 96);
             let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-            let (width, k) = ((mi.rcMonitor.right - mi.rcMonitor.left).max(1), dx as f32 / 96.0 * SCALE * sizes().0 / 100.0);
+            let (width, k) = ((mi.rcMonitor.right - mi.rcMonitor.left).max(1), dx as f32 / 96.0 * SCALE * sizes.0 / 100.0);
             let work = ((mi.rcWork.top - mi.rcMonitor.top) as f32 / k, (mi.rcWork.bottom - mi.rcMonitor.top) as f32 / k);
             let pose = if pose.side() { pose } else if down < 28.0 { Pose::Top } else { Pose::Low };
             let room = (width as f32 / k / 2.0 - HALF.0).max(0.0);
@@ -584,7 +633,7 @@ impl Place {
                 Pose::Low => down.clamp(0.0, (work.1 - 40.0).max(0.0)),
                 _ => down.clamp(work.0 + HALF.1, (work.1 - HALF.1).max(work.0 + HALF.1)),
             };
-            Place { left: mi.rcMonitor.left, top: mi.rcMonitor.top, width, k, mid: if pose == Pose::Top && mid.abs() < 40.0 { 0.0 } else { mid.clamp(-room, room) }, down, pose, work, win: (WIN_W * window_grows(sizes()), WIN_H * window_grows(sizes())) }
+            Place { left: mi.rcMonitor.left, top: mi.rcMonitor.top, width, k, mid: if pose == Pose::Top && mid.abs() < 40.0 { 0.0 } else { mid.clamp(-room, room) }, down, pose, work, win: (WIN_W * window_grows(sizes), WIN_H * window_grows(sizes)) }
         }
     }
     /// The window's left and top on the display.
@@ -634,6 +683,12 @@ struct App {
     /// the open island has a piece on each side (Settings), and these while the mouse is near
     three: bool,
     wings: Option<wings::Wings>,
+    /// Windows moves it: with what, whether it does now, and never on a computer that can't
+    glide: Option<glide::Glide>,
+    glides: bool,
+    no_glide: bool,
+    /// since when it waits for its glass to open
+    glass_wait: Option<Instant>,
     /// where it belongs, while it is out of a browser's way
     home: Option<Place>,
     bar: bar::Bar,
@@ -1014,6 +1069,9 @@ pub fn wait_for(pid: u32) {
 pub fn run(trial: Trial) -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        // on battery Windows runs what has no window in front on slow cores: not this, it answers the mouse
+        let full = PROCESS_POWER_THROTTLING_STATE { Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION, ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED, StateMask: 0 };
+        let _ = SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &full as *const _ as *const _, std::mem::size_of_val(&full) as u32);
         let _one = CreateMutexW(None, true, w!("NotchyNative.one"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS && !trial.hidden {
             // opened again: the one that runs shows itself, if it was hidden from its menu
@@ -1136,7 +1194,7 @@ pub fn run(trial: Trial) -> Result<()> {
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, screened: false, aside: false, inside: None, pace: Pace::default(), lit_last: Vec::new(), lit_only: false, look: now, closing: false, far: true, line: false, steady: Steady::default(), hop: None, near: Anim::new(1.0), shift: ((0.0, 0.0), 1.0, 1.0), browser: None, full: true, covered: true, recording: false, take: None, phone: None, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, note_h: 0.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), news: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
-            three, wings: None, home: None, bar: bar::Bar::new(), turned: (0, None), mouse: None,
+            three, wings: None, glide: None, glides: false, no_glide: false, glass_wait: None, home: None, bar: bar::Bar::new(), turned: (0, None), mouse: None,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, fx: Moving { t: 3.0, age: 0.0, rate: 0.0, beat: fx::Beat::default(), at: now }, over_fx: None, fx_first: None, lifting: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), layout: HKL::default(), failed: 0,
         };
@@ -1257,6 +1315,7 @@ impl App {
             let due = match done {
                 Ok(due) => {
                     self.failed = 0;
+                    self.glide_ends();
                     due
                 }
                 Err(e) => {
@@ -1391,7 +1450,7 @@ impl App {
         let three = self.features.get()["openLook"] != "card";
         let another = std::mem::replace(&mut self.three, three) != three;
         theme::set_classic(!three);
-        self.wings = None;
+        (self.wings, self.glide) = (None, None);
         // beside a browser another way: from where it belongs
         if moves {
             if let Some(p) = self.home.take() {
@@ -1769,6 +1828,7 @@ impl App {
                 // out of the video from its first picture
                 grab::hide(self.hwnd, true);
                 self.wings.iter().for_each(|v| v.hide());
+                self.glide = None;
                 self.take = Some(t);
             }
             Err(_) => self.recorded(now, record::News::Failed),
@@ -2336,6 +2396,9 @@ impl App {
                 if let Some(mut all) = g {
                     let g = all.remove(0);
                     self.wing_glass(all);
+                    if let Some(g) = &mut self.glide {
+                        (g.fresh[0], g.wings) = (false, [false; 2]);
+                    }
                     if self.front_glass.is_empty() || !self.clear() {
                         self.front_glass = g;
                         self.fade = 0;
@@ -2528,7 +2591,7 @@ impl App {
     /// How big the open island is beside the closed one's scale. All of it goes by this: its three
     /// pieces, their places, the mouse and the glass. The bar over a browser goes with the closed notch.
     fn open_zoom(&self) -> f32 {
-        if self.bar_on() { 1.0 } else { rest(sizes()) }
+        if self.bar_on() { 1.0 } else { rest(sizes(self.home.is_some())) }
     }
     /// How much bigger the island is now for the mouse on it.
     fn swollen(&self, now: Instant) -> f32 {
@@ -2650,6 +2713,11 @@ impl App {
         if self.inside.is_some() || self.mode == Mode::Open {
             self.hatch();
         }
+        if self.inside.is_some() && self.mode <= Mode::Compact {
+            self.glide_ready(now);
+        } else {
+            self.glide_rests();
+        }
         // the glass is taken as the cursor arrives, so it is ready when the island opens
         // (closed, only another theme lets it through: less often)
         let seen = self.clear() || self.inside.is_some();
@@ -2706,6 +2774,10 @@ impl App {
             (self.hover, self.out_at) = (true, None);
         } else {
             self.out_at = Some(now);
+            // it closes in a moment: nothing is left to draw then
+            if self.mode == Mode::Open {
+                self.glide_ready(now);
+            }
             self.slide = None;
             (self.seek, self.down) = (None, None);
         }
@@ -2759,6 +2831,7 @@ impl App {
         if !self.shown || self.covered || (p.pose == Pose::Top && self.over_browser(p).is_none() && self.home.is_none()) {
             return self.change_places(want);
         }
+        self.glide_make();
         self.hop = Some(Hop { away: want, gone: false, there: false });
         self.near.go(now, 0.0, OUT_FOR, 0.0, LEAVE);
     }
@@ -2773,8 +2846,8 @@ impl App {
         let at = POINT { x: p.left + p.width / 2, y: p.top };
         match self.features.get()["browserSpot"].as_str() {
             Some("line") => None,
-            Some("side") => Some(Place::at(at, 0.0, (p.work.0 + p.work.1) / 2.0, Pose::Left)),
-            _ => Some(Place::at(at, 0.0, p.work.1, Pose::Low)),
+            Some("side") => Some(Place::docked(at, Pose::Left)),
+            _ => Some(Place::docked(at, Pose::Low)),
         }
     }
 
@@ -3205,6 +3278,7 @@ impl App {
 
     /// Everything again at the display's scale.
     fn rescale(&mut self) -> Result<()> {
+        self.glide = None;
         self.kit = Kit::new(self.place.k)?;
         self.s = Surface::new(&self.kit, self.place.size().0, self.place.size().1, self.place.k)?;
         let card = self.scene.take_card();
@@ -3329,7 +3403,20 @@ impl App {
     fn go_to(&mut self, to: Place) {
         let was = std::mem::replace(&mut self.place, to);
         if was.k != to.k {
-            let _ = self.rescale();
+            // to or from a browser on the same display only the size is another: the song stays
+            // shortcut: its cover keeps the pixels it had until the next song
+            let size = to.size();
+            let made = if was.left == to.left && was.width == to.width && self.card.is_none() { Kit::new(to.k).and_then(|kit| Surface::new(&kit, size.0, size.1, to.k).map(|s| (kit, s))).ok() } else { None };
+            match made {
+                Some((kit, s)) => {
+                    (self.kit, self.s, self.dirty, self.shown) = (kit, s, true, false);
+                    (self.wings, self.glide, self.under) = (None, None, None);
+                    self.scene.renew();
+                }
+                None => {
+                    let _ = self.rescale();
+                }
+            }
         }
         if was.pose != to.pose {
             // another shape: at once, as the window jumps with it
@@ -3686,6 +3773,13 @@ impl App {
         } else {
             Mode::Idle
         };
+        let next = if next == Mode::Open && self.mode <= Mode::Compact && self.glass_late(now) { self.mode } else { next };
+        let now = if next == Mode::Open && self.mode <= Mode::Compact {
+            self.hatch();
+            self.glide_ready(now);
+            // what that took is not taken from the move
+            Instant::now()
+        } else { now };
         if next != self.mode {
             self.shrinking = (next as u8) < self.mode as u8;
             self.closing = self.mode == Mode::Open;
@@ -3731,6 +3825,25 @@ impl App {
         self.m.news.go(now, dot as u8 as f32, if dot { 0.4 } else { 0.16 }, if dot { 0.25 } else { 0.0 }, if dot { SPRING } else { OUT });
     }
 
+    /// Its glass isn't there yet: it opens with it, a moment later, and is never seen black first.
+    fn glass_late(&mut self, now: Instant) -> bool {
+        let through = self.bar_on() && self.features.bool("barClear");
+        let missing = self.scene.no_glass() || self.wings.as_ref().is_some_and(|v| v.no_glass());
+        if !self.three || self.solid() || through || !missing {
+            self.glass_wait = None;
+            return false;
+        }
+        if self.glass_wait.is_none() {
+            self.hatch();
+        }
+        let since = *self.glass_wait.get_or_insert(now);
+        if !self.glass_asked && self.glass_at.is_none_or(|t| t < since) {
+            self.ask_glass(now);
+        }
+        let late = now - since < GLASS_WAIT;
+        if late { self.look = self.look.min(since + GLASS_WAIT) } else { self.glass_wait = None }
+        late
+    }
     fn ask_glass(&mut self, now: Instant) {
         let p = &self.spot();
         let wide = p.width as f64 / p.k as f64;
@@ -3821,6 +3934,9 @@ impl App {
             self.party = None;
         }
         let tool = self.bar_step(now);
+        if self.glides {
+            return self.glide(now);
+        }
         // over a browser there is only the whole picture: no part of it is put back alone
         let bar_up = self.facts.bar.is_some() && self.mode == Mode::Open;
         let moving = tool || hops || self.m.moving(now) || self.fade > 0 || self.shaken.is_some() || self.party.is_some();
@@ -3922,6 +4038,11 @@ impl App {
             let to = Places::new(&self.kit, Rect::new(0.0, 0.0, OPEN.0, OPEN.1), &self.facts, &looks).thumb(self.facts.tab);
             self.m.thumb[0].go(now, to.0, 0.42, 0.0, SPRING);
             self.m.thumb[1].go(now, to.1, 0.42, 0.0, SPRING);
+        }
+        if let Some(g) = &mut self.glide {
+            // its words are others now, and the pieces' when all is drawn again
+            g.fresh[1] = false;
+            g.wings = g.wings.map(|w| w && !self.dirty);
         }
         let fr = Frame { cx: WIN_W / 2.0 + shaken + self.m.pull.get(now), left: if moving || !wave { self.time_left() } else { None }, ..self.frame(now, if moving || bar_up { Some(self.clock(now)) } else { None }) };
         self.s.zoom.set((self.shift.2, fr.rect().center()));
@@ -4234,7 +4355,9 @@ impl App {
         let ((dx, dy), alpha, _) = self.shift;
         let px = |v: f32| (v * self.place.k).round() as i32;
         let (at, zero) = (POINT { x: self.spot().x() + px(dx), y: self.spot().y() + px(dy) }, POINT::default());
-        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: (alpha * self.bar.alpha as f32).round() as u8, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
+        // (while Windows moves its pictures it is only there for the mouse)
+        let alpha = if self.glide.as_ref().is_some_and(|g| g.on) { 1 } else { (alpha * self.bar.alpha as f32).round() as u8 };
+        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: alpha, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
         let part = part.as_ref().map_or(std::ptr::null(), |r| r as *const RECT);
         let info = UPDATELAYEREDWINDOWINFO { cbSize: std::mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32, pptDst: &at, psize: &size, hdcSrc: self.s.dc, pptSrc: &zero, pblend: &blend, dwFlags: ULW_ALPHA, prcDirty: part, ..Default::default() };
         unsafe {
@@ -4384,8 +4507,9 @@ mod tests {
         // most of the way in a third of the time
         assert!(w[17] > IDLE.0 + 0.75 * (w[50] - w[0]), "{w:?}");
         go(&mut m, at(1000), Mode::Idle, true);
-        let w: Vec<f32> = (0..=28).map(|i| m.w.get(at(1000 + i * 10))).collect();
-        assert!(w.windows(2).all(|p| p[0] >= p[1]) && w[28] == IDLE.0, "{w:?}");
+        // the pieces beside it go first; and it closes sooner than it opens
+        let w: Vec<f32> = (0..=43).map(|i| m.w.get(at(1000 + i * 10))).collect();
+        assert!(w.windows(2).all(|p| p[0] >= p[1]) && w[9] == w[0] && w[43] == IDLE.0, "{w:?}");
     }
 
     #[test]

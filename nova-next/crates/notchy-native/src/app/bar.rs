@@ -23,6 +23,13 @@ impl Bar {
     pub fn new() -> Bar {
         Bar { tool: None, shown: None, pop: Anim::new(0.0), faint: Anim::new(1.0), alpha: 255, open: false, tab: 0 }
     }
+    pub fn with_tool(&self) -> bool {
+        self.shown.is_some()
+    }
+    /// How much of it is seen then, 0..1.
+    pub fn seen(&self, t: Instant) -> f32 {
+        self.faint.get(t).clamp(0.0, 1.0)
+    }
 }
 
 impl App {

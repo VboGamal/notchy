@@ -778,7 +778,16 @@ impl Played {
     }
 }
 
+/// One picture of the open island, for a move that Windows does (app/glide.rs).
+#[derive(Clone, Copy, PartialEq)]
+pub enum Part {
+    Glass,
+    Words,
+    Shadow,
+}
 pub struct Scene {
+    /// only this is drawn of it
+    pub part: Option<Part>,
     /// a moving theme's effect while the island is open, and the picture of it
     pub fx: Option<Fx>,
     pub fx_bmp: Option<ID2D1Bitmap>,
@@ -1590,7 +1599,7 @@ fn about(x: f32, y: f32, sx: f32, sy: f32) -> Matrix3x2 {
 
 impl Scene {
     pub fn new() -> Scene {
-        Scene { fx: None, fx_bmp: None, plate: None, veil: None, tool_pic: None, crests: Default::default(), apps: Default::default(), glass: None, glass_bmp: None, art: Art::default(), card: None, art_bmp: [None, None], pic: None, aside: None }
+        Scene { part: None, fx: None, fx_bmp: None, plate: None, veil: None, tool_pic: None, crests: Default::default(), apps: Default::default(), glass: None, glass_bmp: None, art: Art::default(), card: None, art_bmp: [None, None], pic: None, aside: None }
     }
     /// The picture beside the window's, at its scale.
     fn take_aside(&mut self, kit: &Kit, s: &Surface) -> Result<Surface> {
@@ -1603,6 +1612,9 @@ impl Scene {
     /// What belongs to a surface that is gone is made again.
     pub fn renew(&mut self) {
         (self.glass_bmp, self.art_bmp, self.aside, self.tool_pic) = (None, [None, None], None, None);
+    }
+    pub fn no_glass(&self) -> bool {
+        self.glass.is_none()
     }
     pub fn set_glass(&mut self, g: Option<Vec<u8>>) {
         self.set_glass_of(g, WIN_W as usize, WIN_H as usize);
@@ -1784,18 +1796,19 @@ impl Scene {
             None => s.begin(),
         }
         // (a box taken apart is inside the island: nothing around it)
-        if only.is_none() || self.plate.is_none() {
+        if (only.is_none() || self.plate.is_none()) && self.part.is_none_or(|p| p == Part::Shadow) {
             self.shadows(kit, s, sr, shape, fr)?;
         }
         if let Some(t) = fr.party.filter(|_| fr.peek.opacity <= 0.0 && !(f.toast.clear() && fr.toast.opacity > 0.0)) {
             self.rings(kit, s, shape, fr.r, f, fr.toast, t)?;
         }
-        if fr.pose == Pose::Low && !fr.is_line && look.is_some_and(|t| t.ears) {
+        if fr.pose == Pose::Low && !fr.is_line && self.part.is_none_or(|p| p == Part::Shadow) && look.is_some_and(|t| t.ears) {
             for x in [sr.x + sr.w * 0.16, sr.x + sr.w * 0.84 - 16.0] {
                 s.icon(kit, &["M0 24 12 0 24 24Z"], Rect::new(x, sr.y - 9.0, 16.0, 11.0), None, if theme::black_closed() { Rgba(0.0, 0.0, 0.0, 1.0).mix(Rgba(43.0, 43.0, 51.0, 1.0), fr.tint.clamp(0.0, 1.0)) } else { Rgba(43.0, 43.0, 51.0, 1.0) })?;
             }
         }
-        if fr.is_line {
+        if matches!(self.part, Some(Part::Words | Part::Shadow)) {
+        } else if fr.is_line {
             s.fill(shape, fr.r, match &f.sys.used {
                 [_, cam] if !cam.is_empty() => GREEN,
                 [mic, _] if !mic.is_empty() => ORANGE,
@@ -1807,6 +1820,9 @@ impl Scene {
             // a song's own colour, while it has the closed notch
             let hue = (f.face == Face::Colour && !f.taken() && !f.timer.notch && !fr.pose.side()).then(|| hue(&self.art.small)).flatten().map(|c| (c, fr.compact.opacity.min(1.0)));
             self.surface(kit, s, sr, shape, fr, (smoke, hue))?;
+        }
+        if matches!(self.part, Some(Part::Glass | Part::Shadow)) {
+            return s.end();
         }
         if f.toast.clear() && fr.toast.opacity > 0.0 && theme::now().is_none() && !fr.pose.side() {
             Self::note_glass(kit, s, sr, shape, fr.r, &f.toast, fr.toast.opacity.min(1.0))?;

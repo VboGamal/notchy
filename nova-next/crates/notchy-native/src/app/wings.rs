@@ -24,6 +24,14 @@ impl Drop for Wing {
         let _ = unsafe { DestroyWindow(self.hwnd) };
     }
 }
+impl Wing {
+    fn draw(&mut self, left: bool, k: f32, low: i32, w: f32, fr: &Frame, lit: &Lit, (main, kit, f): (&Scene, &Kit, &Facts)) -> Result<()> {
+        self.s.set_k(k);
+        self.s.at.set((self.s.w / 2 - (WIN.0 / 2.0 * k).round() as i32, low));
+        self.still = None;
+        self.scene.wing(main, kit, &self.s, left, w, fr, f, lit)
+    }
+}
 pub struct Wings {
     both: [Wing; 2],
     /// how wide a piece is
@@ -50,6 +58,35 @@ impl Wings {
     /// Out of the video too.
     pub fn hide(&self) {
         self.both.iter().for_each(|o| grab::join(o.hwnd));
+    }
+    // ---- for the moves Windows does (glide.rs) ----
+    pub fn size(&self) -> (f32, i32) {
+        (self.w, self.both[0].s.w)
+    }
+    pub fn surface(&self, i: usize) -> &Surface {
+        &self.both[i].s
+    }
+    pub fn window(&self, i: usize) -> HWND {
+        self.both[i].hwnd
+    }
+    pub fn grows(&self, i: usize, now: Instant) -> bool {
+        self.both[i].grow.to > 0.0 || self.both[i].grow.moving(now)
+    }
+    pub fn shows(&self, t: Instant) -> f32 {
+        self.show.get(t)
+    }
+    pub fn lights(&self, now: Instant) -> bool {
+        self.hover.iter().chain(&self.press).any(|a| a.moving(now))
+    }
+    pub fn travels(&self, now: Instant) -> bool {
+        self.show.moving(now) || self.both.iter().any(|o| o.grow.moving(now))
+    }
+    pub fn no_glass(&self) -> bool {
+        self.both.iter().any(|o| o.scene.no_glass())
+    }
+    /// Their windows are drawn anew.
+    pub fn again(&mut self) {
+        (self.drawn, self.shown) = (false, true);
     }
 }
 
@@ -144,24 +181,27 @@ impl App {
     }
 
     /// Where each piece's window belongs, in device pixels, and the piece's scale. `there`: once nothing moves.
-    fn wing_spots(&self, now: Instant, there: bool) -> Option<[(POINT, f32); 2]> {
+    pub fn wing_spots(&self, now: Instant, there: bool) -> Option<[(POINT, f32); 2]> {
+        self.wing_at(now, there).map(|a| a.map(|(x, y, z)| (POINT { x: x.round() as i32, y: y.round() as i32 }, z)))
+    }
+    /// The same between the pixels.
+    pub fn wing_at(&self, now: Instant, there: bool) -> Option<[(f32, f32, f32); 2]> {
         let v = self.wings.as_ref()?;
         let (p, rest) = (self.spot(), self.open_zoom());
         let zoom = |a: &Anim| rest + (v.big - rest) * if there { a.to } else { a.get(now) };
         let (out, wide) = if there { (1.0, OPEN.0 * zoom(&self.m.grow)) } else { (v.show.get(now), self.m.w.get(now) * self.swollen(now)) };
         let (mid, down) = (self.middle(wide), p.anchor().1);
-        let px = |v: f32| (v * p.k).round() as i32;
         Some(std::array::from_fn(|i| {
             let one = &v.both[i];
             let z = zoom(&one.grow);
             let off = beside(wide, v.w, z, rest, out) * if i == 0 { -1.0 } else { 1.0 };
             let z = z * (0.9 + 0.1 * out);
             let top = if p.pose == Pose::Top { 0.0 } else { down.clamp(0.0, (p.win.1 - H * z - 6.0).max(0.0)) };
-            (POINT { x: p.x() + px(mid + off) - one.s.w / 2, y: p.y() + px(top) - self.wing_low() }, z)
+            (p.x() as f32 + (mid + off) * p.k - (one.s.w / 2) as f32, p.y() as f32 + top * p.k - self.wing_low() as f32, z)
         }))
     }
     /// How far down its window a piece starts, in device pixels: it grows and shrinks from there.
-    fn wing_low(&self) -> i32 {
+    pub fn wing_low(&self) -> i32 {
         if self.spot().pose == Pose::Top { 0 } else { (LOW * grown(self.open_zoom()) * self.place.k).round() as i32 }
     }
     /// What is behind each piece's window.
@@ -204,9 +244,19 @@ impl App {
         let on = open && self.facts.wide;
         let fr = Frame { solid: self.recording, ..self.frame(now, None) };
         if let Some(v) = &mut self.wings {
-            v.show.go(now, on as u8 as f32, if on { 0.55 } else { 0.22 }, if on { 0.06 } else { 0.0 }, QUART);
+            v.show.go(now, on as u8 as f32, if on { 0.55 } else { WINGS_BACK }, if on { 0.06 } else { 0.0 }, if on { QUART } else { BACK });
         }
         let (spots, low, rest) = (self.wing_spots(now, false), self.wing_low(), self.open_zoom());
+        let gliding = self.glide.as_ref().is_some_and(|g| g.on);
+        // Windows moves them, or will from this picture on
+        let glides = self.may_glide(now);
+        if gliding && !glides {
+            self.glide_stops();
+        }
+        self.glides = glides;
+        if glides {
+            return Ok(false);
+        }
         let Some((v, spots)) = self.wings.as_mut().zip(spots) else { return Ok(false) };        let show = v.show.get(now);
         if !on && !v.show.moving(now) && show <= 0.0 {
             // kept while the mouse is there: it is about to open
@@ -233,11 +283,8 @@ impl App {
             // one that grows is drawn once at the end's size, and stretched until it is there
             let k = self.place.k * if one.grow.to > 0.0 || one.grow.moving(now) { v.big } else { rest };
             if again || (lights && i == v.side) || k != one.s.k {
-                one.s.set_k(k);
-                one.s.at.set((one.s.w / 2 - (WIN.0 / 2.0 * k).round() as i32, low));
                 let lit = if i == v.side { Lit { hover: v.hover.map(|a| a.get(now)), press: v.press.map(|a| a.get(now)) } } else { Lit::default() };
-                one.scene.wing(&self.scene, &self.kit, &one.s, i == 0, v.w, &fr, &self.facts, &lit)?;
-                one.still = None;
+                one.draw(i == 0, k, low, v.w, &fr, &lit, (&self.scene, &self.kit, &self.facts))?;
             }
             let by = near(self.place.k * zoom / k, 1.0);
             let from = if by == 1.0 { &one.s } else {
@@ -274,6 +321,14 @@ impl App {
             v.both.iter_mut().for_each(|o| o.still = None);
         }
         Ok(moving)
+    }
+
+    /// One of them, for Windows to move.
+    pub fn draw_wing(&mut self, i: usize, k: f32, now: Instant) -> Result<()> {
+        let (fr, low) = (Frame { solid: self.recording, ..self.frame(now, None) }, self.wing_low());
+        let Some(v) = &mut self.wings else { return Ok(()) };
+        let lit = if i == v.side { Lit { hover: v.hover.map(|a| a.get(now)), press: v.press.map(|a| a.get(now)) } } else { Lit::default() };
+        v.both[i].draw(i == 0, k, low, v.w, &fr, &lit, (&self.scene, &self.kit, &self.facts))
     }
 
     /// Which piece the mouse is on, for the light and for its growing.

@@ -39,6 +39,8 @@
     'Your own colour': 'لون من اختيارك',
     'Old look': 'الشكل القديم',
     'Size': 'الحجم',
+    'Over a browser': 'فوق المتصفح',
+    'The small notch there, and the bar it opens as': 'النوتش الصغيرة هناك، والبار اللي بتفتح بيه',
     'Back to 100%': 'رجّعه 100%',
     'Colour': 'اللون',
     'A theme has its own': 'كل ثيم ليه لونه',
