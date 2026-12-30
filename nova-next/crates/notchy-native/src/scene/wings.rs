@@ -46,7 +46,13 @@ pub fn places(left: bool, w: f32, f: &Facts) -> Vec<(Target, Rect)> {
     let shown: Vec<usize> = ROW.into_iter().filter(|i| (f.matches.is_some() || *i != MATCHES) && (f.inbox.is_some() || *i != ALERTS)).collect();
     let rows = shown.len().div_ceil(3) as f32;
     let (tw, th) = ((room - 16.0) / 3.0, (174.0 - 8.0 * (rows - 1.0)) / rows);
-    let mut v: Vec<_> = shown.into_iter().enumerate().map(|(n, i)| (Target::Tab(i), Rect::new(x + (n % 3) as f32 * (tw + 8.0), 14.0 + (n / 3) as f32 * (th + 8.0), tw, th))).collect();
+    // the last row's share the whole of it
+    let last = shown.len() - (shown.len() - 1) % 3 - 1;
+    let short = (room - 8.0 * (shown.len() - last - 1) as f32) / (shown.len() - last) as f32;
+    let mut v: Vec<_> = shown.into_iter().enumerate().map(|(n, i)| {
+        let tw = if n < last { tw } else { short };
+        (Target::Tab(i), Rect::new(x + (n % 3) as f32 * (tw + 8.0), 14.0 + (n / 3) as f32 * (th + 8.0), tw, th))
+    }).collect();
     // a display whose light can't be set from here has the volume alone
     let bars: &[Target] = if f.sys.bright.is_some() { &[Target::Bright, Target::Volume] } else { &[Target::Volume] };
     v.extend(bars.iter().enumerate().map(|(n, t)| (*t, Rect::new(x, if bars.len() == 1 { 210.0 } else { 197.0 + 26.0 * n as f32 }, room, 24.0))));
@@ -129,8 +135,12 @@ impl Scene {
         if left {
             let big = Font { size: 40.0, weight: 700, spacing: -0.5, tabular: true, mono: false };
             let (x, right) = (o.0 + 20.0, o.0 + w - 20.0);
-            s.text(kit, &f.time, big, x, o.1 + 13.0, 48.0, 1000.0, false, WHITE)?;
             let small = font(13.5, 600);
+            // on a small display the time gives way to what is beside it
+            let sky = f.temp.as_ref().map_or(0.0, |t| kit.measure(t, Font { size: 17.0, ..TIME }) + 26.0);
+            let room = right - x - sky.max(kit.measure(&f.side.day, small)) - 14.0;
+            let big = Font { size: 40.0 * (room / kit.measure(&f.time, big)).min(1.0), ..big };
+            s.text(kit, &f.time, big, x, o.1 + 13.0, 48.0, 1000.0, false, WHITE)?;
             self.to_right(kit, s, &f.side.day, small, right, o.1 + 42.0, 0.0, SOFT)?;
             if let Some(t) = &f.temp {
                 let deg = Font { size: 17.0, ..TIME };
@@ -151,10 +161,14 @@ impl Scene {
         let (x, right, mid) = (b.x + 14.0, b.x + b.w - 14.0, b.y + b.h / 2.0);
         let Some(v) = &f.prayer else {
             let small = font(13.0, 400);
-            return self.to_right(kit, s, "جاري تحميل مواقيت الصلاة…", small, right, mid - kit.line(small) / 2.0, 0.0, DIM);
+            return self.middle(kit, s, b, "جاري تحميل مواقيت الصلاة…", small, mid - kit.line(small) / 2.0, DIM);
         };
         self.to_right(kit, s, "الصلاة القادمة", font(12.0, 600), right, mid - 30.0, 0.0, GOLD)?;
         self.to_right(kit, s, v.name, font(24.0, 700), right, mid - 11.0, 0.0, WHITE)?;
+        // alone in the piece it has room for the date
+        if b.h > 100.0 {
+            self.to_right(kit, s, &v.hijri, font(13.0, 500), right, b.y + b.h - 30.0, 0.0, SOFT)?;
+        }
         s.text(kit, &v.left, Font { size: 27.0, weight: 700, spacing: -0.3, tabular: true, mono: false }, x, mid - 30.0, 34.0, 1000.0, false, WHITE)?;
         s.text(kit, &v.at, font(13.0, 500), x, mid + 8.0, 0.0, 1000.0, false, SOFT)
     }

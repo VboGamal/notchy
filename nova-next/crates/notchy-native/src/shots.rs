@@ -483,6 +483,7 @@ mod tests {
         unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
         const K: f32 = 2.0;
         const NOW: f64 = 1.8e12;
+        crate::theme::set_accent(std::env::var("NOTCHY_ACCENT").ok().as_deref().and_then(css_color));
         let kit = Kit::new(K).unwrap();
         let s = Surface::new(&kit, (WIN_W * K) as i32, (WIN_H * K) as i32, K).unwrap();
         let glass = blur::glass(&std::fs::read(format!("{dir}/wallpaper.bgra")).unwrap(), 213, 120, 640, 360);
@@ -599,6 +600,9 @@ mod tests {
         let banner = Frame { shadow: 1.0, tint: 1.0, look: Look::Open, glow: 1.0, peek: Layer::IN, ..still(PEEK) };
         states.push(("goal-band", Frame { party: Some(1.0), ..banner.clone() }, goal.clone()));
         states.push(("goal", banner, goal));
+        // the tabs beside the two pieces too, where their names are not in the card
+        let beside: Vec<_> = states.iter().filter(|s| s.1.open.opacity > 0.0).map(|(n, a, f)| (&*format!("three-{n}").leak(), a.clone(), Facts { wide: true, ..f.clone() })).collect();
+        states.extend(beside);
         for (name, frame, facts) in states {
             let mut scene = Scene::new();
             scene.set_glass(Some(glass.clone()));
@@ -648,8 +652,11 @@ mod tests {
         g.made_up(NOW, 2);
         let day = Side { day: "Thu 24".into(), sky: Some(crate::system::sky(1, false)), ..Default::default() };
         let next = crate::prayer::View { name: "العشاء", left: "1:12:40".into(), at: "7:02 PM".into(), hijri: "5 رجب 1448".into(), ramadan: None, rows: vec![], foot: "Cairo".into() };
-        let facts = Facts { wide: true, time: "5:49 PM".into(), temp: Some("17°".into()), vol: 0.62, side: day, prayer: Some(next), matches: g.view(NOW, "Africa/Cairo"), inbox: Some(Default::default()), sys: crate::system::View { bright: Some(75), ..Default::default() }, has: true, title: "Night Drive".into(), artist: "The Lanterns".into(), playing: true, pos: 83.0, dur: 200.0, lyric: Some("City lights are calling me home".into()), ..Default::default() };
-        for (name, tab, pose, over) in [("song", 0, Pose::Top, None), ("timer", 2, Pose::Low, Some(3)), ("system", 4, Pose::Top, Some(10))] {
+        let facts = Facts { wide: true, time: "5:49 PM".into(), temp: Some("17°".into()), vol: 0.62, side: day, prayer: Some(next), matches: g.view(NOW, "Africa/Cairo"), inbox: Some(Default::default()), sys: system::View { bright: Some(75), stats: Some(system::Stats { rx: 2.5e6, tx: 150e3, ping: Some(42), cpu: 0.23, ram: 0.61 }), gpu: Some((0.12, 54.0)), bat: Some((76, true)), bars: [0.23, 0.12, 0.61, 0.76], ..Default::default() }, has: true, title: "Night Drive".into(), artist: "The Lanterns".into(), playing: true, pos: 83.0, dur: 200.0, lyric: Some("City lights are calling me home".into()), ..Default::default() };
+        let quiet = Facts { matches: None, ..facts.clone() };
+        let facts = Facts { time: "12:49 PM".into(), ..facts };
+        let bare = Facts { wide: true, time: "12:49 PM".into(), ..Default::default() };
+        for (name, tab, pose, over, room, facts) in [("song", 0, Pose::Top, None, wings::W, &facts), ("timer", 2, Pose::Low, Some(3), wings::W, &facts), ("system", 4, Pose::Top, Some(10), wings::W, &facts), ("least", MATCHES, Pose::Top, None, wings::LEAST, &facts), ("bare", 6, Pose::Top, None, wings::LEAST, &bare), ("no-match", 5, Pose::Top, None, wings::W, &quiet)] {
             let f = Facts { tab, ..facts.clone() };
             let mut scene = Scene::new();
             scene.set_glass(Some(glass.clone()));
@@ -669,7 +676,7 @@ mod tests {
                 if let Some(i) = over.filter(|_| !left) {
                     (lit.grow, lit.hover[i]) = (1.0, 1.0);
                 }
-                one.wing(&scene, &kit, &w, left, wings::W, &fr, &f, &lit).unwrap();
+                one.wing(&scene, &kit, &w, left, room, &fr, &f, &lit).unwrap();
                 save(format!("wide-{name}-{}", if left { 0 } else { 2 }), &w);
             }
         }

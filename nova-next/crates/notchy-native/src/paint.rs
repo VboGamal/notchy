@@ -173,9 +173,9 @@ impl Kit {
         }
         let made = unsafe {
             let fmt = self.dw.CreateTextFormat(family, None, DWRITE_FONT_WEIGHT(f.weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, f.size, w!("en-us"))?;
-            // everything was laid out in Segoe UI's line, and Bahnschrift is written on the same one; so is a
-            // font that isn't there, for which DirectWrite takes another
-            let mut m = DWRITE_FONT_METRICS { designUnitsPerEm: 2048, ascent: 2210, descent: 514, ..Default::default() };
+            // everything was laid out in Segoe UI's line (1.33): Bahnschrift, and a font that isn't there, keep
+            // its height, with the capitals and figures in its middle, level with the icons beside them
+            let mut m = DWRITE_FONT_METRICS { designUnitsPerEm: 2048, ascent: 2080, descent: 644, ..Default::default() };
             if let Some(face) = installed(&self.dw, family).filter(|_| family != FAMILIES[0]).and_then(|x| x.GetFirstMatchingFont(DWRITE_FONT_WEIGHT(f.weight), DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL).ok()) {
                 face.GetMetrics(&mut m);
             }
