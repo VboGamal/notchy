@@ -8,7 +8,7 @@ pub const SOFT: [f32; 4] = [0.3, 1.08, 0.5, 1.0];
 pub const OUT: [f32; 4] = [0.2, 0.8, 0.2, 1.0];
 pub const EASE: [f32; 4] = [0.25, 0.1, 0.25, 1.0];
 /// Quick, then ever slower, and never past its end: 1 - (1 - t)^4.
-pub const GLIDE: [f32; 4] = [0.165, 0.84, 0.44, 1.0];
+pub const QUART: [f32; 4] = [0.165, 0.84, 0.44, 1.0];
 
 #[derive(Clone, Copy)]
 pub struct Anim {

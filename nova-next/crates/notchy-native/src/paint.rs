@@ -465,6 +465,8 @@ pub struct Surface {
     pub rt: ID2D1DCRenderTarget,
     /// where (0, 0) of what is drawn falls, in device pixels
     pub at: Cell<(i32, i32)>,
+    /// how big all of it is drawn, and about which point: for a moment only, words are made for `k`
+    pub zoom: Cell<(f32, (f32, f32))>,
 }
 
 impl Drop for Surface {
@@ -491,7 +493,7 @@ impl Surface {
             rt.BindDC(dc, &RECT { left: 0, top: 0, right: w, bottom: h })?;
             rt.SetDpi(96.0 * k, 96.0 * k);
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            Ok(Surface { dc, bmp, old, bits: bits as *mut u8, w, h, k, rt, at: Default::default() })
+            Ok(Surface { dc, bmp, old, bits: bits as *mut u8, w, h, k, rt, at: Default::default(), zoom: Cell::new((1.0, (0.0, 0.0))) })
         }
     }
 
@@ -570,8 +572,9 @@ impl Surface {
     }
 
     pub fn transform(&self, m: &Matrix3x2) {
-        let (x, y) = self.at.get();
-        unsafe { self.rt.SetTransform(&Matrix3x2 { M31: m.M31 + x as f32 / self.k, M32: m.M32 + y as f32 / self.k, ..*m }) }
+        let ((x, y), (z, (cx, cy))) = (self.at.get(), self.zoom.get());
+        let m = *m * Matrix3x2 { M11: z, M12: 0.0, M21: 0.0, M22: z, M31: cx - cx * z, M32: cy - cy * z };
+        unsafe { self.rt.SetTransform(&Matrix3x2 { M31: m.M31 + x as f32 / self.k, M32: m.M32 + y as f32 / self.k, ..m }) }
     }
 
     fn brush(&self, c: Rgba) -> Result<ID2D1SolidColorBrush> {

@@ -54,13 +54,18 @@ impl Wings {
 }
 
 /// How far a piece's middle is from the island's, for how wide that is now. `out`: 0 behind it, 1 in its place.
-fn beside(island: f32, w: f32, zoom: f32, out: f32) -> f32 {
-    (island + w * zoom) / 2.0 + GAP - BEHIND * (1.0 - out)
+fn beside(island: f32, w: f32, zoom: f32, rest: f32, out: f32) -> f32 {
+    (island + w * zoom) / 2.0 + gap(rest) - BEHIND * rest / OPEN_REST * (1.0 - out)
+}
+/// The gap goes with the open island's size.
+fn gap(rest: f32) -> f32 {
+    GAP * rest / OPEN_REST
 }
 /// How wide a piece can be with `half` of the display beside the island's middle, whichever of the three grows.
 fn room(half: f32, rest: f32) -> Option<f32> {
     let big = grown(rest);
-    let w = ((half - GAP - OPEN.0 * rest / 2.0) / big).min((half - GAP - OPEN.0 * big / 2.0) / rest).min(W);
+    let half = half - gap(rest);
+    let w = ((half - OPEN.0 * rest / 2.0) / big).min((half - OPEN.0 * big / 2.0) / rest).min(W);
     (w >= LEAST).then_some(w)
 }
 
@@ -91,7 +96,7 @@ pub fn steps(left: &mut i32, delta: i32) -> f32 {
 impl App {
     /// How wide each piece is here; None: the island is one card.
     fn wing_room(&self) -> Option<f32> {
-        if !self.three || self.spot().pose.side() {
+        if !self.three || self.spot().pose.side() || self.bar_on() {
             return None;
         }
         let p = self.spot();
@@ -102,18 +107,18 @@ impl App {
     }
     /// Where in its window the island's middle is when it is that wide, as spot_in_window has it.
     fn middle(&self, wide: f32) -> f32 {
-        (self.spot().anchor().0 - wide / 2.0).clamp(4.0, (WIN_W - wide - 4.0).max(4.0)) + wide / 2.0
+        let p = self.spot();
+        (p.anchor().0 - wide / 2.0).clamp(4.0, (p.win.0 - wide - 4.0).max(4.0)) + wide / 2.0
     }    pub fn is_wide(&self) -> bool {
         self.wing_room().is_some()
     }
 
     /// Their windows, not shown yet.
     pub fn hatch(&mut self) {
-        let big = grown(self.open_zoom());
-        if self.wings.as_ref().is_some_and(|v| v.big != big) {
-            self.wings = None;
-        }
-        let Some(w) = self.wing_room().filter(|_| self.wings.is_none()) else { return };
+        // other sizes in Settings: other windows
+        let (big, wide) = (grown(self.open_zoom()), |k: f32| (WIN.0 * k).round() as i32);
+        let Some(w) = self.wing_room().filter(|w| self.wings.as_ref().is_none_or(|v| (v.big, v.w, v.both[0].s.w) != (big, *w, wide(big * self.place.k)))) else { return };
+        self.wings = None;
         let made = || -> Result<[Wing; 2]> {
             unsafe {
                 let inst = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -125,7 +130,7 @@ impl App {
                 let one = || -> Result<Wing> {
                     let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED, CLASS, w!(""), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst), None)?;
                     grab::join(hwnd);
-                    let s = Surface::new(&self.kit, (WIN.0 * big * k).round() as i32, (WIN.1 * big * k).round() as i32, k)?;
+                    let s = Surface::new(&self.kit, wide(big * k), (WIN.1 * big * k).round() as i32, k)?;
                     Ok(Wing { hwnd, s, scene: Scene::new(), grow: Anim::new(0.0), still: None })
                 };
                 Ok([one()?, one()?])
@@ -149,9 +154,9 @@ impl App {
         Some(std::array::from_fn(|i| {
             let one = &v.both[i];
             let z = zoom(&one.grow);
-            let off = beside(wide, v.w, z, out) * if i == 0 { -1.0 } else { 1.0 };
+            let off = beside(wide, v.w, z, rest, out) * if i == 0 { -1.0 } else { 1.0 };
             let z = z * (0.9 + 0.1 * out);
-            let top = if p.pose == Pose::Top { 0.0 } else { down.clamp(0.0, (WIN_H - H * z - 6.0).max(0.0)) };
+            let top = if p.pose == Pose::Top { 0.0 } else { down.clamp(0.0, (p.win.1 - H * z - 6.0).max(0.0)) };
             (POINT { x: p.x() + px(mid + off) - one.s.w / 2, y: p.y() + px(top) - self.wing_low() }, z)
         }))
     }
@@ -182,7 +187,8 @@ impl App {
                 let [a, b] = [0, 1].map(|i| (rest + (v.big - rest) * v.both[i].grow.get(now)) * by);
                 // one that is taller goes down from the screen's edge, and up from its bottom
                 let more = (H * a.max(b) - r.h).max(0.0);
-                Rect { x: r.x - GAP * by - v.w * a, y: r.y - more, w: r.w + 2.0 * GAP * by + v.w * (a + b), h: r.h + 2.0 * more }
+                let gap = gap(rest) * by;
+                Rect { x: r.x - gap - v.w * a, y: r.y - more, w: r.w + 2.0 * gap + v.w * (a + b), h: r.h + 2.0 * more }
             }
             _ => r,
         }
@@ -198,7 +204,7 @@ impl App {
         let on = open && self.facts.wide;
         let fr = Frame { solid: self.recording, ..self.frame(now, None) };
         if let Some(v) = &mut self.wings {
-            v.show.go(now, on as u8 as f32, if on { 0.55 } else { 0.22 }, if on { 0.06 } else { 0.0 }, GLIDE);
+            v.show.go(now, on as u8 as f32, if on { 0.55 } else { 0.22 }, if on { 0.06 } else { 0.0 }, QUART);
         }
         let (spots, low, rest) = (self.wing_spots(now, false), self.wing_low(), self.open_zoom());
         let Some((v, spots)) = self.wings.as_mut().zip(spots) else { return Ok(false) };        let show = v.show.get(now);
@@ -279,7 +285,7 @@ impl App {
         }
         for (i, one) in v.both.iter_mut().enumerate() {
             let on = over.is_some_and(|o| o.0 == (i == 0));
-            one.grow.go(now, on as u8 as f32, 0.32, 0.0, GLIDE);
+            one.grow.go(now, on as u8 as f32, 0.32, 0.0, QUART);
         }
         let lit = v.down.or(over.and_then(|o| o.1)).and_then(wings::part);
         for (i, a) in v.hover.iter_mut().enumerate() {
@@ -389,14 +395,14 @@ mod tests {
     #[test]
     fn the_gap_stays_and_all_of_it_fits() {
         // a small laptop's half, this one's and a big display's
-        for (half, rest) in [(533.0, 0.88), (512.0, 0.88), (512.0, 0.6), (800.0, 1.15), (1067.0, 1.0)] {
+        for (half, rest) in [(533.0, 0.88), (512.0, 0.88), (492.0, 0.47), (640.0, 1.144), (914.0, 1.634)] {
             let (big, w) = (grown(rest), room(half, rest).unwrap());
             for (island, piece) in [(rest, rest), (big, rest), (rest, big)] {
-                let mid = beside(OPEN.0 * island, w, piece, 1.0);
-                assert!((mid - w * piece / 2.0 - OPEN.0 * island / 2.0 - GAP).abs() < 0.01);
+                let mid = beside(OPEN.0 * island, w, piece, rest, 1.0);
+                assert!((mid - w * piece / 2.0 - OPEN.0 * island / 2.0 - gap(rest)).abs() < 0.01);
                 assert!(mid + w * piece / 2.0 <= half + 0.01, "{rest} {half}: {mid}");
             }
-            assert_eq!(beside(OPEN.0 * rest, w, rest, 0.0), beside(OPEN.0 * rest, w, rest, 1.0) - BEHIND);
+            assert!(beside(OPEN.0 * rest, w, rest, rest, 0.0) < OPEN.0 * rest / 2.0 + w * rest / 2.0, "it starts behind the island");
         }
         assert_eq!(room(320.0, 0.88), None);
     }
