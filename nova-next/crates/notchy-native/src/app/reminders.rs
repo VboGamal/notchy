@@ -87,7 +87,7 @@ impl App {
         if self.month.is_some() {
             return self.close_month();
         }
-        let ((x, y), k) = (form_month(Rect::new((WIN_W - OPEN.0) / 2.0, 0.0, OPEN.0, OPEN.1)), self.s.k);
+        let ((x, y), k) = (if self.facts.tall.is_some() { crate::scene::tall::month(&self.facts) } else { form_month(Rect::new((WIN_W - OPEN.0) / 2.0, 0.0, OPEN.0, OPEN.1)) }, self.s.k);
         if !self.trial.hidden {
             let mut p = POINT { x: (x * k) as i32, y: (y * k) as i32 };
             let _ = unsafe { ClientToScreen(self.hwnd, &mut p) };

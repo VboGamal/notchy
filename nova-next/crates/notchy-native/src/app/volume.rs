@@ -80,7 +80,7 @@ impl App {
     /// The held slider follows the mouse.
     pub(super) fn slide_to(&mut self, now: Instant, x: f32) {
         let Some(t) = self.slide else { return };
-        let v = self.bar_along(t, x).unwrap_or_else(|| along_slider(t, &self.facts.sound, x));
+        let v = self.facts.tall.map(|_| crate::scene::tall::along(&self.facts, t, x)).or_else(|| self.bar_along(t, x)).unwrap_or_else(|| along_slider(t, &self.facts.sound, x));
         if let Target::App(i) = t {
             if let Some(a) = self.facts.sound.apps.get_mut(i) {
                 (a.vol, self.dirty) = (v, true);
@@ -94,6 +94,9 @@ impl App {
     }
 
     pub(super) fn along(&self, x: f32) -> f32 {
+        if self.facts.tall.is_some() {
+            return crate::scene::tall::along(&self.facts, Target::Seek, x);
+        }
         let b = Places::new(&self.kit, Rect::new((WIN_W - OPEN.0) / 2.0, 0.0, OPEN.0, OPEN.1), &self.facts, &tab_looks(0)).bar;
         ((x - b.x) / b.w).clamp(0.0, 1.0)
     }

@@ -1,4 +1,4 @@
-//! Where the island is: dragged, home, out of a browser's way, on another display.
+//! Where the island is: home, out of a browser's way, on another display.
 use super::*;
 
 impl App {
@@ -41,6 +41,8 @@ impl App {
         let at = POINT { x: p.left + p.width / 2, y: p.top };
         match self.features.get()["browserSpot"].as_str() {
             Some("line") => None,
+            // it was put somewhere there
+            _ if let Some(put) = self.browser_place() => Some(put),
             Some("side") => Some(Place::docked(at, Pose::Left)),
             _ => Some(Place::docked(at, Pose::Low)),
         }
@@ -137,72 +139,18 @@ impl App {
         Ok(())
     }
 
-    /// The cursor moved with the island pressed; true once it is a drag.
-    pub(super) fn drag(&mut self) -> Result<bool> {
-        // (out of a browser's way it stays where it is)
-        let Some((from, dragging)) = self.press.filter(|_| self.home.is_none()) else { return Ok(false) };
-        let mut p = POINT::default();
-        let _ = unsafe { GetCursorPos(&mut p) };
-        let (dx, dy) = ((p.x - from.x) as f32 / self.place.k, (p.y - from.y) as f32 / self.place.k);
-        if !dragging {
-            if dx.hypot(dy) < 5.0 {
-                return Ok(false);
-            }
-            // sideways is another song, down takes it off the edge
-            if self.swipe.is_some() || (self.can_swipe() && dx.abs() > dy.abs()) {
-                self.swipe = Some(dx);
-                self.m.pull = Anim::new(12.0 * (dx / 60.0).tanh());
-                self.dirty = true;
-                return Ok(true);
-            }
-            // held near where it was pressed, on the closed island it becomes
-            let (p, a) = (self.place, self.place.anchor());
-            let (x, y) = ((from.x - p.x()) as f32 / p.k - a.0, (from.y - p.y()) as f32 / p.k - a.1);
-            self.grab = (x.clamp(16.0 - IDLE.0 / 2.0, IDLE.0 / 2.0 - 16.0), if p.pose.side() { y.clamp(20.0 - HALF.1, HALF.1 - 20.0) } else { y.clamp(4.0, 28.0) });
-            self.press = Some((from, true));
-            (self.hover, self.pinned, self.out_at) = (false, false, None);
-        }
-        let on = Place::at(p, 0.0, 0.0, Pose::Top);
-        let (x, y) = ((p.x - on.left) as f32 / on.k - on.width as f32 / on.k / 2.0, (p.y - on.top) as f32 / on.k);
-        // on a side it slides along it; past the screen's middle it goes to the other
-        let pose = if !self.place.pose.side() { Pose::Low } else if x < 0.0 { Pose::Left } else { Pose::Right };
-        self.go_to(Place::at(p, x - self.grab.0, y - self.grab.1, pose));
-        Ok(true)
-    }
-
     /// The window to the island's place.
     pub(super) fn come(&self) {
+        let ((x, y), p) = (self.slipped(), self.spot());
         unsafe {
-            let _ = SetWindowPos(self.hwnd, None, self.spot().x(), self.spot().y(), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            let _ = SetWindowPos(self.hwnd, None, p.x() + x, p.y() + y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
-    }
-
-    /// Let go of; true when it was dragged.
-    pub(super) fn drop(&mut self, now: Instant) -> bool {
-        let Some((_, dragged)) = self.press.take() else { return false };
-        unsafe {
-            let _ = ReleaseCapture();
-        }
-        if let Some(dx) = self.swipe.take() {
-            self.m.pull.go(now, 0.0, 0.35, 0.0, SPRING);
-            self.dirty = true;
-            if dx.abs() >= SWIPE {
-                self.skip(now, dx < 0.0);
-            }
-            return true;
-        }
-        if dragged {
-            self.keep_place();
-            // it doesn't open under the cursor that brought it, until that leaves
-            self.set_active(now, false);
-            (self.hover, self.out_at, self.inside, self.leave) = (false, None, None, true);
-        }
-        dragged
     }
 
     pub(super) fn go_home(&mut self) {
         // (beside a browser it was a handle, not the line)
         self.line &= self.home.take().is_none();
+        self.forget_browser_place();
         self.land();
         self.go_to(Place::at(POINT::default(), 0.0, 0.0, Pose::Top));
         self.keep_place();

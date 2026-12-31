@@ -29,12 +29,13 @@ impl App {
         if self.party.is_some_and(|t| (now - t).as_secs_f32() >= if self.mode == Mode::Peek { CHEER } else if self.mode == Mode::Toast && self.facts.toast.clear() { COMES } else { RINGS }) {
             self.party = None;
         }
-        let tool = self.bar_step(now);
+        let tool = self.bar_step(now) | self.slip_on(now);
+        self.tall_step();
         if self.glides {
             return self.glide(now);
         }
-        // over a browser there is only the whole picture: no part of it is put back alone
-        let bar_up = self.facts.bar.is_some() && self.mode == Mode::Open;
+        // over a browser and on a side there is only the whole picture: no part of it is put back alone
+        let bar_up = (self.facts.bar.is_some() || self.facts.tall.is_some()) && self.mode == Mode::Open;
         let travels = tool || hops || self.m.moving(now) || self.fade > 0 || self.shaken.is_some();
         let moving = travels || self.party.is_some();
         // an alert that stands still, with only its rings or its icon on their way: sixty pictures a second show it
@@ -65,7 +66,7 @@ impl App {
             Some(v) => v * self.song.dur,
             None => self.song.now(self.song_at),
         };
-        let bar = if bar_up && self.facts.tab == 0 { (0, 0) } else if self.mode == Mode::Open && self.facts.tab == 0 && self.song.dur > 0.0 { (self.facts.pos as u32, (self.facts.pos / self.song.dur * 244.0 * self.s.k).round() as i32) } else if self.timer.active() && (self.mode == Mode::Compact || (self.mode == Mode::Open && self.facts.tab == 2)) {
+        let bar = if self.facts.bar.is_some() && self.mode == Mode::Open && self.facts.tab == 0 { (0, 0) } else if self.mode == Mode::Open && self.facts.tab == 0 && self.song.dur > 0.0 { (self.facts.pos as u32, (self.facts.pos / self.song.dur * 244.0 * self.s.k).round() as i32) } else if self.timer.active() && (self.mode == Mode::Compact || (self.mode == Mode::Open && self.facts.tab == 2)) {
             // its seconds, and its ring by half pixels
             let v = &self.facts.timer;
             (v.left.ceil() as u32, if self.mode == Mode::Open { (v.part * 707.0 * self.s.k) as i32 } else { 0 })
@@ -335,13 +336,13 @@ impl App {
 
     pub(super) fn frame(&self, now: Instant, wave: Option<f32>) -> Frame {
         let m = &self.m;
-        let (by, k) = (self.swollen(now), self.place.k / self.s.k);
+        let (by, k, size) = (self.swollen(now), self.place.k / self.s.k, self.open_size());
         Frame {
             pose: self.spot().pose,
             cx: WIN_W / 2.0,
-            w: near(m.w.get(now) * by * k, OPEN.0),
-            h: near(m.h.get(now) * by * k, OPEN.1),
-            r: near(m.r.get(now).max(0.0) * by * k, OPEN.2),
+            w: near(m.w.get(now) * by * k, size.0),
+            h: near(m.h.get(now) * by * k, size.1),
+            r: near(m.r.get(now).max(0.0) * by * k, size.2),
             outer: near(k, 1.0),
             inner: near(self.open_zoom() * by * k, 1.0),
             whole: self.three && !self.bar_on(),

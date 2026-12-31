@@ -44,9 +44,11 @@ mod draw;
 mod alerts;
 mod bar;
 mod from_phone;
+mod drag;
 mod glide;
 mod new_version;
 mod month;
+mod tall;
 mod wings;
 use alerts::*;
 use from_phone::Phone;
@@ -631,15 +633,16 @@ impl Place {
 
     /// On the display at `p`, that far from its middle and its top. Near the top it is on the edge.
     fn at(p: POINT, mid: f32, down: f32, pose: Pose) -> Place {
-        Place::sized_at(p, mid, down, pose, sizes(false))
+        Place::sized_at(p, mid, down, pose, false)
     }
     /// The same, out of a browser's way: on the display's bottom or its left side.
     fn docked(p: POINT, pose: Pose) -> Place {
-        let at = |down| Place::sized_at(p, 0.0, down, pose, sizes(true));
+        let at = |down| Place::sized_at(p, 0.0, down, pose, true);
         let (from, to) = at(0.0).work;
         at(if pose.side() { (from + to) / 2.0 } else { to })
     }
-    fn sized_at(p: POINT, mid: f32, down: f32, pose: Pose, sizes: (f32, f32)) -> Place {
+    fn sized_at(p: POINT, mid: f32, down: f32, pose: Pose, docked: bool) -> Place {
+        let sizes = sizes(docked);
         unsafe {
             let m = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
             let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -655,7 +658,9 @@ impl Place {
                 Pose::Low => down.clamp(0.0, (work.1 - 40.0).max(0.0)),
                 _ => down.clamp(work.0 + HALF.1, (work.1 - HALF.1).max(work.0 + HALF.1)),
             };
-            Place { left: mi.rcMonitor.left, top: mi.rcMonitor.top, width, k, mid: if pose == Pose::Top && mid.abs() < 40.0 { 0.0 } else { mid.clamp(-room, room) }, down, pose, work, win: (WIN_W * window_grows(sizes), WIN_H * window_grows(sizes)) }
+            // (on a side it opens higher than wide)
+            let least = if pose.side() && !theme::classic() { tall::window(docked).1 } else { 0.0 };
+            Place { left: mi.rcMonitor.left, top: mi.rcMonitor.top, width, k, mid: if pose == Pose::Top && mid.abs() < 40.0 { 0.0 } else { mid.clamp(-room, room) }, down, pose, work, win: (WIN_W * window_grows(sizes), (WIN_H * window_grows(sizes)).max(least)) }
         }
     }
     /// The window's left and top on the display.
@@ -688,8 +693,9 @@ impl Place {
     fn sized(&self) -> Place {
         let p = POINT { x: self.left + self.width / 2, y: self.top };
         let by = self.k / Place::at(p, 0.0, 0.0, Pose::Top).k;
-        // one that floats close to the top still floats
-        Place::at(p, self.mid * by, if self.pose == Pose::Low { (self.down * by).max(28.0) } else { self.down * by }, self.pose)
+        // one that floats close to the top still floats, and one at the bottom stays there
+        let end = self.work.1 - 40.0 - self.down < 1.0;
+        Place::at(p, self.mid * by, if self.pose == Pose::Low && end { f32::MAX } else if self.pose == Pose::Low { (self.down * by).max(28.0) } else { self.down * by }, self.pose)
     }
 }
 
@@ -716,6 +722,8 @@ struct App {
     glass_wait: Option<Instant>,
     /// where it belongs, while it is out of a browser's way
     home: Option<Place>,
+    /// let go of, on its way to the edge
+    slip: Option<drag::Slip>,
     bar: bar::Bar,
     /// what is left of a wheel's last move, and when two fingers last made one
     turned: (i32, Option<Instant>),
@@ -1244,7 +1252,7 @@ pub fn run(trial: Trial) -> Result<()> {
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, screened: false, aside: false, inside: None, pace: Pace::default(), lit_last: Vec::new(), lit_only: false, look: now, closing: false, far: true, line: false, steady: Steady::default(), hop: None, near: Anim::new(1.0), shift: ((0.0, 0.0), 1.0, 1.0), browser: None, full: true, covered: true, recording: false, take: None, phone: None, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, note_h: 0.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), news: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
-            three, wings: None, glide: None, alert: None, glides: false, no_glide: None, glass_wait: None, home: None, bar: bar::Bar::new(), turned: (0, None), mouse: None,
+            three, slip: None, wings: None, glide: None, alert: None, glides: false, no_glide: None, glass_wait: None, home: None, bar: bar::Bar::new(), turned: (0, None), mouse: None,
             glass_asked: false, glass_at: None, next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, fx: Moving { t: 3.0, age: 0.0, rate: 0.0, beat: fx::Beat::default(), at: now }, over_fx: None, fx_first: None, lifting: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), layout: HKL::default(), failed: 0,
         };
@@ -1486,6 +1494,9 @@ impl App {
         (self.wings, self.glide) = (None, None);
         // beside a browser another way: from where it belongs
         if moves {
+            if spot(&self.features).1 != was.1 {
+                self.forget_browser_place();
+            }
             if let Some(p) = self.home.take() {
                 self.go_to(p);
             }

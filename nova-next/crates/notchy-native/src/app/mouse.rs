@@ -161,6 +161,7 @@ impl App {
         match self.mode {
             Mode::Card => Scene::card_hit(x, y),
             Mode::Open if self.facts.bar.is_some() => self.bar_hit(x, y),
+            Mode::Open if self.facts.tall.is_some() => crate::scene::tall::hit(&self.kit, &self.facts, x, y),
             Mode::Open => Places::new(&self.kit, r, &self.facts, &tab_looks(self.facts.tab)).hit(&self.kit, &self.facts, x, y),
             _ => None,
         }

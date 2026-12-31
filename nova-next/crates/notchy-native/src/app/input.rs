@@ -32,7 +32,7 @@ impl App {
                     let _ = GetCursorPos(&mut p);
                     SetCapture(self.hwnd);
                 }
-                self.press = Some((p, false));
+                self.press = Some((self.mouse.unwrap_or(p), false));
             }
             WM_MOUSEMOVE if self.drag()? => return Ok(()),
             WM_LBUTTONUP if self.drop(now) => return Ok(()),
@@ -70,7 +70,9 @@ impl App {
                 if let Some(t @ (Target::Write | Target::FormName)) = self.down {
                     self.type_here(now, true);
                     self.facts.timer.form.go(0);
-                    let (f, line) = if t == Target::Write { (&mut self.facts.lists.write, &WRITE) } else { (&mut self.facts.timer.form.name, &DAY) };
+                    let note = t == Target::Write;
+                    let line = if self.facts.tall.is_some() { &crate::scene::tall::line_for(&self.facts, note) } else if note { &WRITE } else { &DAY };
+                    let f = if note { &mut self.facts.lists.write } else { &mut self.facts.timer.form.name };
                     if m.message == WM_LBUTTONDBLCLK {
                         f.all();
                     } else {
@@ -139,6 +141,7 @@ impl App {
                     self.click(now, down.unwrap());
                 }
             }
+            WM_MOUSEWHEEL if self.tall_wheel(now, (m.wParam.0 >> 16) as i16 as i32) => {}
             WM_MOUSEWHEEL if self.bar_wheel(now, (m.wParam.0 >> 16) as i16 as i32) => {}
             WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == 2 && self.facts.timer.chips.len() > 3 && over_days(self.over_tab().0, self.over_tab().1) => {
                 // a day a notch, as the page's row settles

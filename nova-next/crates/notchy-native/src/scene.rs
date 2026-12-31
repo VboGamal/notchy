@@ -26,6 +26,7 @@ use tab_system::*;
 use tab_alerts::*;
 pub use tab_notes::*;
 pub mod bar;
+pub mod tall;
 pub mod wings;
 
 use crate::{ai, fx::{self, Fx}, closed, closed::{Face, Mood}, inbox, theme, blur, card, card::Card, paint::*, lists::{self, Kind}, matches::{self, Stage}, names, prayer, qr, sound, system, timer::{self, Phase}};
@@ -159,6 +160,8 @@ fn hsl(h: u32, s: f32, l: f32) -> Rgba {
 pub struct Facts {
     /// it is at the bottom, over a browser, and opens as a bar
     pub bar: Option<bar::View>,
+    /// it is on a side of the screen, and opens as an upright panel
+    pub tall: Option<tall::View>,
     /// the player's name
     pub app: String,
     pub time: String,
@@ -1458,6 +1461,8 @@ impl Scene {
                 _ if fr.pose.side() && fr.open == Layer::OUT => (r.x + (r.w - run) / 2.0 + along, r.y + 10.0),
                 Dots::Closed => (r.x + r.w - 12.0 - run + along, r.y + (r.h - d) / 2.0),
                 Dots::Toast => (r.x + r.w - 6.0 - d, r.y + (r.h - run) / 2.0 + along),
+                // (between the weather and the buttons)
+                Dots::Open if f.tall.is_some() && fr.look == Look::Open => (r.x + if fr.pose == Pose::Right { 68.0 } else { 132.0 } + along, r.y + r.h - 30.0),
                 Dots::Open if f.bar.is_some() && fr.look == Look::Open => (r.x + (r.w - run) / 2.0 + along, r.y + 3.0),
                 _ => (r.x + r.w - 26.0 - run + along, r.y + 12.0),
             };
@@ -1516,6 +1521,7 @@ impl Scene {
             5 => self.peek(kit, s, r, fr, f),
             3 => self.reminder(kit, s, r, fr, f, t),
             _ if f.bar.is_some() => self.bar(kit, s, r, fr, f, f.bar.unwrap_or_default(), t),
+            _ if f.tall.is_some() => self.tall(kit, s, r, fr, f, t),
             _ => self.open(kit, s, Rect { x: s.snap(fr.room().x), ..fr.room() }, fr, f, t),
         }
     }
@@ -1533,7 +1539,7 @@ impl Scene {
         } else {
             self.top_row(kit, s, fr, f, t, &p)?;
         }
-        self.top_buttons(kit, s, fr, f, t, &p)?;
+        self.top_buttons(kit, s, fr, f, t, [p.gear, p.keep, p.hush])?;
 
         if fr.view == 1.0 {
             return self.tab(kit, s, r, &p, fr, f, t);
@@ -1588,19 +1594,19 @@ impl Scene {
     }
 
     /// The gear, the pin and the bell.
-    fn top_buttons(&self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: &Touch, p: &Places) -> Result<()> {
+    fn top_buttons(&self, kit: &Kit, s: &Surface, fr: &Frame, f: &Facts, t: &Touch, [gear, keep, hush]: [Rect; 3]) -> Result<()> {
         let g = t.hover[Target::Settings.index()];
-        s.fill(p.gear, 13.0, FILL_1.alpha(g))?;
-        let (gx, gy) = p.gear.center();
+        s.fill(gear, 13.0, FILL_1.alpha(g))?;
+        let (gx, gy) = gear.center();
         s.transform(&Matrix3x2::rotation_around(60f32.to_radians() * fr.gear, Vector2 { X: gx, Y: gy }));
-        s.icon(kit, GEAR, Rect::new(p.gear.x + 5.5, p.gear.y + 5.5, 15.0, 15.0), S, DIM.mix(WHITE, g))?;
+        s.icon(kit, GEAR, Rect::new(gear.x + 5.5, gear.y + 5.5, 15.0, 15.0), S, DIM.mix(WHITE, g))?;
         s.transform(&Matrix3x2::identity());
         let g = t.hover[Target::Keep.index()];
-        s.fill(p.keep, 13.0, if f.kept { MINT.alpha(0.18 + 0.08 * g) } else { FILL_1.alpha(g) })?;
-        s.icon(kit, PIN, Rect::new(p.keep.x + 5.5, p.keep.y + 5.5, 15.0, 15.0), S, if f.kept { MINT } else { DIM.mix(WHITE, g) })?;
+        s.fill(keep, 13.0, if f.kept { MINT.alpha(0.18 + 0.08 * g) } else { FILL_1.alpha(g) })?;
+        s.icon(kit, PIN, Rect::new(keep.x + 5.5, keep.y + 5.5, 15.0, 15.0), S, if f.kept { MINT } else { DIM.mix(WHITE, g) })?;
         let g = t.hover[Target::Hush.index()];
-        s.fill(p.hush, 13.0, if f.hush { ORANGE.alpha(0.18 + 0.08 * g) } else { FILL_1.alpha(g) })?;
-        s.icon(kit, if f.hush { BELL_OFF } else { BELL }, Rect::new(p.hush.x + 5.5, p.hush.y + 5.5, 15.0, 15.0), S, if f.hush { ORANGE } else { DIM.mix(WHITE, g) })
+        s.fill(hush, 13.0, if f.hush { ORANGE.alpha(0.18 + 0.08 * g) } else { FILL_1.alpha(g) })?;
+        s.icon(kit, if f.hush { BELL_OFF } else { BELL }, Rect::new(hush.x + 5.5, hush.y + 5.5, 15.0, 15.0), S, if f.hush { ORANGE } else { DIM.mix(WHITE, g) })
     }
 
     #[allow(clippy::too_many_arguments)]

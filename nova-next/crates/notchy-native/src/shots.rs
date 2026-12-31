@@ -21,6 +21,79 @@ fn opened(glow: f32) -> Frame {
 fn square(side: usize, [b, g, r]: [u8; 3]) -> Pixels {
     Pixels { w: side, h: side, px: [b, g, r, 255].repeat(side * side) }
 }
+/// Every tool of the upright panel, made-up content, each with all of its buttons.
+#[cfg(test)]
+pub fn tall_states() -> Vec<(&'static str, Facts)> {
+    use crate::matches::Matches;
+    const NOW: f64 = 1.8e12;
+    let mut g = Matches::default();
+    g.made_up(NOW, 2);
+    let play = |g: &Matches| g.view(NOW, "Africa/Cairo");
+    let none = Facts { tall: Some(Default::default()), time: "9:41 PM".into(), temp: Some("17°".into()), vol: 0.6, alerts: true, matches: play(&g), inbox: Some(Default::default()), ..Default::default() };
+    let song = Facts { has: true, title: "Night Drive".into(), artist: "The Lanterns".into(), playing: true, pos: 83.0, dur: 200.0, ..none.clone() };
+    let mut all = vec![("media", song.clone()), ("media-browser", Facts { browser: true, lyric: Some("City lights are calling me home".into()), title: "A song whose name is much longer than the panel".into(), playing: false, ..song.clone() }), ("media-none", none.clone())];
+    let mut tab = |name, tab: usize, f: Facts| all.push((name, Facts { tab, ..f }));
+    let asr = View { foot: "Cairo".into(), ..day("العصر", "2:13:00", "اليوم 2:43 PM", 3) };
+    tab("prayer", 1, Facts { prayer: Some(asr.clone()), ..none.clone() });
+    let rows = asr.rows.iter().enumerate().map(|(i, r)| Row { iftar: i == 4, ..r.clone() }).collect();
+    tab("prayer-ramadan", 1, Facts { prayer: Some(View { ramadan: Some("رمضان 12 · باقي على الإفطار 2:13:00".into()), rows, ..asr }), ..none.clone() });
+    let chip = |name: &str, big: &str, own| Chip { name: name.into(), big: big.into(), after: " days", own, ..Default::default() };
+    let timer = timer::View { total: 1500.0, left: 1031.0, part: 0.687, running: true, phase: Some(Phase::Focus), chips: vec![chip("Ramadan", "47", None), chip("عيد ميلاد سارة", "23", Some(0)), chip("The last exam of the year", "68", Some(1)), chip("Trip", "90", Some(2))], ..Default::default() };
+    tab("timer", 2, Facts { timer: timer.clone(), ..none.clone() });
+    tab("timer-none", 2, none.clone());
+    let mut form = timer::Form { open: true, date: [1, 24, 2027], ..Default::default() };
+    form.name.insert("Holiday", 30);
+    tab("timer-form", 2, Facts { timer: timer::View { form, ..timer }, lists: lists::View { typing: true, caret: true, ..Default::default() }, ..none.clone() });
+    let app = |name: &str, vol: f32| sound::App { name: name.into(), vol, ..Default::default() };
+    let device = |name: &str, on| sound::Device { name: name.into(), on, ..Default::default() };
+    let devices = [vec![device("Speakers (Realtek High Definition Audio)", true), device("Headphones", false)], vec![device("Microphone", true)]];
+    let heard = sound::View { devices, apps: vec![app("Browser", 0.8), app("Music", 0.35), app("Game", 0.6)], ..Default::default() };
+    tab("sound", 3, Facts { sound: heard.clone(), ..none.clone() });
+    let many = (0..7).map(|i| app(&format!("App {i}"), 1.0 - i as f32 / 8.0)).collect();
+    tab("sound-many", 3, Facts { mic_off: true, sound: sound::View { apps: many, scroll: 20.0, ..heard.clone() }, ..none.clone() });
+    tab("sound-menu", 3, Facts { sound: sound::View { menu: Some(0), ..heard }, ..none.clone() });
+    let sys = system::View { stats: Some(system::Stats { rx: 2.5e6, tx: 150e3, ping: Some(42), cpu: 0.23, ram: 0.61 }), gpu: Some((0.12, 54.0)), bat: Some((76, true)), bright: Some(60), bars: [0.23, 0.12, 0.61, 0.76], ..Default::default() };
+    tab("system", 4, Facts { sys: sys.clone(), ..none.clone() });
+    tab("system-used", 4, Facts { sys: system::View { gpu: None, used: [vec!["Zoom".into()], vec!["Zoom".into()]], ..sys }, ..none.clone() });
+    let notes = ["Buy a cable for the monitor", "اشتري هدية يوم الجمعة", "Water the plants, and ask the neighbour to do it while we are away for the holiday next month", "Call the bank", "One more"].map(String::from).to_vec();
+    tab("notes", 5, Facts { lists: lists::View { notes, ..Default::default() }, ..none.clone() });
+    tab("notes-none", 5, none.clone());
+    let clip = |text: &str, phone, long| lists::Clip { text: text.into(), phone, long, ..Default::default() };
+    let clips = lists::View { clips: vec![clip("IMG_2041.jpg", Some(lists::Kind::Photo), false), clip(&"A long text that was copied from a page, with much more of it than a row can hold. ".repeat(12), None, true), clip("https://example.com/recipe", None, false), clip("أشوفك الساعة سبعة عند المحطة", Some(lists::Kind::Text), false), clip("last", None, false)], ..Default::default() };
+    tab("clips", 6, Facts { lists: clips.clone(), ..none.clone() });
+    let missed = vec![("WhatsApp".to_string(), "Sara: see you at seven".to_string()), ("Mail".into(), "Weekly report: the numbers are ready and wait for you".into())];
+    tab("clips-missed", 6, Facts { lists: lists::View { missed: missed.clone(), ..clips.clone() }, ..none.clone() });
+    tab("clips-missed-open", 6, Facts { lists: lists::View { missed, missed_open: true, ..clips.clone() }, ..none.clone() });
+    let text = clips.clips[1].text.clone();
+    tab("clips-whole", 6, Facts { lists: lists::View { full: Some(lists::Full { at: 1, chars: text.len(), text, ..Default::default() }), ..clips }, ..none.clone() });
+    tab("matches", MATCHES, none.clone());
+    let mut full = play(&g).unwrap();
+    full.rows = (0..6).map(|i| (crate::matches::Match { stage: [crate::matches::Stage::Soon, crate::matches::Stage::Over][i % 2], ..full.big.clone() }, "Fri, 10:00 PM".into())).collect();
+    full.opens = vec![true; 7];
+    tab("matches-full", MATCHES, Facts { matches: Some(full), ..none.clone() });
+    g.press(1);
+    let mut table = play(&g).unwrap();
+    tab("table", MATCHES, Facts { matches: Some(table.clone()), ..none.clone() });
+    if let Some(t) = &mut table.table {
+        (t.many, t.choose) = (true, Some(vec!["Premier League", "LALIGA", "Serie A", "Egyptian League", "World Cup"]));
+    }
+    tab("leagues", MATCHES, Facts { matches: Some(table), ..none.clone() });
+    g.press(0);
+    let v = play(&g).unwrap();
+    g.open(&v, 0);
+    g.made_up(NOW, 2);
+    tab("events", MATCHES, Facts { matches: play(&g), ..none.clone() });
+    g.turn(false);
+    tab("lineups", MATCHES, Facts { matches: play(&g), ..none.clone() });
+    let mut inbox = crate::inbox::View::default();
+    for (i, (app, title, body, rgb)) in [("Mail", "Weekly report", "The numbers are ready, and somebody has to look at them before the meeting on Monday morning", [47, 127, 224]), ("Chat", "Omar", "الماتش الساعة كام؟", [102, 115, 240]), ("WhatsApp", "Sara", "See you at seven", [37, 211, 102]), ("WhatsApp", "Mona", "Call me when you can", [37, 211, 102]), ("Chat", "Omar", "Now?", [102, 115, 240])].into_iter().enumerate() {
+        inbox.add(&serde_json::json!({ "id": i, "app": app, "title": title, "body": body, "rgb": rgb }), NOW + i as f64 * 6e5);
+    }
+    inbox.tell(NOW + 24e5);
+    tab("alerts", ALERTS, Facts { inbox: Some(inbox), ..none.clone() });
+    tab("alerts-none", ALERTS, none);
+    all
+}
 fn day(name: &'static str, left: &str, at: &str, next: usize) -> View {
     let names = ["الفجر", "الشروق", "الظهر", "العصر", "المغرب", "العشاء"];
     let times = ["5:16 AM", "6:48 AM", "11:54 AM", "2:43 PM", "5:01 PM", "6:24 PM"];
@@ -724,6 +797,45 @@ mod tests {
                 let px = page.pixels().chunks_exact(4).zip(s.pixels().chunks_exact(4)).flat_map(|(a, b)| std::array::from_fn::<u8, 4, _>(|i| (b[i] as u32 + a[i] as u32 * (255 - b[3] as u32) / 255).min(255) as u8)).collect();
                 kit.write_png(&format!("{dir}/bar-{name}{}.png", if clear { "-clear" } else { "" }), &Pixels { w, h, px }).unwrap();
             }
+        }
+    }
+
+    /// The upright panel with each tool: a folder with wallpaper.bgra, cover.png and the crests, as for `pictures`.
+    #[test]
+    #[ignore]
+    fn tall() {
+        use crate::scene::{tall::{View as Tall, SIZE}, Target};
+        let Ok(dir) = std::env::var("NOTCHY_PICTURES") else { return };
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
+        const K: f32 = 1.75;
+        crate::theme::set(&std::env::var("NOTCHY_THEME").unwrap_or("liquid".into()));
+        crate::theme::set_accent(std::env::var("NOTCHY_ACCENT").ok().as_deref().and_then(css_color));
+        let kit = Kit::new(K).unwrap();
+        let s = Surface::new(&kit, (WIN_W * K) as i32, (470.0 * K) as i32, K).unwrap();
+        let glass = blur::glass(&std::fs::read(format!("{dir}/wallpaper.bgra")).unwrap(), 213, 120, 640, 360);
+        let art = Art::from_bytes(&kit, &std::fs::read(format!("{dir}/cover.png")).unwrap(), K).unwrap();
+        for (i, (name, f)) in super::tall_states().into_iter().enumerate() {
+            // every other one on the right side
+            let right = i % 2 == 1;
+            let f = Facts { tall: Some(Tall { right }), ..f };
+            let mut scene = Scene::new();
+            scene.set_glass(Some(glass.clone()));
+            scene.set_art(art.clone());
+            for id in ["83", "86", "1", "2", "3", "4", "5", "6"] {
+                scene.set_crest(&kit, id, &std::fs::read(format!("{dir}/crest-{id}.png")).unwrap(), K);
+            }
+            let fr = Frame { pose: if right { Pose::Right } else { Pose::Left }, shadow: 1.0, tint: 1.0, look: Look::Open, open: Layer::IN, tabs: tab_looks(f.tab), dots: Dots::Open, ..still(SIZE) };
+            s.at.set(crate::app::spot_in_window(&s, &fr, 0.0, 235.0));
+            let mut t = Touch::default();
+            for o in [Target::Row(1), Target::Tab(3)] {
+                t.hover[o.index()] = 1.0;
+            }
+            scene.draw(&kit, &s, &fr, &f, &t).unwrap();
+            // over a white page, only its part of it
+            let (w, all) = ((330.0 * K) as usize * 4, s.w as usize * 4);
+            let part = if right { all - w..all } else { 0..w };
+            let px = s.pixels().chunks_exact(all).flat_map(|l| l[part.clone()].chunks_exact(4)).flat_map(|p| std::array::from_fn::<u8, 4, _>(|i| (p[i] as u32 + 245 * (255 - p[3] as u32) / 255).min(255) as u8)).collect();
+            kit.write_png(&format!("{dir}/tall-{name}.png"), &Pixels { w: w / 4, h: s.h as usize, px }).unwrap();
         }
     }
 }

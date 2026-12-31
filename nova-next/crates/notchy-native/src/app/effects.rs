@@ -4,7 +4,7 @@ use super::*;
 impl App {
     /// Its effect as it is now, in the scene; true when that is a new picture.
     pub(super) fn stage(&mut self, now: Instant) -> bool {
-        let Some(kind) = theme::now().and_then(|t| t.live).filter(|_| !self.bar_on()) else {
+        let Some(kind) = theme::now().and_then(|t| t.live).filter(|_| !self.small()) else {
             (self.over_fx, self.lifting, self.fx_first) = (None, None, None);
             (self.scene.fx, self.scene.fx_bmp) = (None, None);
             return false;
@@ -33,7 +33,7 @@ impl App {
     }
     /// It moves: the island is open, and a song plays or it has just opened.
     pub(super) fn fx_runs(&self) -> bool {
-        !self.bar_on() && self.mode == Mode::Open && (self.song.playing || self.fx.age < FX_ENTRY || self.fx.rate > 0.02) && theme::now().is_some_and(|t| t.live.is_some())
+        !self.small() && self.mode == Mode::Open && (self.song.playing || self.fx.age < FX_ENTRY || self.fx.rate > 0.02) && theme::now().is_some_and(|t| t.live.is_some())
     }
     pub(super) fn fx_step(&self) -> Duration {
         if self.facts.sys.bat.is_some_and(|b| !b.1) { FX_SPARING } else { FX_EVERY }

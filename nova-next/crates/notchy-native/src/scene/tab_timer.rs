@@ -76,16 +76,19 @@ pub(super) fn phase_color(p: Option<Phase>) -> Rgba {
 }
 
 impl Scene {
-    pub(super) fn form(&self, kit: &Kit, s: &Surface, r: Rect, row: Rect, v: &timer::Form, (typing, caret): (bool, bool)) -> Result<()> {
+    pub(super) fn form(&self, kit: &Kit, s: &Surface, r: Rect, row: Rect, v: &timer::Form, keys: (bool, bool)) -> Result<()> {
         s.push_box(row);
         panel(kit, s, s.snap_rect(row), 13.0)?;
         s.pop_box();
-        let [name, date, add] = form_boxes(row);
+        self.form_in(kit, s, r, form_boxes(row), &DAY, v, keys)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn form_in(&self, kit: &Kit, s: &Surface, r: Rect, [name, date, add]: [Rect; 3], line: &Line, v: &timer::Form, (typing, caret): (bool, bool)) -> Result<()> {
         for b in [name, date] {
             s.fill(s.snap_rect(b), 9.0, black(0.22))?;
         }
-        let y = name.y + 6.2;
-        self.write(kit, s, &DAY, r, y, &v.name, typing && v.at == 0, caret)?;
+        self.write(kit, s, line, r, name.y + 6.2, &v.name, typing && v.at == 0, caret)?;
+        let y = date.y + 6.2;
         for (i, (x, w, word)) in date_words(kit, v, date.x).into_iter().enumerate() {
             if typing && i % 2 == 0 && v.at == i / 2 + 1 {
                 s.fill(s.snap_rect(Rect::new(x - 1.0, y, w + 2.0, FORM.size + 4.4)), 0.0, PICKED)?;
@@ -104,87 +107,10 @@ impl Scene {
 
     #[allow(clippy::too_many_arguments)]
     pub(super) fn timer(&self, kit: &Kit, s: &Surface, r: Rect, p: &Places, v: &timer::View, keys: (bool, bool), t: &Touch) -> Result<()> {
-        let middle = |text: &str, f: Font, x: f32, y: f32, c: Rgba| s.text(kit, text, f, x - kit.measure(text, f) / 2.0, y, 0.0, 1000.0, false, c);
-        // the ring: 100 units drawn 128 px wide
         let (row, chips) = days_row(r, v);
-        let ring = Rect::new(r.x + 16.0, s.snap(row.y - 97.0), 128.0, 128.0);
-        let (at, u) = (ring.center(), 1.28);
-        s.arc(kit, at, 44.0 * u, 6.0 * u, 1.0, ORANGE.alpha(0.16))?;
-        if v.part > 0.0 {
-            let c = phase_color(v.phase);
-            // drop-shadow(0 0 4px), cut off at the ring's own box as an svg is
-            let (n, box_) = ((128.0 * s.k).round() as i32, s.snap_rect(ring));
-            let glow = Surface::new(kit, n, n, s.k)?;
-            glow.begin();
-            glow.arc(kit, (64.0, 64.0), 44.0 * u, 6.0 * u, v.part, WHITE)?;
-            glow.end()?;
-            let mut a: Vec<f32> = glow.pixels().chunks_exact(4).map(|p| p[3] as f32).collect();
-            blur::blur::<1>(&mut a, n as usize, n as usize, 4.0 * u * s.k);
-            let a: Vec<u8> = a.iter().map(|v| (v + 0.5) as u8).collect();
-            s.stamp(&a, n as usize, n as usize, (box_.x * s.k, box_.y * s.k), ORANGE.alpha(0.55))?;
-            s.arc(kit, at, 44.0 * u, 6.0 * u, v.part, c)?;
-        }
-        middle(&fmt(v.left.ceil()), Font { size: 26.0, weight: 600, spacing: -0.52, tabular: true, mono: false }, at.0, row.y - 57.9, ORANGE)?;
-        let state = match (v.running, v.phase) {
-            (true, Some(Phase::Focus)) => format!("Focus {}", v.round + 1),
-            (true, Some(Phase::Break)) => "Break".into(),
-            (true, None) => "Running".into(),
-            _ if v.total == 0.0 => "Pick a time".into(),
-            _ if v.left < v.total => "Paused".into(),
-            _ => "Ready".into(),
-        };
-        middle(&state, font(11.0, 400), at.0, row.y - 22.5, DIM)?;
-
+        self.dial(kit, s, r.x + 16.0, row.y - 97.0, v)?;
         for (target, b) in p.presets.iter().filter(|(t, _)| !(v.form.open && *t == Target::Add)) {
-            let (h, press) = (t.hover[target.index()], t.press[target.index()]);
-            let small = matches!(target, Target::Preset(_) | Target::Focus);
-            let (x, y) = b.center();
-            let k = 1.0 - press * if small { 0.08 } else if *target == Target::Add { 0.0 } else { 0.06 };
-            let was = s.scale_about(x, y, k);
-            let box_ = s.snap_rect(*b);
-            let more = FILL_1.mix(white(0.14), h);
-            match *target {
-                Target::Preset(i) => {
-                    let on = v.total == PRESETS[i] as f32 * 60.0;
-                    s.fill(box_, 11.0, if on { ORANGE.alpha(0.22) } else { more })?;
-                    let (n, m) = (PRESETS[i].to_string(), Font { size: 11.0, weight: 500, ..PRESET });
-                    let w = kit.measure(&n, PRESET);
-                    let left = x - (w + 1.0 + kit.measure("m", m)) / 2.0;
-                    s.text(kit, &n, PRESET, left, b.y + 7.8, 0.0, 1000.0, false, if on { ORANGE } else { WHITE })?;
-                    s.text(kit, "m", m, left + w + 1.0, b.y + 11.0, 0.0, 1000.0, false, if on { ORANGE.alpha(0.7) } else { DIM })?;
-                }
-                Target::Focus => {
-                    let on = v.phase.is_some();
-                    let c = if on { Rgba(42.0, 8.0, 8.0, 1.0) } else { Rgba(255.0, 138.0, 138.0, 1.0) };
-                    s.fill(box_, 11.0, if on { RED } else { RED.alpha(0.16 + 0.10 * h) })?;
-                    s.icon(kit, FOCUS, Rect::new(b.x + 12.0, b.y + 9.5, 15.0, 15.0), S, c)?;
-                    s.text(kit, "Focus", PRESET, b.x + 32.0, b.y + 7.8, 0.0, 1000.0, false, c)?;
-                }
-                Target::Reset => {
-                    let c = if v.total > 0.0 { 1.0 } else { 0.38 };
-                    s.fill(box_, 17.0, more.alpha(c))?;
-                    s.icon(kit, RESET, Rect::new(b.x + 12.5, b.y + 7.5, 19.0, 19.0), S, white(c))?;
-                }
-                Target::Start => {
-                    s.fill(box_, 17.0, ORANGE.alpha(0.24 + 0.08 * h))?;
-                    let word = if v.running { "Pause" } else if v.left > 0.0 && v.left < v.total { "Resume" } else { "Start" };
-                    middle(word, font(15.0, 600), x, b.y + 7.0, ORANGE)?;
-                }
-                Target::Add => {
-                    s.fill(box_, 8.0, white(0.05 + 0.05 * h))?;
-                    s.ring(kit, box_, 8.0, box_.inset(1.0), 7.0, white(0.12))?;
-                    s.icon(kit, PLUS, Rect::new(b.x + 6.5, b.y + 4.5, 13.0, 13.0), S, SOFT.mix(WHITE, h))?;
-                }
-                _ => {
-                    s.fill(box_, 17.0, more)?;
-                    middle(if *target == Target::Plus { "+" } else { "−" }, font(19.0, 600), x, b.y + 4.2, WHITE)?;
-                }
-            }
-            if small {
-                s.ring(kit, box_, 11.0, box_.inset(0.5), 10.5, white(0.08))?;
-            }
-            // it holds the window's offset already: transform() would add it again
-            unsafe { s.rt.SetTransform(&was) }
+            self.timer_button(kit, s, *target, *b, v, t)?;
         }
 
         // the days counted down to
@@ -221,6 +147,92 @@ impl Scene {
             }
         }
         s.pop_box();
+        Ok(())
+    }
+    /// The ring with the time in it: 100 units drawn 128 px wide.
+    pub(super) fn dial(&self, kit: &Kit, s: &Surface, x: f32, y: f32, v: &timer::View) -> Result<()> {
+        let middle = |text: &str, f: Font, x: f32, y: f32, c: Rgba| s.text(kit, text, f, x - kit.measure(text, f) / 2.0, y, 0.0, 1000.0, false, c);
+        let ring = Rect::new(x, s.snap(y), 128.0, 128.0);
+        let (at, u) = (ring.center(), 1.28);
+        s.arc(kit, at, 44.0 * u, 6.0 * u, 1.0, ORANGE.alpha(0.16))?;
+        if v.part > 0.0 {
+            let c = phase_color(v.phase);
+            // drop-shadow(0 0 4px), cut off at the ring's own box as an svg is
+            let (n, box_) = ((128.0 * s.k).round() as i32, s.snap_rect(ring));
+            let glow = Surface::new(kit, n, n, s.k)?;
+            glow.begin();
+            glow.arc(kit, (64.0, 64.0), 44.0 * u, 6.0 * u, v.part, WHITE)?;
+            glow.end()?;
+            let mut a: Vec<f32> = glow.pixels().chunks_exact(4).map(|p| p[3] as f32).collect();
+            blur::blur::<1>(&mut a, n as usize, n as usize, 4.0 * u * s.k);
+            let a: Vec<u8> = a.iter().map(|v| (v + 0.5) as u8).collect();
+            s.stamp(&a, n as usize, n as usize, (box_.x * s.k, box_.y * s.k), ORANGE.alpha(0.55))?;
+            s.arc(kit, at, 44.0 * u, 6.0 * u, v.part, c)?;
+        }
+        middle(&fmt(v.left.ceil()), Font { size: 26.0, weight: 600, spacing: -0.52, tabular: true, mono: false }, at.0, y + 39.1, ORANGE)?;
+        let state = match (v.running, v.phase) {
+            (true, Some(Phase::Focus)) => format!("Focus {}", v.round + 1),
+            (true, Some(Phase::Break)) => "Break".into(),
+            (true, None) => "Running".into(),
+            _ if v.total == 0.0 => "Pick a time".into(),
+            _ if v.left < v.total => "Paused".into(),
+            _ => "Ready".into(),
+        };
+        middle(&state, font(11.0, 400), at.0, y + 74.5, DIM)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn timer_button(&self, kit: &Kit, s: &Surface, target: Target, b: Rect, v: &timer::View, t: &Touch) -> Result<()> {
+        let middle = |text: &str, f: Font, x: f32, y: f32, c: Rgba| s.text(kit, text, f, x - kit.measure(text, f) / 2.0, y, 0.0, 1000.0, false, c);
+        let (h, press) = (t.hover[target.index()], t.press[target.index()]);
+        let small = matches!(target, Target::Preset(_) | Target::Focus);
+        let (x, y) = b.center();
+        let k = 1.0 - press * if small { 0.08 } else if target == Target::Add { 0.0 } else { 0.06 };
+        let was = s.scale_about(x, y, k);
+        let box_ = s.snap_rect(b);
+        let more = FILL_1.mix(white(0.14), h);
+        match target {
+            Target::Preset(i) => {
+                let on = v.total == PRESETS[i] as f32 * 60.0;
+                s.fill(box_, 11.0, if on { ORANGE.alpha(0.22) } else { more })?;
+                let (n, m) = (PRESETS[i].to_string(), Font { size: 11.0, weight: 500, ..PRESET });
+                let w = kit.measure(&n, PRESET);
+                let left = x - (w + 1.0 + kit.measure("m", m)) / 2.0;
+                s.text(kit, &n, PRESET, left, b.y + 7.8, 0.0, 1000.0, false, if on { ORANGE } else { WHITE })?;
+                s.text(kit, "m", m, left + w + 1.0, b.y + 11.0, 0.0, 1000.0, false, if on { ORANGE.alpha(0.7) } else { DIM })?;
+            }
+            Target::Focus => {
+                let on = v.phase.is_some();
+                let c = if on { Rgba(42.0, 8.0, 8.0, 1.0) } else { Rgba(255.0, 138.0, 138.0, 1.0) };
+                s.fill(box_, 11.0, if on { RED } else { RED.alpha(0.16 + 0.10 * h) })?;
+                s.icon(kit, FOCUS, Rect::new(b.x + 12.0, b.y + 9.5, 15.0, 15.0), S, c)?;
+                s.text(kit, "Focus", PRESET, b.x + 32.0, b.y + 7.8, 0.0, 1000.0, false, c)?;
+            }
+            Target::Reset => {
+                let c = if v.total > 0.0 { 1.0 } else { 0.38 };
+                s.fill(box_, 17.0, more.alpha(c))?;
+                s.icon(kit, RESET, Rect::new(b.x + 12.5, b.y + 7.5, 19.0, 19.0), S, white(c))?;
+            }
+            Target::Start => {
+                s.fill(box_, 17.0, ORANGE.alpha(0.24 + 0.08 * h))?;
+                let word = if v.running { "Pause" } else if v.left > 0.0 && v.left < v.total { "Resume" } else { "Start" };
+                middle(word, font(15.0, 600), x, b.y + 7.0, ORANGE)?;
+            }
+            Target::Add => {
+                s.fill(box_, 8.0, white(0.05 + 0.05 * h))?;
+                s.ring(kit, box_, 8.0, box_.inset(1.0), 7.0, white(0.12))?;
+                s.icon(kit, PLUS, Rect::new(b.x + 6.5, b.y + 4.5, 13.0, 13.0), S, SOFT.mix(WHITE, h))?;
+            }
+            _ => {
+                s.fill(box_, 17.0, more)?;
+                middle(if target == Target::Plus { "+" } else { "−" }, font(19.0, 600), x, b.y + 4.2, WHITE)?;
+            }
+        }
+        if small {
+            s.ring(kit, box_, 11.0, box_.inset(0.5), 10.5, white(0.08))?;
+        }
+        // it holds the window's offset already: transform() would add it again
+        unsafe { s.rt.SetTransform(&was) }
         Ok(())
     }
 }

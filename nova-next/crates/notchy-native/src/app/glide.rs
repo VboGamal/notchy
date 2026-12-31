@@ -284,7 +284,7 @@ impl App {
             Mode::Peek => PEEK,
             Mode::Card | Mode::Toast => self.own_size(mode),
             _ if self.bar_on() => bar::size(&self.facts),
-            _ => OPEN,
+            _ => self.open_size(),
         };
         Big { mode, size, look: self.look_of(mode), clear: mode != Mode::Toast || self.facts.toast.clear() }
     }
