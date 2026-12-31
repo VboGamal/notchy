@@ -1307,7 +1307,8 @@ impl App {
                 if opened.is_some_and(|t| now - t > Duration::from_secs(2)) {
                     opened = None;
                     give_back();
-                }                let time = clock();
+                }
+                let time = clock();
                 let temp = temperature(&self.dir);
                 if time != self.facts.time || temp != self.facts.temp {
                     (self.facts.time, self.facts.temp, self.dirty) = (time, temp, true);
