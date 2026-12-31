@@ -155,6 +155,6 @@ impl App {
 
     /// The alert's or the card's.
     pub(super) fn own_size(&self, mode: Mode) -> (f32, f32, f32) {
-        if mode == Mode::Card { (card::WIDTH, self.card_h, CARD_R) } else if self.m.side && !matches!(self.facts.toast.note, Note::Phone | Note::Update) { SIDE_TOAST } else { self.facts.toast.room() }
+        if mode == Mode::Card { (card::WIDTH, self.card_h, CARD_R) } else if self.m.side && !matches!(self.facts.toast.note, Note::Phone | Note::Update | Note::Lineup) { SIDE_TOAST } else { self.facts.toast.room() }
     }
 }

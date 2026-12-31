@@ -69,8 +69,7 @@ pub fn tall_states() -> Vec<(&'static str, Facts)> {
     tab("clips-whole", 6, Facts { lists: lists::View { full: Some(lists::Full { at: 1, chars: text.len(), text, ..Default::default() }), ..clips }, ..none.clone() });
     tab("matches", MATCHES, none.clone());
     let mut full = play(&g).unwrap();
-    full.rows = (0..6).map(|i| (crate::matches::Match { stage: [crate::matches::Stage::Soon, crate::matches::Stage::Over][i % 2], ..full.big.clone() }, "Fri, 10:00 PM".into())).collect();
-    full.opens = vec![true; 7];
+    full.rows.extend((0..6).map(|i| crate::matches::Row { of: crate::matches::Match { id: format!("r{i}"), stage: [crate::matches::Stage::Soon, crate::matches::Stage::Over][i % 2], ..full.big.clone() }, day: "Friday".into(), hour: "10:00 PM".into(), opens: true, bell: i < 3, ours: true }).collect::<Vec<_>>());
     tab("matches-full", MATCHES, Facts { matches: Some(full), ..none.clone() });
     g.press(1);
     let mut table = play(&g).unwrap();
@@ -602,6 +601,12 @@ mod tests {
         tab("media", 0, song.clone());
         tab("media-hush", 0, Facts { hush: true, ..song.clone() });
         tab("matches", MATCHES, none.clone());
+        // several teams, and a match of the league's
+        let mut many = none.matches.clone().unwrap();
+        many.teams = [("83", "Barcelona"), ("1", "Al Ahly"), ("86", "Real Madrid")].map(|(id, name)| (id.into(), name.into())).to_vec();
+        many.rows[0].ours = false;
+        (many.rows[1].hour, many.rows[2].bell) = ("10:00 PM".into(), false);
+        tab("matches-teams", MATCHES, Facts { matches: Some(many), ..none.clone() });
         // over a bright picture and a dark one, and alone
         for (name, back) in [("game-bright", Rgba(250.0, 215.0, 160.0, 1.0)), ("game-dark", Rgba(24.0, 22.0, 34.0, 1.0))] {
             let (w, h) = ((crate::game::SIZE_OF.0 * 2.0) as i32, (crate::game::SIZE_OF.1 * 2.0) as i32);
@@ -663,6 +668,9 @@ mod tests {
         alert("phone", Toast { note: Note::Phone, label: "Send and receive".into(), value: "Waiting".into(), code: crate::qr::code("https://github.com/VboGamal/notchy"), ..Default::default() });
         alert("came", Toast { note: Note::Phone, label: "Photo from your phone".into(), value: "IMG_2041.jpg, 2.4 MB".into(), kind: lists::Kind::Photo, ..Default::default() });
         alert("to-phone", Toast { note: Note::Phone, label: "Send and receive".into(), value: "2 files ready".into(), code: crate::qr::code("https://github.com/VboGamal/notchy"), ..Default::default() });
+        alert("kickoff", Toast { note: Note::Kickoff, label: "Espanyol - Barcelona".into(), value: "in 10 min".into(), ..Default::default() });
+        let out = Toast { note: Note::Lineup, stays: true, label: "Line-ups are out".into(), value: "Espanyol - Barcelona, 10:00 PM".into(), ids: ["5".into(), "83".into()], ..Default::default() };
+        states.push(("lineup-out", Frame { toast: Layer::IN, shadow: 1.0, tint: 1.0, look: Look::Note, ..still(out.room()) }, Facts { toast: out, ..none.clone() }));
         // on its way in
         let coming = states.iter().find(|s| s.0 == "message-icon").unwrap().clone();
         for (name, at) in [("message-in-1", 0.12), ("message-in-2", 0.25), ("message-in-3", 0.4)] {
@@ -670,7 +678,7 @@ mod tests {
         }
         let mut g = Matches::default();
         g.made_up(NOW, 1);
-        let goal = g.made_up(NOW, 2);
+        let goal = g.made_up(NOW, 2).pop();
         let goal = Facts { matches: g.view(NOW, "Africa/Cairo").map(|v| crate::matches::View { goal, ..v }), ..none.clone() };
         let banner = Frame { shadow: 1.0, tint: 1.0, look: Look::Open, glow: 1.0, peek: Layer::IN, ..still(PEEK) };
         states.push(("goal-band", Frame { party: Some(1.0), ..banner.clone() }, goal.clone()));

@@ -30,6 +30,8 @@ mod grab;
 mod inbox;
 mod leveldb;
 mod lists;
+mod lineup;
+mod match_alerts;
 mod matches;
 mod mini;
 mod motion;

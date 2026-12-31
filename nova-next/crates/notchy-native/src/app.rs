@@ -26,6 +26,7 @@ use crate::{ai, call, closed::Face, fx, game, inbox, theme, banners, blur, setti
 
 mod reminders;
 mod goals;
+mod match_alerts;
 mod faces;
 mod notices;
 mod recording;
@@ -841,6 +842,8 @@ struct App {
     calendar: Option<std::sync::Arc<Calendar>>,
     meetings: Meetings,
     matches: Matches,
+    /// goals not shown yet: two at once come one after the other
+    goals: std::collections::VecDeque<(matches::Match, matches::Goal)>,
     zone: String,
     /// keeps prayer-cache.json, which the desktop's widgets read
     times_file: Option<std::sync::Arc<nova_services::prayer::Prayer>>,
@@ -1245,6 +1248,7 @@ pub fn run(trial: Trial) -> Result<()> {
         prayer::H24.store(features.bool("clock24"), std::sync::atomic::Ordering::Relaxed);
         let facts = Facts { face: Face::parse(features.get()["closedLook"].as_str().unwrap_or("")), played: Played::parse(features.get()["closedSong"].as_str().unwrap_or("")), time: clock(), temp: temperature(&dir), alerts: features.bool("prayerAlerts"), hush: features.bool("notifyMuted"), inbox: listed(&features).then(Default::default), ..Default::default() };
         let mut known = Matches::default();
+        known.alerts = crate::match_alerts::Alerts::load(&Store::new(dir.clone()));
         known.follow(matches::Follow::load(&Store::new(dir.clone())));
         // a new version is looked for a minute after start
         let first_look = Duration::from_secs(if trial.hidden { 2 } else { 60 });
@@ -1255,7 +1259,7 @@ pub fn run(trial: Trial) -> Result<()> {
             song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, screened: false, aside: false, inside: None, pace: Pace::default(), lit_last: Vec::new(), lit_only: false, look: now, closing: false, far: true, line: false, steady: Steady::default(), hop: None, near: Anim::new(1.0), shift: ((0.0, 0.0), 1.0, 1.0), browser: None, full: true, covered: true, recording: false, take: None, phone: None, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
-            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, note_h: 0.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), news: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
+            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, goals: Default::default(), zone: nova_prayer::icu::default_zone(), times_file: None, act: None, note_h: 0.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), news: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             three, slip: None, wings: None, glide: None, alert: None, glides: false, no_glide: None, glass_wait: None, home: None, bar: bar::Bar::new(), turned: (0, None), mouse: None,
             glass_asked: false, glass_at: None, next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, pull: Default::default(), under: None, fx: Moving { t: 3.0, age: 0.0, rate: 0.0, beat: fx::Beat::default(), at: now }, over_fx: None, fx_first: None, lifting: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), layout: HKL::default(), failed: 0,
@@ -1621,6 +1625,8 @@ impl App {
         self.look_for_update(now);
         self.tell_count(now);
         self.meet(now, ms);
+        self.next_goal(now);
+        self.tell_matches(now, ms);
         // apps that sent their first notification since: their pop-ups off too
         if (ms / 60e3) as u64 != (first / 60e3) as u64 && self.features.bool("appNotify") {
             self.pop_ups(true);
@@ -1706,8 +1712,8 @@ impl App {
             Event::Numbers(n) => self.number(Instant::now(), n),
             Event::Sound(t) => self.told(Instant::now(), t),
             Event::Matches(n) => {
-                let g = self.matches.news(n, now_ms());
-                self.show_goal(Instant::now(), g);
+                let l = self.matches.news(n, now_ms());
+                self.show_goals(Instant::now(), l);
             }
             Event::Record(n) => self.recorded(Instant::now(), n),
             Event::Phone(n) => self.phoned(Instant::now(), n),

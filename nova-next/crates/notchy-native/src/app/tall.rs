@@ -76,7 +76,7 @@ impl App {
                     self.matches.scroll(t, down);
                     self.show_matches();
                 } else {
-                    v.at = step(v.at, 1, v.rows.len().saturating_sub(tall::GAMES));
+                    v.at = step(v.at, 1, v.shown(true).len().saturating_sub(tall::GAMES));
                 }
             }
             tab => {

@@ -1,4 +1,4 @@
-// My version: Settings › Matches. The team and the leagues the island follows. Pictures come from the
+// My version: Settings › Matches. The teams and the leagues the island follows. Pictures come from the
 // app, asked for the first time this page is on screen.
 (() => {
   const api = window.prefs;
@@ -11,7 +11,10 @@
     $('#mt-on').checked = v.on;
     document.querySelectorAll('.mt-more').forEach((e) => { e.hidden = !v.on; });
     if (!v.on) find.hidden = box.hidden = true;
-    $('#mt-name').textContent = v.team[1];
+    $('#mt-sound').checked = v.sound;
+    document.querySelectorAll('#mt-before button').forEach((b) => b.setAttribute('aria-checked', String(+b.value === v.before)));
+    $('#mt-add').disabled = v.teams.length >= v.most;
+    teams();
     const chips = $('#mt-leagues');
     if (!chips.children.length) {
       chips.append(...v.all.map(([slug, name, id]) => {
@@ -36,11 +39,34 @@
     // a team changed meanwhile has another number by now
     imgs.forEach((i) => { if (got[i.dataset.id]) i.src = got[i.dataset.id]; });
   }
-  function team() {
-    const pic = $('#mt-pic');
-    pic.removeAttribute('src');
-    pic.dataset.id = now.team[0];
-    pictures(false, [pic]);
+  // a row for each team: what is told of its matches, and its cross. The rows that stay keep their picture
+  const SAYS = [['start', 'Before'], ['lineup', 'Line-up'], ['goals', 'Goals']];
+  let seen = false;
+  function teams() {
+    const list = $('#mt-teams');
+    const had = new Map([...list.children].map((r) => [r.dataset.id, r]));
+    list.replaceChildren(...now.teams.map((t) => {
+      const r = had.get(t.id) || row(t);
+      r.querySelectorAll('.mt-say').forEach((b) => b.setAttribute('aria-pressed', String(t[b.value])));
+      return r;
+    }));
+    if (seen) crests();
+  }
+  function crests() {
+    const l = [...document.querySelectorAll('#mt-teams img:not([src])')];
+    if (l.length) pictures(false, l);
+  }
+  function row(t) {
+    const r = document.createElement('div');
+    r.className = 'row';
+    r.dataset.id = t.id;
+    r.innerHTML = `<img width="28" height="28" alt=""><b data-no-i18n></b><div class="mt-says">${SAYS.map(([k, said]) => `<button class="mt-say" value="${k}">${said}</button>`).join('')}</div><button class="mt-drop" data-no-i18n>✕</button>`;
+    r.querySelector('img').dataset.id = t.id;
+    r.querySelector('b').textContent = t.name;
+    r.querySelector('.mt-drop').setAttribute('aria-label', `Remove ${t.name}`);
+    r.querySelector('.mt-drop').addEventListener('click', () => set({ teams: now.teams.filter((x) => x.id !== t.id) }));
+    r.querySelectorAll('.mt-say').forEach((b) => b.addEventListener('click', () => set({ teams: now.teams.map((x) => (x.id === t.id ? { ...x, [b.value]: !x[b.value] } : x)) })));
+    return r;
   }
 
   async function search() {
@@ -62,8 +88,7 @@
       b.addEventListener('click', async () => {
         find.hidden = box.hidden = true;
         q.value = '';
-        await set({ team: [t[0], t[1]] });
-        team();
+        await set({ teams: [...now.teams, { id: t[0], name: t[1] }] });
       });
       return b;
     }));
@@ -111,7 +136,9 @@
   }
 
   $('#mt-on').addEventListener('change', (e) => set({ on: e.target.checked }));
-  $('#mt-change').addEventListener('click', () => {
+  $('#mt-sound').addEventListener('change', (e) => set({ sound: e.target.checked }));
+  $('#mt-before').addEventListener('click', (e) => { if (e.target.value) set({ before: +e.target.value }); });
+  $('#mt-add').addEventListener('click', () => {
     find.hidden = !find.hidden;
     box.hidden = true;
     if (!find.hidden) q.focus();
@@ -124,7 +151,8 @@
     new IntersectionObserver((l, o) => {
       if (!l.some((e) => e.isIntersecting)) return;
       o.disconnect();
-      team();
+      seen = true;
+      crests();
       names();
       pictures(true, [...document.querySelectorAll('#mt-leagues img')]);
     }).observe(page);

@@ -155,13 +155,13 @@ impl Scene {
 
     /// One line of words from `x`, cut at `room`.
     #[allow(clippy::too_many_arguments)]
-    fn say(&self, kit: &Kit, s: &Surface, t: &str, f: Font, x: f32, y: f32, room: f32, c: Rgba) -> Result<()> {
+    pub(super) fn say(&self, kit: &Kit, s: &Surface, t: &str, f: Font, x: f32, y: f32, room: f32, c: Rgba) -> Result<()> {
         let w = kit.measure(t, f);
         if rtl(t) && w <= room { self.to_right(kit, s, t, f, x + w, y, 0.0, c) } else { s.text(kit, t, f, x, y, 0.0, room, false, c) }
     }
     /// The same in the middle of `room`.
     #[allow(clippy::too_many_arguments)]
-    fn say_mid(&self, kit: &Kit, s: &Surface, t: &str, f: Font, x: f32, y: f32, room: f32, c: Rgba) -> Result<()> {
+    pub(super) fn say_mid(&self, kit: &Kit, s: &Surface, t: &str, f: Font, x: f32, y: f32, room: f32, c: Rgba) -> Result<()> {
         self.say(kit, s, t, f, x + (room - kit.measure(t, f)).max(0.0) / 2.0, y, room, c)
     }
 }

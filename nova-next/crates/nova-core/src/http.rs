@@ -128,6 +128,8 @@ pub fn request_progress(method: &str, url: &str, headers: &str, body: Option<&[u
         if req.0.is_null() {
             return Err("fetch failed".into());
         }
+        // packed on the way, where the server can: a league's day is 53 KB, and 5 like this
+        let _ = WinHttpSetOption(Some(req.0), WINHTTP_OPTION_DECOMPRESSION, Some(&(WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE).to_ne_bytes()));
         let h: Vec<u16> = headers.encode_utf16().collect();
         let sent = WinHttpSendRequest(req.0, if h.is_empty() { None } else { Some(&h) }, body.map(|b| b.as_ptr() as *const _), body.map_or(0, |b| b.len() as u32), body.map_or(0, |b| b.len() as u32), 0);
         let timeout = |e: windows::core::Error| if e.code().0 as u32 & 0xffff == ERROR_WINHTTP_TIMEOUT { "timeout".to_string() } else { "fetch failed".to_string() };

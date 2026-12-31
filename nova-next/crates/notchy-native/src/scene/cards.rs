@@ -5,7 +5,7 @@ use super::*;
 impl Scene {
     /// The next song's banner.
     pub(super) fn peek(&mut self, kit: &Kit, s: &Surface, r: Rect, fr: &Frame, f: &Facts) -> Result<()> {
-        if let Some((m, g)) = f.matches.as_ref().and_then(|m| Some((&m.big, m.goal.as_ref()?))) {
+        if let Some((m, g)) = f.matches.as_ref().and_then(|m| m.goal.as_ref()) {
             let (x, total) = (r.x + 79.0, Font { size: 25.0, weight: 700, ..TIME });
             let side = &m.sides[g.side];
             // the score: home, the line between, away

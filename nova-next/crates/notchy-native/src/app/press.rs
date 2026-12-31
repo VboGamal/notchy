@@ -72,6 +72,8 @@ impl App {
                 }
                 (self.facts.copied, self.copied_until, self.dirty) = (true, Some(now + Duration::from_millis(1600)), true);
             }
+            Target::Row(_) | Target::RowEnd(_) if self.facts.tab == MATCHES => self.press_match(t),
+            Target::Game(_) | Target::Table(_) | Target::Chip(_) => self.press_match(t),
             Target::Row(i) if self.facts.tab == ALERTS => {
                 if let Some(id) = self.facts.inbox.as_ref().and_then(|v| v.items.get(i)).map(|i| i.id) {
                     self.act(now, Act::App(id));
@@ -134,18 +136,7 @@ impl App {
                     self.show_lists();
                 }
             }
-            Target::Game(i) => {
-                if let Some(v) = self.facts.matches.as_ref().filter(|_| i < 3) {
-                    self.matches.open(v, if i == 0 { 0 } else { v.at + i });
-                } else {
-                    self.matches.turn(i == 3);
-                }
-                self.show_matches();
-            }
-            Target::Table(i) => {
-                self.matches.press(i);
-                self.show_matches();
-            }
+
             Target::Settings => self.open_settings(),
             Target::PopOut => self.pop_out(now),
             _ => {}

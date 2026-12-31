@@ -7,6 +7,8 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 mod icons;
 mod tab_matches;
+mod schedule;
+mod pitch;
 mod tab_prayer;
 mod tab_timer;
 mod tab_sound;
@@ -19,7 +21,8 @@ mod toasts;
 mod cards;
 mod skin;
 use icons::*;
-pub use tab_matches::*;
+use tab_matches::*;
+pub use schedule::*;
 pub use tab_timer::*;
 pub use tab_sound::*;
 use shut::*;
@@ -275,6 +278,9 @@ pub enum Note {
     /// a meeting soon, and one that starts
     Meet,
     MeetNow,
+    /// a followed match soon, and who plays in it is known
+    Kickoff,
+    Lineup,
     /// a copied address, colour, sum, long text, picture
     Link,
     Color,
@@ -320,6 +326,8 @@ pub struct Toast {
     pub full: bool,
     /// the address for the phone's camera
     pub code: Option<qr::Code>,
+    /// the two teams of a line-up
+    pub ids: [String; 2],
     /// what came from the phone
     pub kind: Kind,
 }
@@ -346,7 +354,7 @@ impl Toast {
         match self.note {
             Note::App => (self.size.0, self.size.1, 28.0),
             Note::Phone if self.code.is_some() => CODE_CARD,
-            Note::Phone | Note::Update => CAME,
+            Note::Phone | Note::Update | Note::Lineup => CAME,
             _ => TOAST,
         }
     }
@@ -358,9 +366,9 @@ impl Toast {
     pub fn lost(&self) -> bool {
         self.note == Note::NetOff && self.value.is_empty()
     }
-    /// A notification is made of the open island's glass; the other alerts are black.
+    /// A notification and a line-up are made of the open island's glass; the other alerts are black.
     pub fn clear(&self) -> bool {
-        self.note == Note::App
+        matches!(self.note, Note::App | Note::Lineup)
     }
     fn arabic(&self) -> bool {
         rtl(if self.body.is_empty() { &self.title } else { &self.body })
@@ -433,7 +441,7 @@ impl Default for Touch {
         Self { hover: [0.0; TARGETS], press: [0.0; TARGETS] }
     }
 }
-pub const TARGETS: usize = 95;
+pub const TARGETS: usize = 107;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
     Tab(usize), // 0 Media .. 6 Clipboard, 7 Matches
@@ -476,7 +484,7 @@ pub enum Target {
     Clear,
     /// "Send and receive", with the phone
     Phone,
-    /// 0 the big match, 1 and 2 the rows in sight; in an opened one 3 back, 4 its lineups
+    /// 0 the upright panel's big match, 1 its bell; in an opened one 3 back, 4 its lineups
     Game(usize),
     Back,
     FullPin,
@@ -491,6 +499,8 @@ pub enum Target {
     FormAdd,
     /// the Matches tab's buttons, as matches.rs numbers them
     Table(usize),
+    /// whose matches the list shows, as matches::View counts them
+    Chip(usize),
 }
 impl Target {
     pub fn index(self) -> usize {
@@ -541,6 +551,7 @@ impl Target {
             Target::Boost => 85,
             Target::Keep => 92,
             Target::Hush => 94,
+            Target::Chip(i) => 95 + i.min(11),
         }
     }
 }
@@ -955,6 +966,9 @@ impl Places {
             }
             if v.game.is_some() {
                 return None;
+            }
+            if v.table.is_none() {
+                return list_parts(kit, self.art.x, v).into_iter().find(|(_, b)| b.has(x, y)).map(|(t, _)| t);
             }
             let hit = table_parts(kit, self.art.x, v).into_iter().find(|(_, b)| b.has(x, y)).map(|(t, _)| t);
             // one league has nothing to choose from
@@ -1508,6 +1522,7 @@ impl Scene {
             }
             1 if side => self.side_compact(kit, s, r, fr, f),
             2 if matches!(f.toast.note, Note::Phone | Note::Update) => self.from_phone(kit, s, r, &f.toast),
+            2 if f.toast.note == Note::Lineup => self.lineup_out(kit, s, r, &f.toast),
             2 if side => self.side_toast(kit, s, r, f),
             0 => {
                 closed::dot(s, r.x + r.w - closed::DOT_IN, r.y + r.h / 2.0, f.dot)?;
@@ -1615,7 +1630,7 @@ impl Scene {
     #[allow(clippy::too_many_arguments)]
     fn tab(&mut self, kit: &Kit, s: &Surface, r: Rect, p: &Places, fr: &Frame, f: &Facts, t: &Touch) -> Result<()> {
         if f.tab == MATCHES {
-            return f.matches.as_ref().map_or(Ok(()), |v| if let Some(g) = &v.game { self.game(kit, s, r, v, g, t) } else if let Some(t_) = &v.table { self.standings(kit, s, r, v, t_, t) } else { self.matches(kit, s, r, v, t) });
+            return f.matches.as_ref().map_or(Ok(()), |v| if let Some(g) = &v.game { self.game(kit, s, r, v, g, t) } else if let Some(t_) = &v.table { self.standings(kit, s, r, v, t_, t) } else { self.schedule(kit, s, r, v, t) });
         }
         if f.tab == 1 {
             return self.prayer(kit, s, r, p, f);

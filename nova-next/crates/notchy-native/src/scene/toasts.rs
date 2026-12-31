@@ -24,6 +24,7 @@ pub(super) fn note_look(f: &Facts) -> (&'static [&'static str], Rgba, Rgba) {
         Note::NetOff => (NET_OFF, ALARM, Rgba(255.0, 138.0, 128.0, 1.0)),
         Note::Link => (LINK, SKY, WHITE),
         Note::Meet | Note::MeetNow => (CALENDAR, SKY, WHITE),
+        Note::Kickoff | Note::Lineup => (BALL, MINT, WHITE),
         Note::Math => (CALC, AMBER, WHITE),
         Note::Words => (WORDS, SOFT, WHITE),
         Note::Phone => (kind_icon(f.toast.kind), MINT, WHITE),
@@ -193,9 +194,9 @@ impl Scene {
             s.text(kit, &t.value, PILL, b.x + 12.0, y, 0.0, 1000.0, false, c)?;
             return s.text(kit, &t.label, Font { weight: 500, ..face }, r.x + 38.0, y, 0.0, b.x - 12.0 - r.x - 38.0, false, WHITE);
         }
-        if t.note == Note::Meet {
+        if matches!(t.note, Note::Meet | Note::Kickoff) {
             let w = kit.measure(&t.value, face);
-            self.to_right(kit, s, &t.value, face, r.x + r.w - 14.0, y, 0.0, SKY)?;
+            self.to_right(kit, s, &t.value, face, r.x + r.w - 14.0, y, 0.0, tint)?;
             return s.text(kit, &t.label, Font { weight: 500, ..face }, r.x + 38.0, y, 0.0, r.w - 14.0 - w - 12.0 - 38.0, false, WHITE);
         }
         if t.note == Note::Keys {

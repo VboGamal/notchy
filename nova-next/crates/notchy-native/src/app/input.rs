@@ -185,9 +185,9 @@ impl App {
                 self.matches.scroll(&t, (m.wParam.0 >> 16) as i16 <= 0);
                 self.show_matches();
             }
-            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == MATCHES && self.over_tab().1 >= 168.0 && self.facts.matches.as_ref().is_some_and(|v| v.rows.len() > MATCH_ROWS) => {
+            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == MATCHES && self.over_tab().1 >= 54.0 && self.facts.matches.as_ref().is_some_and(|v| last_row(v) > 0) => {
                 let v = self.facts.matches.as_mut().unwrap();
-                v.at = if (m.wParam.0 >> 16) as i16 > 0 { v.at.saturating_sub(1) } else { (v.at + 1).min(v.rows.len() - MATCH_ROWS) };
+                v.at = if (m.wParam.0 >> 16) as i16 > 0 { v.at.saturating_sub(1) } else { (v.at + 1).min(last_row(v)) };
                 self.dirty = true;
             }
             WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && matches!(self.facts.tab, 5 | 6) && rows_over(self.facts.tab == 6, &self.facts.lists, self.over_tab().0, self.over_tab().1) > 0 => {
@@ -309,8 +309,15 @@ impl App {
                 22 => self.call_to_prayer(now, "العشاء", "6:24 PM".into()),
                 // a made-up match, Barcelona with lParam goals
                 23 => {
-                    let g = self.matches.made_up(now_ms(), m.lParam.0 as u32);
-                    self.show_goal(now, g);
+                    let l = self.matches.made_up(now_ms(), m.lParam.0 as u32);
+                    self.show_goals(now, l);
+                }
+                // that match starts in ten minutes (0), or its line-ups are out
+                34 => {
+                    if let Some(v) = &self.facts.matches {
+                        let what = if m.lParam.0 == 0 { crate::match_alerts::Say::Start(10) } else { crate::match_alerts::Say::Lineup };
+                        self.tell_match(now, now_ms(), v.big.clone(), what);
+                    }
                 }
                 24 => self.select(now, MATCHES),
                 29 => self.select(now, ALERTS),

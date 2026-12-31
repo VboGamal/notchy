@@ -5,7 +5,7 @@
 use nova_core::http::{encode_component, get_json};
 use serde_json::{json, Value};
 
-use crate::{matches::{day, ms, Detail, Line, Match, Moment, Place, Player, Side, Stage, What}, paint::Rgba, scene::css_color};
+use crate::{lineup, matches::{day, ms, Detail, Line, Match, Moment, Place, Player, Side, Stage, What}, paint::Rgba, scene::css_color};
 
 /// The league, as matches.rs names it.
 pub const LEAGUE: &str = "x552";
@@ -88,6 +88,8 @@ fn one(g: &Value) -> Option<Match> {
         clock: if status.to_lowercase().replace([' ', '-'], "").contains("halftime") { "HT".into() } else { s(&g["gameTimeDisplay"]) },
         sides: [side(&g["homeCompetitor"])?, side(&g["awayCompetitor"])?],
         goal: None,
+        // 1 who is missing, 2 a guess (a day early), 3 the real ones
+        lineup: g["lineupsStatus"] == 3,
     })
 }
 fn read(v: &Value) -> Vec<Match> {
@@ -169,12 +171,19 @@ fn detail(g: &Value) -> Detail {
     let mut d = Detail::default();
     for (i, t) in [&g["homeCompetitor"], &g["awayCompetitor"]].into_iter().enumerate() {
         let carded = |p: &Value, kind: i64| events().any(|e| e["playerId"] == *p && e["eventType"]["id"] == kind);
+        // a guess is not told: it comes a day before the real one
+        if t["lineups"]["status"] == "NotConfirmed" {
+            continue;
+        }
         let eleven = list(&t["lineups"]["members"]).iter().filter(|p| p["status"] == 1);
-        d.teams[i] = (s(&t["lineups"]["formation"]), eleven.map(|p| {
-            let p = &p["id"];
+        let shape = s(&t["lineups"]["formation"]);
+        let eleven = eleven.map(|p| {
+            let at = |k: &str| p["yardFormation"][k].as_f64().unwrap_or(0.0) as f32;
+            let (p, at) = (&p["id"], (at("line"), at("fieldSide")));
             let number = player(g, p).and_then(|m| m["jerseyNumber"].as_i64()).filter(|n| *n > 0).map_or(String::new(), |n| n.to_string());
-            Player { number, name: who(p, false), yellow: carded(p, 2), red: carded(p, 3) }
-        }).collect());
+            (Player { number, name: who(p, false), yellow: carded(p, 2), red: carded(p, 3), row: 0 }, at)
+        }).collect();
+        d.teams[i] = (shape.clone(), lineup::placed(&shape, eleven));
     }
     d.moments = events().filter_map(|e| {
         let what = match e["eventType"]["id"].as_i64()? {
@@ -269,12 +278,19 @@ mod tests {
     #[test]
     fn reads_what_happened() {
         let d = detail(&game(3, 1.0, 1.0));
-        assert_eq!(d.teams, [("4-3-3".into(), vec![Player { number: "7".into(), name: "F. Man".into(), yellow: true, red: false }]), (String::new(), vec![])]);
+        assert_eq!(d.teams, [("4-3-3".into(), vec![Player { number: "7".into(), name: "F. Man".into(), yellow: true, red: false, row: 0 }]), (String::new(), vec![])]);
         let l: Vec<_> = d.moments.iter().map(|m| (m.what, m.side, m.at.as_str(), m.who.as_str(), m.with.as_str())).collect();
         assert_eq!(l, [(What::Goal, 0, "45'+2'", "F. Man (P)", ""), (What::Yellow, 0, "", "F. Man", ""), (What::Change, 0, "60'", "Second Man", "F. Man"), (What::Goal, 1, "45'", "Second Man (OG)", "")]);
         assert_eq!(last(&game(3, 1.0, 1.0), 2), Some(("x50877".into(), "Second Man".into(), "45'".into())));
         assert_eq!(last(&game(3, 2.0, 1.0), 3), None, "the feed hasn't got it yet");
         assert_eq!(detail(&Value::Null), Detail::default());
+        // the guess of the day before
+        let mut g = game(2, -1.0, -1.0);
+        g["homeCompetitor"]["lineups"]["status"] = json!("NotConfirmed");
+        g["lineupsStatus"] = json!(2);
+        assert!(detail(&g).teams[0].1.is_empty() && !one(&g).unwrap().lineup);
+        g["lineupsStatus"] = json!(3);
+        assert!(one(&g).unwrap().lineup);
     }
 
     #[test]
