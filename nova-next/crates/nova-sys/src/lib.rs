@@ -115,10 +115,11 @@ fn handle(st: &mut State, cmd: &str, emit: &dyn Fn(String)) {
                     media::wait(s.TryTogglePlayPauseAsync(), 3000);
                 }
                 ["next"] => {
-                    media::wait(s.TrySkipNextAsync(), 3000);
+                    // not waited for: nothing else is told meanwhile
+                    let _ = s.TrySkipNextAsync();
                 }
                 ["prev"] => {
-                    media::wait(s.TrySkipPreviousAsync(), 3000);
+                    let _ = s.TrySkipPreviousAsync();
                 }
                 _ => {}
             }

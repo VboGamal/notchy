@@ -32,6 +32,7 @@ mod recording;
 mod timing;
 mod volume;
 mod notes;
+mod between;
 mod boosting;
 mod numbers;
 mod player;
@@ -776,6 +777,7 @@ struct App {
     song: Song,
     song_at: Instant,
     play_lock: Option<(bool, Instant)>,
+    between: between::Between,
     facts: Facts,
     vol_until: Instant,
     /// the volume was heard once
@@ -1252,7 +1254,7 @@ pub fn run(trial: Trial) -> Result<()> {
             hwnd, trial, times: Vec::new(), sent: Vec::new(), place, kit, s, scene: Scene::new(), m: Moves::new(), tx, system, glass, sound, sound_at: now, vol_due: None, app_due: None, vol_sent: now, slide: None,
             seen, seen_now: (false, true, false), bright_due: None, bright_sent: now, bright_until: now, hot_at: None,
             lists: Lists::load(Store::new(dir.clone()), Store::new(theirs())), copies: None, blinked: now, half: 0, month: None, noting: false, keys_from: 0,
-            song: Song::default(), song_at: now, play_lock: None, facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
+            song: Song::default(), song_at: now, play_lock: None, between: Default::default(), facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, screened: false, aside: false, inside: None, pace: Pace::default(), lit_last: Vec::new(), lit_only: false, look: now, closing: false, far: true, line: false, steady: Steady::default(), hop: None, near: Anim::new(1.0), shift: ((0.0, 0.0), 1.0, 1.0), browser: None, full: true, covered: true, recording: false, take: None, phone: None, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, note_h: 0.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), news: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
@@ -1753,6 +1755,7 @@ impl App {
             }
         }
         m.front &= !self.trial.hidden;
+        m = self.between.song(now, &self.song, self.song_at, m);
         let changed = m.key() != self.song.key();
         let first = !self.song.has;
         (self.song, self.song_at) = (m, now);
