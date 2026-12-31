@@ -149,8 +149,8 @@ pub fn start_every(emit: impl Fn(String) + Send + 'static, tick_ms: u64) -> Send
             let bright = brightness::get();
             let mut st = State { mgr, vlc: vlc::Vlc::new(), vlc_shown: false, players: players::Players::new(), player_shown: false, bright };
             let bright_ok = bright >= 0;
-            let mut omni = omni::Omni::new();
-            let tabs = tabs::Tabs::spawn();
+            // made when first wanted: UI Automation is a DLL, two threads, and work for the browser too
+            let (mut omni, mut tabs) = (None, None);
             let mut private = win::Private::new();
             let (mut last_key, mut prev_thumb): (Option<String>, String) = (None, String::new());
             let (mut thumb_ok, mut thumb_tries, mut tick) = (false, 0, 0u64);
@@ -276,15 +276,18 @@ pub fn start_every(emit: impl Fn(String) + Send + 'static, tick_ms: u64) -> Send
                 o = o.str("fgProc", &fg_proc).str("fgTitle", &fg_title);
                 // the address bar only while the island may sit in it (1.8.7)
                 let omni_json = if omni::WANTED.load(std::sync::atomic::Ordering::Relaxed) {
-                    omni.json(win::foreground(), &fg_proc, fs)
+                    omni.get_or_insert_with(omni::Omni::new).json(win::foreground(), &fg_proc, fs)
                 } else {
-                    omni.forget();
+                    omni = None;
                     "null".into()
                 };
                 o = o.raw("omni", &omni_json);
                 o = o.raw("browser", &win::browser_json(&fg_proc, fs));
                 // the browser's tabs (new in 1.8, for "Stay in place"), read on their own thread
-                let tabs_json = tabs.lock().unwrap().clone();
+                if tabs.is_none() && tabs::WANTED.load(std::sync::atomic::Ordering::Relaxed) {
+                    tabs = Some(tabs::Tabs::spawn());
+                }
+                let tabs_json = tabs.as_ref().map_or("null".into(), |t| t.lock().unwrap().clone());
                 o = o.raw("tabs", &tabs_json);
                 emit(o.done());
             }

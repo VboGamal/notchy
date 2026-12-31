@@ -10,14 +10,25 @@ use windows::{
     },
 };
 
+// The connection, kept: making it takes more than the question, which is asked every 2 s.
+thread_local!(static KEPT: std::cell::RefCell<Option<IWbemServices>> = const { std::cell::RefCell::new(None) });
 fn services() -> windows::core::Result<IWbemServices> {
+    if let Some(s) = KEPT.with_borrow(|k| k.clone()) {
+        return Ok(s);
+    }
     unsafe {
         let loc: IWbemLocator = CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER)?;
         let svc = loc.ConnectServer(&BSTR::from("root\\WMI"), &BSTR::new(), &BSTR::new(), &BSTR::new(), 0, &BSTR::new(), None)?;
         // RPC_C_AUTHN_WINNT / RPC_C_AUTHZ_NONE
         CoSetProxyBlanket(&svc, 10, 0, PCWSTR::null(), RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, None, EOAC_NONE)?;
+        KEPT.set(Some(svc.clone()));
         Ok(svc)
     }
+}
+/// Once more with a new connection when the kept one is dead (Windows' WMI service started again).
+/// WMI's own errors (0x8004....) are an answer, "no such screen": a desktop gives one every time.
+fn twice<T>(ask: impl Fn() -> windows::core::Result<T>) -> windows::core::Result<T> {
+    ask().or_else(|e| if e.code().0 as u32 >> 16 != 0x8004 && KEPT.take().is_some() { ask() } else { Err(e) })
 }
 
 fn first(svc: &IWbemServices, query: &str) -> windows::core::Result<Option<IWbemClassObject>> {
@@ -25,7 +36,7 @@ fn first(svc: &IWbemServices, query: &str) -> windows::core::Result<Option<IWbem
         let en = svc.ExecQuery(&BSTR::from("WQL"), &BSTR::from(query), WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, None)?;
         let mut objs = [None];
         let mut n = 0u32;
-        let _ = en.Next(WBEM_INFINITE, &mut objs, &mut n);
+        en.Next(WBEM_INFINITE, &mut objs, &mut n).ok()?;
         Ok(if n > 0 { objs[0].take() } else { None })
     }
 }
@@ -38,7 +49,7 @@ pub fn get() -> i64 {
         unsafe { o.Get(windows::core::w!("CurrentBrightness"), 0, &mut v, None, None)? };
         Ok(unsafe { VariantToInt32(&v) }.map(i64::from).unwrap_or(-1))
     };
-    read().unwrap_or(-1)
+    twice(read).unwrap_or(-1)
 }
 
 pub fn set(v: i64) {
@@ -63,5 +74,5 @@ pub fn set(v: i64) {
         }
         Ok(())
     };
-    let _ = write();
+    let _ = twice(write);
 }

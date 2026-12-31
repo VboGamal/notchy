@@ -29,13 +29,6 @@ impl Omni {
         Omni { uia, hwnd: HWND::default(), edit: None, next_search: None }
     }
 
-    /// (1.8.7) Nothing needs the address bar (the island isn't set to sit in it): what was found
-    /// is let go, and the next ticks ask nothing of UI Automation.
-    pub fn forget(&mut self) {
-        self.hwnd = HWND::default();
-        self.edit = None;
-        self.next_search = None;
-    }
 
     /// JSON for the status line, or "null" when no browser address bar is in front.
     pub fn json(&mut self, fg: HWND, proc: &str, fullscreen: bool) -> String {

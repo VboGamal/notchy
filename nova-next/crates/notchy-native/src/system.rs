@@ -64,6 +64,32 @@ fn parse_gpu(out: &str) -> Option<(f32, f32)> {
     Some((load.trim().parse::<f32>().ok()? / 100.0, temp.trim().parse().ok()?))
 }
 
+/// The graphics card is off to save power, as a laptop's is most of the time. Asking for its heat would
+/// turn it on for seconds, and one that is off is not hot.
+fn asleep() -> bool {
+    use windows::{core::{w, PCWSTR}, Win32::{Devices::{DeviceAndDriverInstallation::*, Properties::DEVPKEY_Device_PowerData}, System::Power::CM_POWER_DATA}};
+    const DISPLAY: PCWSTR = w!("{4d36e968-e325-11ce-bfc1-08002be10318}");
+    const FLAGS: u32 = CM_GETIDLIST_FILTER_CLASS | CM_GETIDLIST_FILTER_PRESENT;
+    unsafe {
+        let mut n = 0;
+        if CM_Get_Device_ID_List_SizeW(&mut n, DISPLAY, FLAGS) != CR_SUCCESS {
+            return false;
+        }
+        let mut l = vec![0u16; n as usize];
+        if CM_Get_Device_ID_ListW(DISPLAY, &mut l, FLAGS) != CR_SUCCESS {
+            return false;
+        }
+        let states: Vec<i32> = l.split(|c| *c == 0).filter(|id| String::from_utf16_lossy(id).starts_with(r"PCI\VEN_10DE")).filter_map(|id| {
+            let id: Vec<u16> = id.iter().copied().chain([0]).collect();
+            let (mut dev, mut ty, mut p, mut size) = (0, Default::default(), CM_POWER_DATA::default(), std::mem::size_of::<CM_POWER_DATA>() as u32);
+            let ok = CM_Locate_DevNodeW(&mut dev, PCWSTR(id.as_ptr()), CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS && CM_Get_DevNode_PropertyW(dev, &DEVPKEY_Device_PowerData, &mut ty, Some(&mut p as *mut _ as *mut u8), &mut size, 0) == CR_SUCCESS;
+            ok.then_some(p.PD_MostRecentPowerState.0)
+        }).collect();
+        // 4: PowerDeviceD3
+        !states.is_empty() && states.iter().all(|s| *s == 4)
+    }
+}
+
 struct Counted {
     at: Instant,
     net: (u64, u64),
@@ -104,11 +130,12 @@ pub fn work(seen: Receiver<(bool, bool, bool)>, dots: &std::sync::atomic::Atomic
     let has_gpu = smi.exists();
     let (mut open, mut full, mut side) = (false, true, false);
     let mut used = Default::default();
+    let changes = privacy::Changes::new();
     let mut was: Option<Counted> = None;
     let (mut pinged, mut gpu_at): (Option<Instant>, Option<Instant>) = (None, None);
     let due = |at: Option<Instant>, every: u64| at.is_none_or(|t| t.elapsed() >= Duration::from_secs(every));
     loop {
-        if dots.load(std::sync::atomic::Ordering::Relaxed) {
+        if dots.load(std::sync::atomic::Ordering::Relaxed) && changes.any() {
             let now = [privacy::query("microphone"), privacy::query("webcam")];
             if now != used {
                 used = now.clone();
@@ -124,7 +151,7 @@ pub fn work(seen: Receiver<(bool, bool, bool)>, dots: &std::sync::atomic::Atomic
             was = Some(now);
         }
         // closed, only for the alert that it is hot: once a minute is enough
-        if has_gpu && !full && due(gpu_at, if open { 10 } else { 60 }) {
+        if has_gpu && !full && due(gpu_at, if open { 10 } else { 60 }) && (open || gpu_at.is_none() || !asleep()) {
             gpu_at = Some(Instant::now());
             let out = Command::new(&smi).args(["--query-gpu=temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits"]).creation_flags(0x0800_0000).output();
             if let Some((load, temp)) = out.ok().and_then(|o| parse_gpu(&String::from_utf8_lossy(&o.stdout))) {
