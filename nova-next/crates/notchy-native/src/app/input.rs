@@ -185,9 +185,10 @@ impl App {
                 self.matches.scroll(&t, (m.wParam.0 >> 16) as i16 <= 0);
                 self.show_matches();
             }
-            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == MATCHES && self.over_tab().1 >= 54.0 && self.facts.matches.as_ref().is_some_and(|v| last_row(v) > 0) => {
+            WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && self.facts.tab == MATCHES && self.over_tab().1 >= 54.0 && last_seen(&self.facts) > 0 => {
+                let last = last_seen(&self.facts);
                 let v = self.facts.matches.as_mut().unwrap();
-                v.at = if (m.wParam.0 >> 16) as i16 > 0 { v.at.saturating_sub(1) } else { (v.at + 1).min(last_row(v)) };
+                v.at = if (m.wParam.0 >> 16) as i16 > 0 { v.at.saturating_sub(1) } else { (v.at + 1).min(last) };
                 self.dirty = true;
             }
             WM_MOUSEWHEEL if self.active && self.mode == Mode::Open && matches!(self.facts.tab, 5 | 6) && rows_over(self.facts.tab == 6, &self.facts.lists, self.over_tab().0, self.over_tab().1) > 0 => {

@@ -24,7 +24,7 @@ impl App {
     }
     /// The open island's size at its own scale.
     pub(super) fn open_size(&self) -> (f32, f32, f32) {
-        if self.bar_on() { crate::scene::bar::size(&self.facts) } else if self.tall_on() { tall::SIZE } else { OPEN }
+        if self.bar_on() { crate::scene::bar::size(&self.facts) } else if self.tall_on() { tall::SIZE } else { open_size(&self.facts) }
     }
     pub(super) fn tall_step(&mut self) {
         let v = self.tall_on().then(|| View { right: self.place.pose == Pose::Right });

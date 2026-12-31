@@ -1,14 +1,17 @@
 // Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The Matches tab: the day's games, one of them and the table.
-use super::*;
+use super::{tall::first, *};
 
-
-/// The standings: the line of buttons over them, and a line of theirs.
-pub(super) const TABLE_HEAD: f32 = 36.0;
-pub(super) const TABLE_LINE: f32 = 30.0;
+/// The line of buttons over the standings.
+const TABLE_HEAD: f32 = 36.0;
+/// How many lines of theirs, or of a match's moments, an island `high` shows, and how high one is.
+fn lines_in(high: f32) -> (usize, f32) {
+    let n = ((high - 110.0) / 30.0) as usize;
+    (n, (high - 110.0) / n as f32)
+}
 /// The Matches tab's buttons: the standings', and over these the way back, the league's name and
 /// the leagues to choose from.
-pub(super) fn table_parts(kit: &Kit, x: f32, v: &matches::View) -> Vec<(Target, Rect)> {
+pub(super) fn table_parts(kit: &Kit, x: f32, v: &matches::View, high: f32) -> Vec<(Target, Rect)> {
     let wide = |t: &str| kit.measure(t, SWITCH) + 18.0;
     let Some(t) = &v.table else { return vec![] };
     let (mut l, mut at) = (vec![], x + 10.0);
@@ -21,7 +24,8 @@ pub(super) fn table_parts(kit: &Kit, x: f32, v: &matches::View) -> Vec<(Target, 
     }
     l.push((Target::Table(2), Rect::new(at, 61.0, kit.measure(t.name, LEAGUE) + if t.many { 30.0 } else { 14.0 }, 22.0)));
     let n = t.choose.as_ref().map_or(0, |c| c.len()).min(matches::LINES);
-    l.extend((0..n).map(|i| (Target::Table(3 + i), Rect::new(x + 6.0, 54.0 + TABLE_HEAD + i as f32 * TABLE_LINE, OPEN.0 - 44.0, TABLE_LINE))));
+    let line = lines_in(high).1;
+    l.extend((0..n).map(|i| (Target::Table(3 + i), Rect::new(x + 6.0, 54.0 + TABLE_HEAD + i as f32 * line, OPEN.0 - 44.0, line))));
     l
 }
 /// The opened match's two buttons.
@@ -52,9 +56,10 @@ impl Scene {
     }
 
     /// One match: what happened by the minute, home on the left, or the two elevens.
-    pub(super) fn game(&self, kit: &Kit, s: &Surface, r: Rect, v: &matches::View, g: &matches::Game, t: &Touch) -> Result<()> {
-        let (x, w) = (r.x + 16.0, r.w - 32.0);
-        let b = s.snap_rect(Rect::new(x, 54.0, w, 190.0));
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn game(&self, kit: &Kit, s: &Surface, r: Rect, v: &matches::View, g: &matches::Game, t: &Touch, high: f32) -> Result<()> {
+        let (x, w, (n, tall)) = (r.x + 16.0, r.w - 32.0, lines_in(high));
+        let b = s.snap_rect(Rect::new(x, 54.0, w, high - 70.0));
         match_card(kit, s, b, 16.0)?;
         for (at, b, said) in game_parts(kit, x, v) {
             self.switch(kit, s, b, said, t.hover[at.index()])?;
@@ -70,21 +75,21 @@ impl Scene {
         self.crest(s, &m.sides[1].id, mid + half + 10.0, b.y + 9.5, false)?;
         s.text(kit, clock, small, mid + half + 38.0, b.y + 19.0 - kit.line(small) / 2.0, 0.0, 100.0, false, if m.stage == matches::Stage::Live { MINT } else { quiet() })?;
         let f = font(12.5, 600);
-        let line = |i: usize, f: Font| top + i as f32 * TABLE_LINE + (TABLE_LINE - kit.line(f)) / 2.0;
-        let Some(d) = &g.detail else { return self.middle(kit, s, b, "Loading", f, line(2, f), quiet()) };
+        let line = |i: usize, f: Font| top + i as f32 * tall + (tall - kit.line(f)) / 2.0;
+        let Some(d) = &g.detail else { return self.middle(kit, s, b, "Loading", f, line(n / 2, f), quiet()) };
         let card = |x: f32, y: f32, red: bool| s.fill(s.snap_rect(Rect::new(x, y - 5.5, 8.0, 11.0)), 2.0, if red { ALARM } else { YELLOW });
         if g.lineups {
             if d.teams.iter().all(|t| t.1.is_empty()) {
-                return self.middle(kit, s, b, "No lineups yet", f, line(2, f), quiet());
+                return self.middle(kit, s, b, "No lineups yet", f, line(n / 2, f), quiet());
             }
             return self.pitch(kit, s, Rect::new(b.x + 5.0, top - 1.0, b.w - 10.0, b.h - TABLE_HEAD - 4.0), m, d);
         }
         if d.moments.is_empty() {
-            return self.middle(kit, s, b, "Nothing yet", f, line(2, f), quiet());
+            return self.middle(kit, s, b, "Nothing yet", f, line(n / 2, f), quiet());
         }
         let faint = font(11.5, 400);
-        for (i, e) in d.moments.iter().skip(g.at).take(matches::LINES).enumerate() {
-            let (y, home) = (top + (i as f32 + 0.5) * TABLE_LINE, e.side == 0);
+        for (i, e) in d.moments.iter().skip(first(g.at, d.moments.len(), matches::LINES, n)).take(n).enumerate() {
+            let (y, home) = (top + (i as f32 + 0.5) * tall, e.side == 0);
             let minute = Font { tabular: true, ..font(12.0, 600) };
             self.middle(kit, s, b, &e.at, minute, line(i, minute), MINT)?;
             // away from the minute: the sign, the name, the other name
@@ -102,16 +107,17 @@ impl Scene {
                 s.text(kit, &e.with, faint, z, line(i, faint), 0.0, with + 0.5, false, quiet())?;
             }
         }
-        let over = d.moments.len().saturating_sub(matches::LINES) as f32 * TABLE_LINE;
-        scrollbar(s, Rect::new(b.x, top + 6.0, b.w - 4.0, b.h - TABLE_HEAD - 16.0), over, g.at as f32 * TABLE_LINE)
+        let from = first(g.at, d.moments.len(), matches::LINES, n);
+        scrollbar(s, Rect::new(b.x, top + 6.0, b.w - 4.0, b.h - TABLE_HEAD - 16.0), d.moments.len().saturating_sub(n) as f32 * tall, from as f32 * tall)
     }
 
     /// A league's standings, or the leagues to choose from.
-    pub(super) fn standings(&self, kit: &Kit, s: &Surface, r: Rect, v: &matches::View, table: &matches::Table, t: &Touch) -> Result<()> {
-        let (x, w) = (r.x + 16.0, r.w - 32.0);
-        let b = s.snap_rect(Rect::new(x, 54.0, w, 190.0));
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn standings(&self, kit: &Kit, s: &Surface, r: Rect, v: &matches::View, table: &matches::Table, t: &Touch, high: f32) -> Result<()> {
+        let (x, w, (n, tall)) = (r.x + 16.0, r.w - 32.0, lines_in(high));
+        let b = s.snap_rect(Rect::new(x, 54.0, w, high - 70.0));
         match_card(kit, s, b, 16.0)?;
-        let parts = table_parts(kit, x, v);
+        let parts = table_parts(kit, x, v, high);
         let part = |i: usize| parts.iter().find(|p| p.0 == Target::Table(i)).map(|p| p.1);
         let hover = |i: usize| t.hover[Target::Table(i).index()];
         if let (Some(a), Some(z)) = (part(0), part(1)) {
@@ -129,10 +135,11 @@ impl Scene {
             }
         }
         let (f, top) = (font(12.5, 500), b.y + TABLE_HEAD);
-        let line = |i: usize| top + i as f32 * TABLE_LINE;
-        let text = |i: usize, f: Font| line(i) + (TABLE_LINE - kit.line(f)) / 2.0;
-        let over = table.len().saturating_sub(matches::LINES) as f32 * TABLE_LINE;
-        let bar = |s: &Surface| scrollbar(s, Rect::new(b.x, top + 6.0, b.w - 4.0, b.h - TABLE_HEAD - 16.0), over, table.at as f32 * TABLE_LINE);
+        let line = |i: usize| top + i as f32 * tall;
+        let text = |i: usize, f: Font| line(i) + (tall - kit.line(f)) / 2.0;
+        // (the leagues to choose from are always as many as their buttons)
+        let (n, from) = if table.choose.is_some() { (matches::LINES, table.at) } else { (n, first(table.at, table.len(), matches::LINES, n)) };
+        let bar = |s: &Surface| scrollbar(s, Rect::new(b.x, top + 6.0, b.w - 4.0, b.h - TABLE_HEAD - 16.0), table.len().saturating_sub(n) as f32 * tall, from as f32 * tall);
         if let Some(l) = &table.choose {
             for (i, name) in l.iter().skip(table.at).take(matches::LINES).enumerate() {
                 let row = part(3 + i).unwrap_or_default();
@@ -149,8 +156,8 @@ impl Scene {
             self.middle(kit, s, column(i), name, small, b.y + (TABLE_HEAD - kit.line(small)) / 2.0, quiet())?;
         }
         let lines = match &table.lines {
-            Some(l) if !l.is_empty() => &l[table.at..(table.at + matches::LINES).min(l.len())],
-            none => return self.middle(kit, s, b, if none.is_some() { "No standings yet" } else { "Loading" }, f, line(2), quiet()),
+            Some(l) if !l.is_empty() => &l[from..(from + n).min(l.len())],
+            none => return self.middle(kit, s, b, if none.is_some() { "No standings yet" } else { "Loading" }, f, line(n / 2), quiet()),
         };
         s.push_clip(kit, b, 16.0)?;
         for (i, l) in lines.iter().enumerate() {
@@ -165,11 +172,11 @@ impl Scene {
             };
             let own = table.teams.contains(&p.id);
             if own {
-                s.fill(s.snap_rect(Rect::new(b.x, y, b.w, TABLE_LINE)), 0.0, Rgba(MINT.0, MINT.1, MINT.2, 0.12))?;
+                s.fill(s.snap_rect(Rect::new(b.x, y, b.w, tall)), 0.0, Rgba(MINT.0, MINT.1, MINT.2, 0.12))?;
             }
             let bold = Font { tabular: true, ..font(12.5, 700) };
             s.text(kit, &p.rank.to_string(), Font { weight: 600, ..bold }, b.x + 12.0, text(i, bold), 0.0, 22.0, false, if own { MINT } else { quiet() })?;
-            self.crest(s, &p.id, b.x + 34.0, y + (TABLE_LINE - CREST) / 2.0, false)?;
+            self.crest(s, &p.id, b.x + 34.0, y + (tall - CREST) / 2.0, false)?;
             s.text(kit, &p.name, f, b.x + 61.0, text(i, f), 0.0, column(0).x - b.x - 66.0, false, WHITE)?;
             for (n, v) in p.of.iter().enumerate() {
                 let (font, c) = if n == 5 { (bold, if own { MINT } else { WHITE }) } else { (Font { tabular: true, ..f }, SOFT) };

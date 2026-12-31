@@ -23,7 +23,7 @@ impl App {
         }
         let mut v = self.matches.view(now_ms(), &self.zone);
         if let (Some(v), Some(was)) = (&mut v, &self.facts.matches) {
-            let last = if self.facts.tall.is_some() { v.shown(true).len().saturating_sub(tall::GAMES) } else { last_row(v) };
+            let last = if self.facts.tall.is_some() { v.shown(true).len().saturating_sub(tall::GAMES) } else if roomy(&self.facts) { last_match(v) } else { last_row(v) };
             v.at = if seen { was.at.min(last) } else { 0 };
             v.goal = was.goal.clone();
         }

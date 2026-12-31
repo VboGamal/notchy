@@ -144,8 +144,9 @@ pub fn pictures(leagues: bool, ids: &[String]) -> Vec<(String, Vec<u8>)> {
     if crate::startup::store() {
         return Vec::new();
     }
-    let from = if leagues { "leaguelogos/soccer/500-dark" } else { "teamlogos/soccer/500" };
-    let at = |id: &String| egypt::picture(leagues, id).unwrap_or_else(|| format!("https://a.espncdn.com/combiner/i?img=/i/{from}/{id}.png&w=96&h=96"));
+    // the ones made for a dark ground
+    let from = if leagues { "leaguelogos/soccer/500-dark" } else { "teamlogos/soccer/500-dark" };
+    let at = |id: &String| egypt::picture(leagues, id).unwrap_or_else(|| format!("https://a.espncdn.com/combiner/i?img=/i/{from}/{id}.png&w=128&h=128"));
     let one = |id: &String| request("GET", &at(id), "", None, 10000).ok().filter(|r| r.ok()).map(|r| (id.clone(), r.body));
     let ids: Vec<_> = ids.iter().filter(|i| known(i)).collect();
     // six at a time
@@ -509,6 +510,8 @@ pub struct Row {
     /// "Now", "Today", "Saturday", and its hour
     pub day: String,
     pub hour: String,
+    /// "in 19 h", until it starts
+    pub left: String,
     /// it can be opened
     pub opens: bool,
     /// something will be told of it
@@ -612,6 +615,16 @@ fn when(m: &Match, now: f64, zone: &str) -> (String, String, i64) {
         _ => format!("{} {}", a.day, MONTHS[a.month as usize - 1]),
     };
     (name, if m.tbd { String::new() } else { hour(a.hour, a.minute) }, day(&a) - day(&b))
+}
+/// How long it is until a match, `days` after today.
+fn left(m: &Match, now: f64, days: i64) -> String {
+    let min = ((m.start - now) / MINUTE).ceil() as i64;
+    match min {
+        _ if m.stage != Stage::Soon || m.tbd || min <= 0 => String::new(),
+        ..60 => format!("in {min} min"),
+        ..2880 if days < 2 => format!("in {} h", (min + 30) / 60),
+        _ => format!("in {days} days"),
+    }
 }
 /// What both feeds have of one match, by an Egyptian club: Egypt's is enough.
 fn once(l: Vec<&Match>) -> Vec<&Match> {
@@ -975,7 +988,7 @@ impl Matches {
         let day_of_big = when(&big, now, zone);
         let mut rows: Vec<((bool, i64, bool, f64), Row)> = self.all().into_iter().filter(|m| m.id == big.id || near(m, now) || m.start > now || day(m.start) == day(now)).map(|m| {
             let ((name, hour, days), live) = (when(m, now, zone), m.stage == Stage::Live);
-            let row = Row { of: m.clone(), day: if live { "Now".into() } else { name }, hour, opens: m.told(now), bell: self.alerts.wants(&self.follow, m).any(), ours: self.alerts.follows(&self.follow, m) };
+            let row = Row { of: m.clone(), day: if live { "Now".into() } else { name }, hour, left: left(m, now, days), opens: m.told(now), bell: self.alerts.wants(&self.follow, m).any(), ours: self.alerts.follows(&self.follow, m) };
             ((!live, days, m.stage == Stage::Over, m.start), row)
         }).collect();
         rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -1022,6 +1035,13 @@ impl Matches {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_how_long_it_is_until_a_match() {
+        let at = |min: f64, days| left(&Match { start: 1e12 + min * MINUTE, ..Default::default() }, 1e12, days);
+        assert_eq!([at(-5.0, 0), at(0.5, 0), at(59.0, 0), at(60.0, 0), at(19.0 * 60.0, 1), at(47.0 * 60.0, 1), at(47.0 * 60.0, 2), at(200.0 * 60.0, 8)], ["", "in 1 min", "in 59 min", "in 1 h", "in 19 h", "in 47 h", "in 2 days", "in 8 days"]);
+        assert_eq!(left(&Match { start: 2e12, stage: Stage::Live, ..Default::default() }, 1e12, 3), "");
+    }
 
     fn board(state: &str, home: &str, away: &str) -> Value {
         let team = |id: &str, which: &str, score: &str| json!({ "homeAway": which, "score": score, "team": { "id": id, "displayName": id, "abbreviation": id } });

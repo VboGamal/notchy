@@ -34,7 +34,7 @@ pub fn twin(id: &str) -> Option<(&'static str, &'static str)> {
 /// Where a club's or a league's picture is.
 pub fn picture(league: bool, id: &str) -> Option<String> {
     let of = if league { "Competitions" } else { "Competitors" };
-    Some(format!("https://imagecache.365scores.com/image/upload/f_png,q_auto,c_pad,w_96,h_96/{of}/{}", number(id)?))
+    Some(format!("https://imagecache.365scores.com/image/upload/f_png,q_auto,c_pad,w_128,h_128/{of}/{}", number(id)?))
 }
 
 fn ask(what: &str, with: &str) -> Option<Value> {

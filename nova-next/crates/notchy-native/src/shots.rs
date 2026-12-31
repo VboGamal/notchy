@@ -69,7 +69,7 @@ pub fn tall_states() -> Vec<(&'static str, Facts)> {
     tab("clips-whole", 6, Facts { lists: lists::View { full: Some(lists::Full { at: 1, chars: text.len(), text, ..Default::default() }), ..clips }, ..none.clone() });
     tab("matches", MATCHES, none.clone());
     let mut full = play(&g).unwrap();
-    full.rows.extend((0..6).map(|i| crate::matches::Row { of: crate::matches::Match { id: format!("r{i}"), stage: [crate::matches::Stage::Soon, crate::matches::Stage::Over][i % 2], ..full.big.clone() }, day: "Friday".into(), hour: "10:00 PM".into(), opens: true, bell: i < 3, ours: true }).collect::<Vec<_>>());
+    full.rows.extend((0..6).map(|i| crate::matches::Row { of: crate::matches::Match { id: format!("r{i}"), stage: [crate::matches::Stage::Soon, crate::matches::Stage::Over][i % 2], ..full.big.clone() }, day: "Friday".into(), hour: "10:00 PM".into(), opens: true, bell: i < 3, ours: true, ..Default::default() }).collect::<Vec<_>>());
     tab("matches-full", MATCHES, Facts { matches: Some(full), ..none.clone() });
     g.press(1);
     let mut table = play(&g).unwrap();
@@ -606,6 +606,13 @@ mod tests {
         many.teams = [("83", "Barcelona"), ("1", "Al Ahly"), ("86", "Real Madrid")].map(|(id, name)| (id.into(), name.into())).to_vec();
         many.rows[0].ours = false;
         (many.rows[1].hour, many.rows[2].bell) = ("10:00 PM".into(), false);
+        // no match is on, and one is alone
+        let mut next = many.clone();
+        next.rows.remove(0);
+        tab("matches-next", MATCHES, Facts { matches: Some(next.clone()), ..none.clone() });
+        next.rows.truncate(1);
+        next.teams.truncate(1);
+        tab("matches-one", MATCHES, Facts { matches: Some(next), ..none.clone() });
         tab("matches-teams", MATCHES, Facts { matches: Some(many), ..none.clone() });
         // over a bright picture and a dark one, and alone
         for (name, back) in [("game-bright", Rgba(250.0, 215.0, 160.0, 1.0)), ("game-dark", Rgba(24.0, 22.0, 34.0, 1.0))] {
@@ -684,7 +691,7 @@ mod tests {
         states.push(("goal-band", Frame { party: Some(1.0), ..banner.clone() }, goal.clone()));
         states.push(("goal", banner, goal));
         // the tabs beside the two pieces too, where their names are not in the card
-        let beside: Vec<_> = states.iter().filter(|s| s.1.open.opacity > 0.0).map(|(n, a, f)| (&*format!("three-{n}").leak(), a.clone(), Facts { wide: true, ..f.clone() })).collect();
+        let beside: Vec<_> = states.iter().filter(|s| s.1.open.opacity > 0.0).map(|(n, a, f)| (&*format!("three-{n}").leak(), a.clone(), Facts { wide: true, ..f.clone() })).map(|(n, a, f)| (n, Frame { h: open_size(&f).1, ..a }, f)).collect();
         states.extend(beside);
         for (name, frame, facts) in states {
             let mut scene = Scene::new();

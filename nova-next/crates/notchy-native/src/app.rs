@@ -121,6 +121,10 @@ fn set_sizes(f: &Features) -> bool {
 fn window_grows(sizes: (f32, f32), docked: bool) -> f32 {
     if docked { sizes.1 / sizes.0 } else { rest(sizes) }.max(1.0)
 }
+/// How high the window is for the highest tab of the three pieces, with the mouse on it.
+fn highest(sizes: (f32, f32)) -> f32 {
+    crate::scene::HIGH * grown(rest(sizes)) + 32.0
+}
 /// The open island's scale beside the closed one's.
 fn rest((closed, open): (f32, f32)) -> f32 {
     open_rest() * open / closed
@@ -433,6 +437,8 @@ struct Moves {
     low: bool,
     /// the bar it opens as there
     bar: Option<(f32, f32, f32)>,
+    /// how high it opens as the wide island: more for some tabs
+    high: f32,
     /// it opens as three pieces; the one card moves as it always did
     three: bool,
     /// the open island's scale at rest
@@ -481,7 +487,7 @@ struct Moves {
 impl Moves {
     fn new() -> Moves {
         let z = Anim::new(0.0);
-        Moves { side: false, low: false, bar: None, three: false, zoom: 1.0, grow: z, fold: z, touched: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, pull: z, ring: z, level: z, loads: [z; 4], news: z, dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
+        Moves { side: false, low: false, bar: None, high: OPEN.1, three: false, zoom: 1.0, grow: z, fold: z, touched: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, pull: z, ring: z, level: z, loads: [z; 4], news: z, dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
     }
     /// Where everything goes for this mode (style.css's transitions). `own`: the alert's or the card's size.
     fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, own: (f32, f32, f32), (alert, clear): (bool, bool), (marks, dots): (u8, bool)) {
@@ -489,7 +495,7 @@ impl Moves {
         let touched = self.touched && mode <= Mode::Compact && !line;
         let size = match mode {
             // (the page keeps another size here, wider and lower: this one is what its tabs were made for)
-            Mode::Open => self.bar.unwrap_or((OPEN.0 * self.zoom, OPEN.1 * self.zoom, OPEN.2 * self.zoom)),
+            Mode::Open => self.bar.unwrap_or((OPEN.0 * self.zoom, self.high * self.zoom, OPEN.2 * self.zoom)),
             Mode::Card | Mode::Toast => own,
             Mode::Peek => PEEK,
             _ if line && self.side => EDGE,
@@ -663,8 +669,8 @@ impl Place {
                 Pose::Low => down.clamp(0.0, (work.1 - 40.0).max(0.0)),
                 _ => down.clamp(work.0 + HALF.1, (work.1 - HALF.1).max(work.0 + HALF.1)),
             };
-            // (on a side it opens higher than wide)
-            let least = if pose.side() && !theme::classic() { tall::window(docked).1 } else { 0.0 };
+            // (on a side it opens higher than wide, and some tabs of the wide one are higher)
+            let least = if pose.side() && !theme::classic() { tall::window(docked).1 } else if !docked && !theme::classic() { highest(sizes) } else { 0.0 };
             Place { left: mi.rcMonitor.left, top: mi.rcMonitor.top, width, k, mid: if pose == Pose::Top && mid.abs() < 40.0 { 0.0 } else { mid.clamp(-room, room) }, down, pose, work, win: (WIN_W * window_grows(sizes, docked), (WIN_H * window_grows(sizes, docked)).max(least)) }
         }
     }
@@ -1912,6 +1918,7 @@ mod tests {
                     for by in [window_grows((c, o), false), window_grows((c, o), true)] {
                         assert!(OPEN.0 * zoom + 64.0 <= WIN_W * by && OPEN.1 * zoom + 32.0 <= WIN_H * by, "{c} {o}");
                     }
+
                     // and the bar over a browser, with a tool above it
                     let (z, by) = (o / c, window_grows((c, o), true));
                     assert!(OPEN.0 * z + 64.0 <= WIN_W * by && (crate::scene::bar::LIFT + crate::scene::bar::H) * z + 6.0 <= WIN_H * by, "{c} {o}");
@@ -1919,6 +1926,8 @@ mod tests {
             }
         }
         assert_eq!(window_grows((100.0, 100.0), false), 1.0);
+        // the highest tab makes no bigger window for those who changed nothing
+        assert!(highest((100.0, 100.0)) <= WIN_H);
     }
     #[test]
     fn a_swipe_is_one_song() {

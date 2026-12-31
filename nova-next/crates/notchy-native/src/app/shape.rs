@@ -73,6 +73,7 @@ impl App {
         (self.m.low, self.m.three, self.m.zoom) = (self.home.is_some() && self.place.pose == Pose::Low, self.three, self.open_zoom());
         let (size, z) = (self.open_size(), self.open_zoom());
         self.m.bar = self.small().then_some((size.0 * z, size.1 * z, size.2 * z));
+        self.m.high = size.1;
         let next = if !held && toast && (self.facts.toast.stays || self.card.is_some() || (kept && !self.hover)) {
             Mode::Toast
         } else if !held && self.card.is_some() {
