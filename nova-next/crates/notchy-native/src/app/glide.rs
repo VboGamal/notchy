@@ -7,6 +7,8 @@ use crate::scene::{self, bar, Part};
 use windows::Win32::Graphics::{DirectComposition::*, Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK}, Dxgi::IDXGIDevice};
 
 const CLASS: windows::core::PCWSTR = w!("NotchyGlide");
+/// The window it is seen in, for the thread that takes the glass: left out of the picture like the island's own.
+pub static HOST: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 /// Long after every move is over.
 const AFTER: Duration = Duration::from_secs(10);
 const STEP: f32 = 1.0 / 120.0;
@@ -71,6 +73,7 @@ pub struct Glide {
 type Made = (Place, (i32, i32), f32, Option<(f32, i32)>, bool);
 impl Drop for Glide {
     fn drop(&mut self) {
+        HOST.store(0, Relaxed);
         let _ = unsafe { DestroyWindow(self.host) };
     }
 }
@@ -135,6 +138,7 @@ impl Glide {
             // a trial's is beside the screen, where its picture can still be taken
             let x = if hidden { at.0 - 9000 } else { at.0 };
             let host = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, CLASS, w!(""), WS_POPUP, x, at.1, size.0, size.1, None, None, Some(inst), None)?;
+            HOST.store(host.0 as isize, Relaxed);
             grab::join(host);
             let target = dev.CreateTargetForHwnd(host, true)?;
             let plate = |filled: bool| -> Result<Plate> {

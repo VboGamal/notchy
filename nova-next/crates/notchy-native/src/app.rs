@@ -1137,7 +1137,7 @@ pub fn run(trial: Trial) -> Result<()> {
                     _ => continue,
                 }
                 let Some((s, _)) = &open else { continue };
-                let own: Vec<HWND> = [window].into_iter().chain(s.wings.iter().map(|w| w.0)).map(|h| HWND(h as *mut _)).collect();
+                let own: Vec<HWND> = [window, glide::HOST.load(Relaxed)].into_iter().chain(s.wings.iter().map(|w| w.0)).map(|h| HWND(h as *mut _)).collect();
                 let areas: Vec<_> = [(s.r, s.size)].into_iter().chain(s.wings.iter().map(|w| (w.1, w.2))).collect();
                 let new = grab::behind(&own, &areas, s.origin, s.k);
                 let made = new.filter(|all| {
