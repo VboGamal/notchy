@@ -121,26 +121,22 @@ fn cubic(v: &[f32], i: usize) -> [f32; 4] {
     [v[i], a, (3.0 * d - 2.0 * a - b) / STEP, (a + b - 2.0 * d) / (STEP * STEP)]
 }
 
-/// Gives a property its value, or its way there.
-macro_rules! set {
-    ($dev:expr, $v:expr, $to:expr, $moving:ident, $still:ident) => {
-        match way($dev, $v)? {
-            Some(a) => $to.$moving(&a)?,
-            None => $to.$still($v[$v.len() - 1])?,
-        }
-    };
-}
-fn way(dev: &IDCompositionDevice, v: &[f32]) -> Result<Option<IDCompositionAnimation>> {
+/// A property's way to its value. One that stays is a way too: a plain number equal to the last plain one is
+/// passed over, and the property keeps what the animation between them left (the whole island, 16% opaque).
+fn way(dev: &IDCompositionDevice, v: &[f32]) -> Result<IDCompositionAnimation> {
     let end = v[v.len() - 1];
-    let Some(last) = v.iter().rposition(|x| (x - end).abs() > 1e-4) else { return Ok(None) };
+    let steps = v.iter().rposition(|x| (x - end).abs() > 1e-4).map_or(0, |last| last + 1);
     unsafe {
         let a = dev.CreateAnimation()?;
-        for i in 0..=last {
+        if steps == 0 {
+            a.AddCubic(0.0, end, 0.0, 0.0, 0.0)?;
+        }
+        for i in 0..steps {
             let [c, l, q, t] = cubic(v, i);
             a.AddCubic((i as f32 * STEP) as f64, c, l, q, t)?;
         }
-        a.End(((last + 1) as f32 * STEP) as f64, end)?;
-        Ok(Some(a))
+        a.End((steps.max(1) as f32 * STEP) as f64, end)?;
+        Ok(a)
     }
 }
 
@@ -203,26 +199,26 @@ impl Glide {
             for (n, p) in self.plates.iter().chain([&self.root]).enumerate() {
                 let i = if n == PLATES { ALL } else { n * EACH };
                 let [x, y, w, h, a] = std::array::from_fn(|j| of(i + j));
-                set!(&self.dev, &x, p.v, SetOffsetX, SetOffsetX2);
-                set!(&self.dev, &y, p.v, SetOffsetY, SetOffsetY2);
-                set!(&self.dev, &w, p.scale, SetScaleX, SetScaleX2);
-                set!(&self.dev, &h, p.scale, SetScaleY, SetScaleY2);
-                set!(&self.dev, &a, p.group, SetOpacity, SetOpacity2);
+                p.v.SetOffsetX(&way(&self.dev, &x)?)?;
+                p.v.SetOffsetY(&way(&self.dev, &y)?)?;
+                p.scale.SetScaleX(&way(&self.dev, &w)?)?;
+                p.scale.SetScaleY(&way(&self.dev, &h)?)?;
+                p.group.SetOpacity(&way(&self.dev, &a)?)?;
             }
             let [l, t, r, b, round] = std::array::from_fn(|j| of(CUT + j));
-            set!(&self.dev, &l, self.clip, SetLeft, SetLeft2);
-            set!(&self.dev, &t, self.clip, SetTop, SetTop2);
-            set!(&self.dev, &r, self.clip, SetRight, SetRight2);
-            set!(&self.dev, &b, self.clip, SetBottom, SetBottom2);
-            set!(&self.dev, &round, self.clip, SetBottomLeftRadiusX, SetBottomLeftRadiusX2);
-            set!(&self.dev, &round, self.clip, SetBottomLeftRadiusY, SetBottomLeftRadiusY2);
-            set!(&self.dev, &round, self.clip, SetBottomRightRadiusX, SetBottomRightRadiusX2);
-            set!(&self.dev, &round, self.clip, SetBottomRightRadiusY, SetBottomRightRadiusY2);
+            self.clip.SetLeft(&way(&self.dev, &l)?)?;
+            self.clip.SetTop(&way(&self.dev, &t)?)?;
+            self.clip.SetRight(&way(&self.dev, &r)?)?;
+            self.clip.SetBottom(&way(&self.dev, &b)?)?;
+            self.clip.SetBottomLeftRadiusX(&way(&self.dev, &round)?)?;
+            self.clip.SetBottomLeftRadiusY(&way(&self.dev, &round)?)?;
+            self.clip.SetBottomRightRadiusX(&way(&self.dev, &round)?)?;
+            self.clip.SetBottomRightRadiusY(&way(&self.dev, &round)?)?;
             let top = if pose == Pose::Top { vec![0.0] } else { round };
-            set!(&self.dev, &top, self.clip, SetTopLeftRadiusX, SetTopLeftRadiusX2);
-            set!(&self.dev, &top, self.clip, SetTopLeftRadiusY, SetTopLeftRadiusY2);
-            set!(&self.dev, &top, self.clip, SetTopRightRadiusX, SetTopRightRadiusX2);
-            set!(&self.dev, &top, self.clip, SetTopRightRadiusY, SetTopRightRadiusY2);
+            self.clip.SetTopLeftRadiusX(&way(&self.dev, &top)?)?;
+            self.clip.SetTopLeftRadiusY(&way(&self.dev, &top)?)?;
+            self.clip.SetTopRightRadiusX(&way(&self.dev, &top)?)?;
+            self.clip.SetTopRightRadiusY(&way(&self.dev, &top)?)?;
             self.dev.Commit()
         }
     }
