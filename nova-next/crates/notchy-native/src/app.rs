@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The live island: its window, the mouse, the song, the glass and the motion. The rules are the
 //! current app's (nova-app core.rs, glass.rs) and its page's (renderer.js, style.css).
 //! Nothing runs between events: still, the thread sleeps until the next look at the cursor.

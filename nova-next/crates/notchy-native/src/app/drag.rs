@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The island is dragged anywhere: let go, it goes to the nearest edge of that display and stays there.
 //! Where it belongs and where it waits over a browser are two places, each kept on its own.
 use super::*;

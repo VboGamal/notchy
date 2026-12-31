@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! Where the island is: home, out of a browser's way, on another display.
 use super::*;
 

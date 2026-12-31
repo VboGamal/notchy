@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! New versions, from the releases on GitHub. A release has Notchy.exe and update.txt: its version, and
 //! a signature of both by a key kept on the developer's own computer, so nothing else is ever run.
 use std::{

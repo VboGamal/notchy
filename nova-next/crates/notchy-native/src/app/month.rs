@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The calendar of the date field: Windows' own month, in the dark as the browser's.
 //! shortcut: its arrows and title keep the old Windows look, draw a month here if that is ever minded
 use windows::{

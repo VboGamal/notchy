@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The System tab's numbers and who uses the microphone or camera, read on a thread of its own with
 //! the current Notchy's own code (nova_sys, nova_services). The numbers are read only while the tab
 //! is seen, and the graphics card is not asked while the island is hidden over a full-screen app:

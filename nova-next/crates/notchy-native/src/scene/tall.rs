@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! What the island opens as on a side of the screen: a small upright panel, the tools in a column at the
 //! screen's edge and the chosen one beside them. Each tool has its own file here, with its places
 //! (from the tool's own left, and from the panel's top) and its drawing.

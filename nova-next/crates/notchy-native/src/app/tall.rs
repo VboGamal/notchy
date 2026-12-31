@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The upright panel the island opens as on a side of the screen: when, how big, and the mouse on it.
 use super::*;
 use crate::scene::tall::{self, View};

@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! Notchy without a browser inside: the same look, drawn by the app itself.
 //!   --shots <ref/out> <out>   draws each reference state and says how far it is from the page's
 //!   --settings <window> <dir> the Settings window of the island whose window that is

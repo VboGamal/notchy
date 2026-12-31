@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The Egyptian league and its clubs, which matches.rs's feed doesn't have: from 365Scores' own page feed,
 //! as free, as keyless and as little promised as the other. Its numbers get an "x" in front, so that
 //! they and the other feed's can't be taken for each other.

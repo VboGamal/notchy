@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! Live matches: the chosen team's in every competition, and the day's in the chosen leagues.
 //! The Egyptian league and its clubs come from another feed (egypt.rs); their numbers begin with an x.
 //! Barcelona, the Spanish league and the Champions League until Settings says otherwise.

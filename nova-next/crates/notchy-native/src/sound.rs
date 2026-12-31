@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! What the Sound tab shows and asks Windows for: the speakers, the microphones and each app's
 //! volume (nova_sys::audio, the current Notchy's own code), on a thread of its own.
 use std::{sync::mpsc::{Receiver, RecvTimeoutError}, time::Duration};

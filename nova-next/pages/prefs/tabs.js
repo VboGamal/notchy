@@ -52,7 +52,7 @@
       group('Privacy', '', [f('privacyDots'), f('clipboardHistory')]),
     ]],
     ['connections', [
-      group('Version', '', [$('#update-check-row'), $('#update-row')]),
+      group('Version', '', [$('#update-check-row'), $('#update-row'), $('#credit-row')]),
       group('Start over', '', [row('#reset-all')]),
     ]],
   ];

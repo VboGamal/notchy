@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The app itself, beside the screen (`--hidden`): it answers through anything, and closes when told to.
 //! Takes a minute and needs a desktop: `cargo test --release -p notchy-native --test live -- --ignored`
 use std::{path::Path, process::{Child, Command}, thread::sleep, time::{Duration, Instant}};

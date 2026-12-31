@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The moving themes: what lies under the open island's words. All of it is made on the CPU, straight
 //! into a picture: soft light in coarse cells stretched over the pixels, and only what is sharp (bolts,
 //! windows, stars, sparks) pixel by pixel. Always the whole open island's: a smaller one shows a part

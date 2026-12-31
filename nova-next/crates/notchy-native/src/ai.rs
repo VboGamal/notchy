@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! What Claude Code is doing: it keeps a small file for each of its sessions with a word for its state.
 //! Only that word and its time are taken; the conversations and the keys beside it are never opened.
 //! shortcut: Claude Code alone says its state this way; another tool is added when it has one too

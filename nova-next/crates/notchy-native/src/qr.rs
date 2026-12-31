@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! An address as a QR code: always version 3 (29 squares a side), the least correction, mask 0.
 // shortcut: 53 letters at most, an address in the home's network is 45 at the longest
 

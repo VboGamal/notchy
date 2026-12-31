@@ -176,9 +176,12 @@ Settings window and the mini player use WebView2, which is part of Windows 11.
 ## Licence
 
 Notchy is a modified version of [Nova Island](https://github.com/nova-tech-kit/nova-island),
-Copyright © 2026 AmerTech. It was changed by [VboGamal](https://github.com/VboGamal) from December 2026 on: a
-new look and name, a new notch written without a browser, and the features above. It is not made or endorsed
-by AmerTech.
+Copyright © 2026 AmerTech. The changes, from December 2026 on, are Copyright © 2026 Ahmad Gamal Eldin
+([VboGamal](https://github.com/VboGamal)): a new look and name, a new notch written without a browser, and the
+features above. Notchy is not made or endorsed by AmerTech.
+
+You may copy and change Notchy under its licence. Whoever passes it on has to keep these names and the licence, say
+what they changed, and give the source.
 
 Like the original it is free software under the [GNU General Public License v3.0](LICENSE), and comes with no
 warranty.

@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! Alerts about the computer and other apps, by the page's own rules (renderer.js battery,
 //! views/keyboard.js, network.js, netspeed.js, smartclip.js, screenshot.js, focus-missed.js and
 //! nova-app's APP_NOTIFY_JS).

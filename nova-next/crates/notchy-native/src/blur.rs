@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! Blurs on plain pixels: CSS blur(σ) as three box passes each way (what browsers do for large σ),
 //! and the glass (renderer.js onBackdrop) made with it.
 

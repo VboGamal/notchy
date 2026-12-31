@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! "Send and receive" in the Clipboard tab: the code for the phone's camera, what comes from it, and
 //! the files chosen for it beside the code (or dropped on the island). One page on the phone does both.
 use super::*;

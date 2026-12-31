@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! Settings: the current Notchy's own page, unchanged, in a process of its own that is there only
 //! while the window is open. So the island never holds a browser, and closing gives it all back.
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::{mpsc::{channel, Sender}, Arc, Mutex}};

@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! Over a full-screen game: its frames a second and the temperatures, only the figures, with nothing
 //! behind them, and clicks go through. Nothing is put into the game: Windows' own graphics kernel
 //! counts each program's frames, the way Task Manager reads the graphics card. Asked once a second,

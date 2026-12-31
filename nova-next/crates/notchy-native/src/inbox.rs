@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! Other apps' notifications that came while the island runs: the Alerts tab's list, and how many
 //! are new on the closed notch. In memory only, gone when the app ends.
 use std::time::{Duration, Instant};

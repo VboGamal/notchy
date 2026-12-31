@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! "Start with Windows": the app's line in the user's Run list, as Windows' own Startup apps page sees
 //! it (nova-app startup.rs). Only ever written when the user turns it on or off.
 //! The Microsoft Store's package may not write that list: it has a startup task of its own.

@@ -15,7 +15,8 @@
   function fix(root) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      if (n.nodeValue.includes('Nova')) n.nodeValue = swap(n.nodeValue);
+      // Nova Island's own copyright keeps its name
+      if (n.nodeValue.includes('Nova') && !n.parentElement?.closest('#credit-row')) n.nodeValue = swap(n.nodeValue);
     }
     for (const el of (root.querySelectorAll ? root.querySelectorAll('[title], [aria-label], [placeholder]') : [])) {
       for (const a of ['title', 'aria-label', 'placeholder']) {

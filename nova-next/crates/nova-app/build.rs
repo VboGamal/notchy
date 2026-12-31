@@ -38,7 +38,7 @@ BEGIN
       VALUE "FileDescription", "Notchy"
       VALUE "FileVersion", "{v}"
       VALUE "InternalName", "Notchy"
-      VALUE "LegalCopyright", "Copyright (C) 2026 AmerTech, changed by VboGamal. GPL v3."
+      VALUE "LegalCopyright", "Copyright (C) 2026 AmerTech (Nova Island), (C) 2026 Ahmad Gamal Eldin (Notchy). GPL v3."
       VALUE "OriginalFilename", "notchy.exe"
       VALUE "ProductName", "Notchy"
       VALUE "ProductVersion", "{v}"

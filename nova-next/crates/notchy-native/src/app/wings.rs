@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The windows of the two pieces beside the open island: made as the mouse arrives, gone once it closed.
 use super::*;
 use crate::scene::wings::{self, Lit, BEHIND, GAP, H, LEAST, LOW, PARTS, W, WIN};

@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The app's icon by the clock and its menu, also under the right button on the island (the current
 //! Notchy's tray.rs).
 use windows::{

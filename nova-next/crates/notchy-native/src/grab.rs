@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! What is on the screen under the island, a third of its size: the glass is made of it
 //! (nova-app glass.rs, grab_box: the same pixels as the page gets).
 use windows::Win32::{

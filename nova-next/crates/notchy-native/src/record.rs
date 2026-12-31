@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! A part of the screen to an mp4: Windows' own capture, the graphics card's H.264 and AAC, in a
 //! process of its own (`--record`), so the island stays as light as it was.
 //! It stops when its standard input ends: at the island's word, and if the island is gone.

@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! "Boost": the memory of the programs behind is given back to Windows (none is closed), and old files
 //! leave the user's temp folder.
 use std::{

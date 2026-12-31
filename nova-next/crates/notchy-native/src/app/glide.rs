@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The way open, closed, bigger under the mouse and out of a browser's way, moved by Windows itself:
 //! the pieces are drawn once, and the window manager moves the pictures at the display's own pace. At
 //! 240 Hz the processor could not draw three windows for every frame, least of all on battery.

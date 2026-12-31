@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The looks of the closed notch the user can choose in Settings. All stand still until something happens.
 use windows::core::Result;
 

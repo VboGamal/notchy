@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The bar the island opens as at the screen's bottom, over a browser: which tool is open above it.
 use super::*;
 use crate::scene::bar::{self, View, GAP, LIFT, SOUND};

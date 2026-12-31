@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! Reads one value out of a LevelDB table (.ldb), where the browser packs its page's storage away.
 //! Only what that needs: the index, the blocks and Snappy. Anything unexpected reads as "not there".
 

@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The other looks of the island, read from the page's own themes.css: its surface, outline, still
 //! decoration and colours. The default look (Liquid) is drawn by scene.rs itself, untouched by this.
 //! shortcut: a theme here dresses the compact island (500 x 260); in the page the other themes also

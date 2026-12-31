@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! Notes and the clipboard in the upright panel: four rows, each with as much of its text as it holds.
 use super::*;
 

@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The same states as ref/ref.mjs, drawn here, against the page's own pictures.
 use windows::{core::Result, Win32::Foundation::RECT};
 

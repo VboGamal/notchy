@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! What Notchy looks like: the closed notch, the thin line, and the open island with its Media tab.
 //! Every number is the page's own (style.css, style-2.css, theme "liquid"); ref/ref.mjs pictures the
 //! page and `--shots` compares. Coordinates are CSS px inside the 640 x 360 window.

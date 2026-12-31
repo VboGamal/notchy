@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The Timer tab's own state: the timer, focus and its breaks, and the days counted down to.
 //! The rules are the page's (renderer.js, views/timer-plus.js, views/countdown.js).
 use std::{path::Path, time::{Duration, Instant}};

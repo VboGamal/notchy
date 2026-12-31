@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The mini player: the current Notchy's own page (mini/index.html) around YouTube's, in a process of
 //! its own that is there only while the video is. It tells where the video is on its output, a line a
 //! second, and at the end whether the tab goes on ("12.5 play") or stays paused ("12.5 stop").

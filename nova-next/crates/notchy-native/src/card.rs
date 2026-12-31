@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The reminder card's words (views/reminders.js): a verse, dhikr or du'a in the Qur'an font, sized to
 //! fit, its lines evened out, the ornaments in the card's colour.
 use std::ops::Range;

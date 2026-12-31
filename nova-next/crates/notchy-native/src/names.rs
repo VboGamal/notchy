@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! What the Store's package shows in place of a team's crest: its short name on its own colours, in
 //! one of six looks the user chooses among (Settings, Matches). Drawn here pixel by pixel, once a
 //! team, from the outlines of the letters (assets/fonts/team-letters.txt, made by team-letters.py).

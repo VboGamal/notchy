@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The adhan with the prayer's alert: the file chosen in Settings (nova-app's adhan.rs keeps it),
 //! played by Windows' own player, which is there only while it plays.
 use std::{

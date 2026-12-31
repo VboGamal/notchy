@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The prayer times, what the tab shows of them, and when to call (views/prayer.js). The maths, the
 //! time zones and the Hijri date are the app's own (nova-prayer).
 use std::path::Path;

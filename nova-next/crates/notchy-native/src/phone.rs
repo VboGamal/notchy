@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! Photos, files and text from the phone's browser, and files to it, over the home's own network: one
 //! small page at an address only the QR code tells, served while it is asked for and to the first
 //! phone alone. Of this computer it gives the files that were chosen and no others.

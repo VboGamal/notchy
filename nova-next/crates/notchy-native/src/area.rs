@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! What to record: the screen goes dark but for one part, and a bar under it has the whole screen,
 //! the sound, the microphone and the start. Part of the recorder's own process.
 use std::sync::atomic::{AtomicBool, Ordering};

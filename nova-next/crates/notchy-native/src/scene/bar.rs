@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! What the island opens as at the screen's bottom, over a browser: a small bar with the song and the
 //! tools, and above it the one that was pressed, in a card.
 use super::*;

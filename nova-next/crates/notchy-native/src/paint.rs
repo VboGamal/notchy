@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! Direct2D drawing on the CPU (a software target on a DIB, so no graphics card memory and no GPU
 //! work while a game runs), in CSS pixels, with the browser's rules: boxes snap to whole device
 //! pixels, text sits on a whole device row, shadows are blurred by half their CSS radius.

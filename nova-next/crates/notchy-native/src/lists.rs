@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The Notes and Clipboard tabs' lists (the page's views/notes.js, nova-services system.rs) and the
 //! line of text one writes in.
 use nova_core::settings::Store;

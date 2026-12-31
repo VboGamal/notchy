@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! Text as Chrome draws it on Windows: DirectWrite's ClearType coverage averaged to grey, each letter
 //! at the nearest quarter pixel, then Skia's gamma for the text's own lightness.
 use std::{cell::RefCell, ffi::c_void};

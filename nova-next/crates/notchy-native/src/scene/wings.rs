@@ -1,3 +1,4 @@
+// Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
 //! The two pieces beside the open island: the day, the prayer and the match on its left, and the
 //! tools with the brightness and the volume on its right. Each has a window of its own.
 use super::*;
