@@ -1131,8 +1131,9 @@ pub fn run(trial: Trial) -> Result<()> {
         // on battery Windows runs what has no window in front on slow cores: not this, it answers the mouse
         let full = PROCESS_POWER_THROTTLING_STATE { Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION, ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED, StateMask: 0 };
         let _ = SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &full as *const _ as *const _, std::mem::size_of_val(&full) as u32);
-        let _one = CreateMutexW(None, true, w!("NotchyNative.one"))?;
-        if GetLastError() == ERROR_ALREADY_EXISTS && !trial.hidden {
+        // a hidden trial does not take the lock: the user's own Notchy would not start while it runs
+        let _one = if trial.hidden { None } else { Some(CreateMutexW(None, true, w!("NotchyNative.one"))?) };
+        if _one.is_some() && GetLastError() == ERROR_ALREADY_EXISTS {
             // opened again: the one that runs shows itself, if it was hidden from its menu
             if let Ok(h) = FindWindowW(w!("NotchyNative"), w!("Notchy native")) {
                 let _ = PostMessageW(Some(h), settings::TELL, WPARAM(2), LPARAM(0));
@@ -1144,7 +1145,9 @@ pub fn run(trial: Trial) -> Result<()> {
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst, lpszClassName: class, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
         let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT, class, w!("Notchy native"), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst), None)?;
         // Ctrl+Alt+I, unless the current Notchy runs and has it
-        let _ = RegisterHotKey(Some(hwnd), 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'I' as u32);
+        if !trial.hidden {
+            let _ = RegisterHotKey(Some(hwnd), 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'I' as u32);
+        }
 
         let (tx, rx) = channel();
         let window = hwnd.0 as isize;
