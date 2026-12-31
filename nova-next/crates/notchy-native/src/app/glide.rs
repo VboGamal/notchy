@@ -567,7 +567,7 @@ impl App {
         }
         let g = self.glide.as_ref().unwrap();
         // (its end may be past while something not seen still moves)
-        self.look = self.look.min(if lights || lit { g.drawn + AGAIN } else { g.until.max(now + Duration::from_millis(8)) });
+        self.look = self.look.min(if lights || lit { g.drawn + AGAIN } else { g.until }.max(now + Duration::from_millis(8)));
         Ok(Due::Later)
     }
 
