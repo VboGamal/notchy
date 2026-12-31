@@ -3901,7 +3901,9 @@ impl App {
     fn glass_late(&mut self, now: Instant) -> bool {
         let through = self.bar_on() && self.features.bool("barClear");
         let missing = self.scene.no_glass() || self.wings.as_ref().is_some_and(|v| v.no_glass());
-        if !self.three || self.solid() || through || !missing {
+        // (or the one it has is from the mouse's last visit)
+        let old = self.glass_asked && self.inside.is_some();
+        if !self.three || self.solid() || through || !(missing || old) {
             self.glass_wait = None;
             return false;
         }

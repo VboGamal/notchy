@@ -189,7 +189,9 @@ impl App {
         let v = self.wings.as_ref()?;
         let (p, rest) = (self.spot(), self.open_zoom());
         let zoom = |a: &Anim| rest + (v.big - rest) * if there { a.to } else { a.get(now) };
-        let (out, wide) = if there { (1.0, OPEN.0 * zoom(&self.m.grow)) } else { (v.show.get(now), self.m.w.get(now) * self.swollen(now)) };
+        // (closed, the mouse opens it on its middle piece, which is bigger under it)
+        let grow = if self.mode <= Mode::Compact && !theme::moving() { v.big } else { zoom(&self.m.grow) };
+        let (out, wide) = if there { (1.0, OPEN.0 * grow) } else { (v.show.get(now), self.m.w.get(now) * self.swollen(now)) };
         let (mid, down) = (self.middle(wide), p.anchor().1);
         Some(std::array::from_fn(|i| {
             let one = &v.both[i];

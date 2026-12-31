@@ -610,6 +610,8 @@ impl App {
             (self.dirty, self.reach) = (true, all);
             if let Some(v) = &mut self.wings {
                 v.again();
+                // they may be over another part of the screen now
+                self.glass_at = None;
             }
         }
     }
