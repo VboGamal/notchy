@@ -312,7 +312,12 @@ impl App {
                     let l = self.matches.made_up(now_ms(), m.lParam.0 as u32);
                     self.show_goals(now, l);
                 }
-                // that match starts in ten minutes (0), or its line-ups are out
+                // that match starts in ten minutes (0), or its line-ups are out; 2 presses Show
+                34 if m.lParam.0 == 2 => {
+                    if let Some(Act::Lineup(id)) = self.act.take() {
+                        self.open_lineups(now, id);
+                    }
+                }
                 34 => {
                     if let Some(v) = &self.facts.matches {
                         let what = if m.lParam.0 == 0 { crate::match_alerts::Say::Start(10) } else { crate::match_alerts::Say::Lineup };
