@@ -1755,6 +1755,21 @@ mod tests {
         }
     }
     #[test]
+    fn a_song_shows_beside_a_running_timer() {
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
+        let kit = Kit::new(1.25).unwrap();
+        let s = Surface::new(&kit, (WIN_W * 1.25) as i32, (WIN_H * 1.25) as i32, 1.25).unwrap();
+        let fr = Frame { compact: Layer::IN, ..crate::shots::still(COMPACT) };
+        for look in ["classic", "eyes", "black", "ring", "cat", "sound", "match", "smoke", "colour"] {
+            for played in [Played::Full, Played::Small] {
+                let f = Facts { face: Face::parse(look), played, has: true, playing: true, timer: timer::View { notch: true, wave: true, left: 10_799.0, ..Default::default() }, ..Default::default() };
+                let (r, w) = (fr.rect(), Scene::new().wave(&kit, &s, &fr, &f, None));
+                let time = r.x + r.w - 14.0 - kit.measure(&fmt(10_799.0), Font { size: 13.5, ..TIME });
+                assert!(w.w > 20.0 && w.x >= r.x + 32.0 && w.x + w.w <= time - 6.0, "{look}");
+            }
+        }
+    }
+    #[test]
     fn the_clock_has_room_beside_the_pin() {
         unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
         let kit = Kit::new(1.25).unwrap();

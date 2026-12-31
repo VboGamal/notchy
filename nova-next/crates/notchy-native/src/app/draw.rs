@@ -85,7 +85,7 @@ impl App {
         let wave = match self.mode {
             Mode::Card => !self.facts.paused,
             Mode::Peek => self.song.playing && !self.goal_shown(),
-            Mode::Compact => !self.is_line() && !self.facts.timer.notch && !self.facts.taken(),
+            Mode::Compact => !self.is_line() && (!self.facts.timer.notch || self.facts.timer.wave) && !self.facts.taken(),
             Mode::Open => self.song.playing && self.facts.tab == 0 && !bar_up,
             _ => false,
         };
@@ -405,10 +405,10 @@ impl App {
         if self.over_fx.is_some() {
             return self.fx_step();
         }
-        if self.mode == Mode::Compact && self.facts.played == Played::Full && self.facts.face.has_room() && !self.m.side {
+        if self.mode == Mode::Compact && self.facts.played == Played::Full && self.facts.face.has_room() && !self.m.side && !self.facts.timer.notch {
             return WAVE_STEP * 2;
         }
-        if self.facts.face == Face::Sound && self.mode == Mode::Compact { WAVE_STEP * 2 } else { WAVE_STEP }
+        if self.facts.face == Face::Sound && self.mode == Mode::Compact && !self.facts.timer.notch { WAVE_STEP * 2 } else { WAVE_STEP }
     }
 
     /// How loud the song is on the closed notch: up at once, down softly.
@@ -432,10 +432,10 @@ impl App {
             self.drawn_at = now;
             return;
         }
-        if self.mode == Mode::Compact && self.facts.played == Played::Full && self.facts.face.has_room() && !self.m.side {
+        if self.mode == Mode::Compact && self.facts.played == Played::Full && self.facts.face.has_room() && !self.m.side && !self.facts.timer.notch {
             self.facts.beat = self.hear_closed();
         }
-        if self.facts.face == Face::Sound && self.mode == Mode::Compact {
+        if self.facts.face == Face::Sound && self.mode == Mode::Compact && !self.facts.timer.notch {
             self.facts.beat = nova_sys::audio::peak().unwrap_or(0.0);
         }
         let Some((rc, px)) = &self.under else {

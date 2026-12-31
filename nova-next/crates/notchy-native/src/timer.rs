@@ -124,6 +124,8 @@ pub struct View {
     pub round: u32,
     /// the notch shows the timer, not the song
     pub notch: bool,
+    /// a song plays meanwhile: its wave is beside the time
+    pub wave: bool,
     pub chips: Vec<Chip>,
     /// the first day in sight
     pub scroll: usize,

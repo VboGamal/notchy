@@ -32,6 +32,10 @@ pub(super) fn wave(t: Option<f32>) -> [f32; 5] {
 pub(super) fn side_eq(r: Rect) -> (f32, f32) {
     (r.x + (r.w - 16.0) / 2.0, r.y + r.h / 2.0 + 7.5)
 }
+/// Where the wave is beside a running timer: between its clock and its time, or under them on a side.
+pub(super) fn timer_eq(r: Rect, side: bool) -> ((f32, f32), usize) {
+    if side { ((r.x + (r.w - 16.0) / 2.0, r.y + r.h / 2.0 + 27.0), 4) } else { ((r.x + r.w / 2.0 - 10.25, r.y + r.h / 2.0 - 6.5), 5) }
+}
 /// The wave's bars at full height, and how much of it each has at `t`.
 pub(super) fn bars(s: &Surface, x: f32, y: f32, (w, gap, h): (f32, f32, f32), t: Option<f32>) -> [(Rect, f32); 5] {
     let tall = wave(t);
@@ -47,6 +51,10 @@ impl Scene {
         let r = Rect { x: s.snap(fr.room().x), ..fr.room() };
         if f.taken() && fr.compact == Layer::IN {
             return Rect::new(r.x, r.y, 0.0, 0.0);
+        }
+        if f.timer.notch && fr.compact == Layer::IN {
+            let ((x, y), n) = timer_eq(if fr.pose.side() { r } else { between(r, f) }, fr.pose.side());
+            return self.pills(s, x, y, SMALL, t, n);
         }
         if f.face == Face::Sound && fr.compact == Layer::IN && !fr.pose.side() {
             let r = line_room(song_room(r, f));
@@ -73,6 +81,11 @@ impl Scene {
         }
         let n = if fr.pose.side() && fr.open != Layer::IN && fr.peek != Layer::IN { 4 } else { 5 };
         let ((x, y), size) = if n == 4 { (side_eq(r), SMALL) } else if fr.open == Layer::IN { (Places::new(kit, r, f, &fr.tabs).eq, BIG) } else if fr.peek == Layer::IN { ((r.x + r.w - 49.0, 29.0), BIG) } else { let r = song_room(r, f); ((r.x + r.w - 14.0 - 20.5, r.y + r.h / 2.0 - 6.5), SMALL) };
+        self.pills(s, x, y, size, t, n)
+    }
+
+    /// The wave's first `n` bars into the pixels, at `t` when asked to, and where they are.
+    fn pills(&self, s: &Surface, x: f32, y: f32, size: (f32, f32, f32), t: Option<f32>, n: usize) -> Rect {
         if t.is_some() {
             for (b, k) in bars(s, x, y, size, t).into_iter().take(n) {
                 s.pill(Rect { y: b.y + b.h / 2.0 * (1.0 - k), h: b.h * k, ..b }, (b.w / 2.0, 2.0 * k), MINT);
@@ -153,6 +166,10 @@ impl Scene {
                 closed::ring(s, r.x + 18.0, r.y + r.h / 2.0, f.timer.part, c)?;
             } else {
                 s.icon(kit, CLOCK, Rect::new(r.x + 4.0, r.y + r.h / 2.0 - 9.0, 18.0, 18.0), S, c)?;
+            }
+            if let Some(t) = fr.wave.filter(|_| f.timer.wave) {
+                let ((x, y), n) = timer_eq(r, false);
+                self.eq(s, x, y, SMALL, Some(t), n)?;
             }
             return s.text(kit, &t, font, r.x + r.w - 14.0 - kit.measure(&t, font), r.y + (r.h - kit.line(font)) / 2.0, 0.0, 1000.0, false, c);
         }
@@ -254,8 +271,13 @@ impl Scene {
             return stop_look(s, stop_button(r, true));
         }
         if f.timer.notch {
-            let c = phase_color(f.timer.phase);
+            // (the wave under them pushes both up)
+            let (c, mid) = (phase_color(f.timer.phase), if f.timer.wave { mid - 10.0 } else { mid });
             s.icon(kit, CLOCK, Rect::new(r.x + 15.0, mid - 26.0, 18.0, 18.0), S, c)?;
+            if let Some(t) = fr.wave.filter(|_| f.timer.wave) {
+                let ((x, y), n) = timer_eq(r, true);
+                self.eq(s, x, y, SMALL, Some(t), n)?;
+            }
             return self.middle(kit, s, r, &fmt(f.timer.left.ceil()), Font { size: 11.5, ..TIME }, mid + 10.0, c);
         }
         if let Some(m) = f.matches.as_ref().filter(|m| m.live()).map(|m| &m.big) {

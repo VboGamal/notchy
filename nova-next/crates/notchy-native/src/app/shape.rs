@@ -131,8 +131,10 @@ impl App {
                 self.sound_at = now - LOOK_EVERY;
             }
         }
-        if next == Mode::Compact && self.facts.timer.notch != timing {
-            (self.facts.timer.notch, self.dirty) = (timing, true);
+        // ("No wave" in Settings is for the looks that ask how a song shows)
+        let wave = timing && song && (self.m.side || !self.facts.face.has_room() || self.facts.played != Played::Cover);
+        if next == Mode::Compact && (self.facts.timer.notch, self.facts.timer.wave) != (timing, wave) {
+            (self.facts.timer.notch, self.facts.timer.wave, self.dirty) = (timing, wave, true);
         }
         if next == Mode::Compact {
             self.dirty |= ai.map(|v| v.state) != self.facts.ai.map(|v| v.state);
