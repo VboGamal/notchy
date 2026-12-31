@@ -11,7 +11,7 @@ Closed, it is a small black notch with the time. Rest the mouse on it and it ope
 
 One file, no installer · Windows 10 and 11 (64-bit) · free and open source
 
-<img src="docs/media.png" width="760" alt="The open notch with a song, its cover and its lyrics">
+<img src="docs/open.png" width="860" alt="The open notch in three pieces: the time with the next prayer and a live match, a song, and the tools">
 
 </div>
 
@@ -29,7 +29,23 @@ small: about 30 MB of memory and close to no processor time while it is closed.
 | <img src="docs/system.png" alt="The computer's numbers"><br>**System.** Internet speed, battery, processor, graphics card, memory and brightness. | <img src="docs/notes.png" alt="Quick notes"><br>**Notes.** A quick note from anywhere with Ctrl + Alt + N. |
 | <img src="docs/alerts.png" alt="The notifications that came"><br>**Alerts.** The notifications that came, in one tab, and a green dot on the closed notch until you have seen them, for five minutes at most. | |
 
-The pin beside the gear keeps the notch open until you press it again.
+The pin beside the gear keeps the notch open until you press it again. The bell beside the pin keeps other apps'
+notifications off the notch until you press it again.
+
+### Where you want it, and as big as you want
+
+<img src="docs/side.png" width="860" alt="The tall panel on the side of the screen, with a song, the matches, the system and the timer">
+
+New in 2.5.0:
+
+- **Three pieces** when it opens at the top: the time, the next prayer and the match, then the tab you chose, then all the tools with
+  the brightness and the volume. The one-card look of before is still in Settings: **Open notch**, **Old look**.
+- **A tall panel** when it stands on the side of the screen.
+- **Out of the way of your browser**: there it waits at the bottom, on the side, or as a thin line over the tabs, as
+  you choose. Rest on it for a second or click it, and it opens.
+- **Drag it anywhere** and it snaps to the nearest edge and stays there. The desktop and the browser each keep their own place.
+- **Four sizes**, from 70% to 130%: closed and open, on the desktop and over a browser.
+- **Its colour** is yours to choose.
 
 ### Themes that move with the song
 
@@ -89,11 +105,10 @@ notifications still show on it.
 - What [Claude Code](https://claude.com/claude-code) is doing on this PC: working, waiting for you, or done.
 - Turn the wheel on it for the volume, drag it sideways for the next or the last song.
 - Other apps' notifications show on it, sized to the message.
-- Over a browser it becomes a thin line, and over a full-screen game or film it hides.
+- Over a browser it moves out of the way, and over a full-screen game or film it hides.
 - Over a full-screen game it leaves only small figures: frames a second and the temperatures of the graphics card
   and the processor (this one is approximate). Nothing is put into the game. New in 2.1.0; it can be turned off in
   Settings.
-- It can stand on the left or the right of the screen too.
 - **Boost**, in the System tab: the programs behind give their memory back to Windows (none is closed, and the
   one in front is left alone), and files older than a day leave your temp folder. No administrator rights.
 
