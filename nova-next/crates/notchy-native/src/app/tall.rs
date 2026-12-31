@@ -2,9 +2,10 @@
 use super::*;
 use crate::scene::tall::{self, View};
 
-/// Its scale beside the closed notch's: over a browser it goes with that notch, as the bar does.
+/// Its scale beside the closed notch's.
 pub(super) fn zoom(docked: bool) -> f32 {
-    if docked { 1.0 / SCALE } else { rest(sizes(false)) }
+    let (closed, open) = sizes(docked);
+    if docked { open / closed / SCALE } else { rest((closed, open)) }
 }
 /// The window's size for it, with room for its shadow.
 pub(super) fn window(docked: bool) -> (f32, f32) {
@@ -22,7 +23,7 @@ impl App {
     }
     /// The open island's size at its own scale.
     pub(super) fn open_size(&self) -> (f32, f32, f32) {
-        if self.tall_on() { tall::SIZE } else { OPEN }
+        if self.bar_on() { crate::scene::bar::size(&self.facts) } else if self.tall_on() { tall::SIZE } else { OPEN }
     }
     pub(super) fn tall_step(&mut self) {
         let v = self.tall_on().then(|| View { right: self.place.pose == Pose::Right });

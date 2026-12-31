@@ -354,7 +354,7 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
         if facts.toast.note == Note::Shot {
             scene.set_pic(Some(kit.decode_square(&std::fs::read(format!("{refs}/art.png"))?, 28)?));
         }
-        s.at.set(crate::app::spot_in_window(&s, &frame, 320.0, if frame.pose.side() { 180.0 } else { 8.0 }));
+        s.at.set(crate::app::spot_in_window(&s, &frame, 320.0, if frame.pose.side() { 180.0 } else { 8.0 }, 1.0));
         let t = std::time::Instant::now();
         scene.draw(&kit, &s, &frame, &facts, &Touch::default())?;
         let ms = t.elapsed().as_secs_f32() * 1000.0;
@@ -701,7 +701,7 @@ mod tests {
                 }
                 scene.set_crest(&kit, id, &std::fs::read(format!("{dir}/crest-{id}.png")).unwrap(), K);
             }
-            s.at.set(crate::app::spot_in_window(&s, &frame, 320.0, 0.0));
+            s.at.set(crate::app::spot_in_window(&s, &frame, 320.0, 0.0, 1.0));
             scene.draw(&kit, &s, &frame, &facts, &Touch::default()).unwrap();
             kit.write_png(&format!("{dir}/{name}.png"), &Pixels { w: s.w as usize, h: s.h as usize, px: s.pixels().to_vec() }).unwrap();
         }
@@ -825,7 +825,7 @@ mod tests {
                 scene.set_crest(&kit, id, &std::fs::read(format!("{dir}/crest-{id}.png")).unwrap(), K);
             }
             let fr = Frame { pose: if right { Pose::Right } else { Pose::Left }, shadow: 1.0, tint: 1.0, look: Look::Open, open: Layer::IN, tabs: tab_looks(f.tab), dots: Dots::Open, ..still(SIZE) };
-            s.at.set(crate::app::spot_in_window(&s, &fr, 0.0, 235.0));
+            s.at.set(crate::app::spot_in_window(&s, &fr, 0.0, 235.0, 1.0));
             let mut t = Touch::default();
             for o in [Target::Row(1), Target::Tab(3)] {
                 t.hover[o.index()] = 1.0;

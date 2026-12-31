@@ -96,25 +96,26 @@ fn near(v: f32, to: f32) -> f32 {
 }
 /// The open island at 100% in Settings, beside that.
 const OPEN_REST: f32 = 0.88;
-/// Settings' sizes, percent: the closed notch's (all that isn't open goes with it), the open island's, and
-/// what it is over a browser (the bar it opens as there goes with that).
-static SIZES: [std::sync::atomic::AtomicU32; 3] = [const { std::sync::atomic::AtomicU32::new(100) }; 3];
-/// The closed notch's, docked out of a browser's way or not, and the open island's.
+/// Settings' sizes, percent: the closed notch's (all that isn't open goes with it) and the open island's, and
+/// the same two over a browser.
+static SIZES: [std::sync::atomic::AtomicU32; 4] = [const { std::sync::atomic::AtomicU32::new(100) }; 4];
+/// The closed notch's and the open island's, docked out of a browser's way or not.
 fn sizes(docked: bool) -> (f32, f32) {
     let at = |i: usize| SIZES[i].load(std::sync::atomic::Ordering::Relaxed) as f32;
-    (at(if docked { 2 } else { 0 }), at(1))
+    if docked { (at(2), at(3)) } else { (at(0), at(1)) }
 }
 /// True when Settings has others than before.
 fn set_sizes(f: &Features) -> bool {
     let was = (sizes(false), sizes(true));
-    for (to, key) in SIZES.iter().zip(["closedSize", "openSize", "browserSize"]) {
+    for (to, key) in SIZES.iter().zip(["closedSize", "openSize", "browserSize", "browserOpenSize"]) {
         to.store(f.get()[key].as_f64().unwrap_or(100.0).clamp(70.0, 130.0) as u32, std::sync::atomic::Ordering::Relaxed);
     }
     (sizes(false), sizes(true)) != was
 }
-/// How much bigger than WIN_W x WIN_H the window is: a big open island over a small closed notch needs it.
-fn window_grows(sizes: (f32, f32)) -> f32 {
-    rest(sizes).max(1.0)
+/// How much bigger than WIN_W x WIN_H the window is: a big open island over a small closed notch needs it,
+/// and over a browser the bar with a tool open.
+fn window_grows(sizes: (f32, f32), docked: bool) -> f32 {
+    if docked { sizes.1 / sizes.0 } else { rest(sizes) }.max(1.0)
 }
 /// The open island's scale beside the closed one's.
 fn rest((closed, open): (f32, f32)) -> f32 {
@@ -603,18 +604,18 @@ const HALF: (f32, f32) = (139.0, 124.0);
 
 /// Where the island's own (0, 0) falls in its window, in device pixels, for its anchor there
 /// (renderer.js positionIsland): the island is always drawn in the middle of the window's top. The anchor
-/// is in the surface's own px, whatever scale it draws at.
-pub fn spot_in_window(s: &Surface, fr: &Frame, x: f32, y: f32) -> (i32, i32) {
+/// is in the surface's own px, whatever scale it draws at, and so is `edge`: one px of the closed notch's.
+pub fn spot_in_window(s: &Surface, fr: &Frame, x: f32, y: f32, edge: f32) -> (i32, i32) {
     let r = Frame { cx: WIN_W / 2.0, ..fr.clone() }.rect();
     let px = |v: f32| (v * s.k).round() as i32;
     let b = s.snap_rect(r);
     let (wide, tall) = (s.w as f32 / s.k, s.h as f32 / s.k);
     match fr.pose {
-        Pose::Left => (-px(b.x), px((y - r.h / 2.0).clamp(4.0, (tall - r.h - 4.0).max(4.0)))),
-        Pose::Right => (s.w - px(b.x + b.w), px((y - r.h / 2.0).clamp(4.0, (tall - r.h - 4.0).max(4.0)))),
+        Pose::Left => (-px(b.x), px((y - r.h / 2.0).clamp(4.0 * edge, (tall - r.h - 4.0 * edge).max(4.0 * edge)))),
+        Pose::Right => (s.w - px(b.x + b.w), px((y - r.h / 2.0).clamp(4.0 * edge, (tall - r.h - 4.0 * edge).max(4.0 * edge)))),
         p => {
-            let left = (x - r.w / 2.0).clamp(4.0, (wide - r.w - 4.0).max(4.0));
-            (px(left - r.x), if p == Pose::Top { 0 } else { px(y.clamp(0.0, (tall - r.h - 6.0).max(0.0))) })
+            let left = (x - r.w / 2.0).clamp(4.0 * edge, (wide - r.w - 4.0 * edge).max(4.0 * edge));
+            (px(left - r.x), if p == Pose::Top { 0 } else { px(y.clamp(0.0, (tall - r.h - 6.0 * edge).max(0.0))) })
         }
     }
 }
@@ -660,7 +661,7 @@ impl Place {
             };
             // (on a side it opens higher than wide)
             let least = if pose.side() && !theme::classic() { tall::window(docked).1 } else { 0.0 };
-            Place { left: mi.rcMonitor.left, top: mi.rcMonitor.top, width, k, mid: if pose == Pose::Top && mid.abs() < 40.0 { 0.0 } else { mid.clamp(-room, room) }, down, pose, work, win: (WIN_W * window_grows(sizes), (WIN_H * window_grows(sizes)).max(least)) }
+            Place { left: mi.rcMonitor.left, top: mi.rcMonitor.top, width, k, mid: if pose == Pose::Top && mid.abs() < 40.0 { 0.0 } else { mid.clamp(-room, room) }, down, pose, work, win: (WIN_W * window_grows(sizes, docked), (WIN_H * window_grows(sizes, docked)).max(least)) }
         }
     }
     /// The window's left and top on the display.
@@ -1885,12 +1886,17 @@ mod tests {
             for c in [70.0, 100.0, 130.0] {
                 for o in [70.0, 100.0, 130.0] {
                     // the pieces with the mouse on them too
-                    let (zoom, by) = (if classic { rest((c, o)) } else { grown(rest((c, o))) }, window_grows((c, o)));
-                    assert!(OPEN.0 * zoom + 64.0 <= WIN_W * by && OPEN.1 * zoom + 32.0 <= WIN_H * by, "{c} {o}");
+                    let zoom = if classic { rest((c, o)) } else { grown(rest((c, o))) };
+                    for by in [window_grows((c, o), false), window_grows((c, o), true)] {
+                        assert!(OPEN.0 * zoom + 64.0 <= WIN_W * by && OPEN.1 * zoom + 32.0 <= WIN_H * by, "{c} {o}");
+                    }
+                    // and the bar over a browser, with a tool above it
+                    let (z, by) = (o / c, window_grows((c, o), true));
+                    assert!(OPEN.0 * z + 64.0 <= WIN_W * by && (crate::scene::bar::LIFT + crate::scene::bar::H) * z + 6.0 <= WIN_H * by, "{c} {o}");
                 }
             }
         }
-        assert_eq!(window_grows((100.0, 100.0)), 1.0);
+        assert_eq!(window_grows((100.0, 100.0), false), 1.0);
     }
     #[test]
     fn a_swipe_is_one_song() {

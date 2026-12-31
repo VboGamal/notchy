@@ -57,7 +57,7 @@ impl App {
         // where in the window it is drawn
         let (x, y) = self.spot().anchor();
         let (x, y) = (x * self.place.k / k, y * self.place.k / k);
-        let at = spot_in_window(&self.s, &self.frame(now, None), x, y);
+        let at = spot_in_window(&self.s, &self.frame(now, None), x, y, self.place.k / k);
         if self.s.at.replace(at) != at {
             self.dirty = true;
         }

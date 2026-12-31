@@ -276,14 +276,13 @@ impl App {
         (self.s.w, self.s.h)
     }
     fn glide_for(&self) -> Made {
-        let bar = self.bar_on().then(|| bar::size(&self.facts).0);
+        let bar = self.bar_on().then(|| bar::size(&self.facts).0 * self.open_zoom());
         (self.spot(), self.s_size(), bar.unwrap_or(self.open_zoom()), self.wings.as_ref().map(|v| v.size()), bar.is_some())
     }
     pub fn big_of(&self, mode: Mode) -> Big {
         let size = match mode {
             Mode::Peek => PEEK,
             Mode::Card | Mode::Toast => self.own_size(mode),
-            _ if self.bar_on() => bar::size(&self.facts),
             _ => self.open_size(),
         };
         Big { mode, size, look: self.look_of(mode), clear: mode != Mode::Toast || self.facts.toast.clear() }
@@ -300,7 +299,7 @@ impl App {
     }
     /// The scale its pictures are made at: the open island's biggest.
     fn glide_k(&self, big: Big) -> f32 {
-        self.place.k * if big.mode != Mode::Open || self.bar_on() { 1.0 } else if self.spot().pose.side() { self.open_zoom() } else { grown(self.open_zoom()) }
+        self.place.k * if big.mode != Mode::Open { 1.0 } else if self.bar_on() || self.spot().pose.side() { self.open_zoom() } else { grown(self.open_zoom()) }
     }
 
     /// What isn't as it will be seen is drawn again.
@@ -343,7 +342,7 @@ impl App {
         let was = (self.s.pixels().to_vec(), self.s.k, self.s.at.get(), self.s.zoom.get());
         self.s.set_k(k);
         let (p, by) = (self.spot().anchor(), self.place.k / k);
-        self.s.at.set(spot_in_window(&self.s, fr, p.0 * by, p.1 * by));
+        self.s.at.set(spot_in_window(&self.s, fr, p.0 * by, p.1 * by, by));
         self.s.zoom.set((1.0, (0.0, 0.0)));
         let t = Touch { hover: self.m.hover.map(|a| a.get(now)), press: self.m.press.map(|a| a.get(now)) };
         self.scene.part = part;

@@ -64,7 +64,8 @@ pub fn defaults() -> Map<String, Value> {
         ("accent", json!("#7ef0c8")),  // Notchy: its colour, the brand's mint or the user's
         ("openSize", json!(100)),      // Notchy: how big the open island is, percent
         ("closedSize", json!(100)),    // Notchy: and the closed notch
-        ("browserSize", json!(100)),   // Notchy: and what it is over a browser
+        ("browserSize", json!(100)),   // Notchy: the closed notch over a browser
+        ("browserOpenSize", json!(100)), // Notchy: and the open one there
         ("barClear", json!(false)),    // Notchy: the small bar over a browser lets the page through
         ("teamName", json!("slash")), // Notchy: the look of a team's short name, in the Store's package
         ("autoLocation", json!(true)), // Notchy: find the city from the internet address
@@ -128,7 +129,7 @@ fn range(key: &str) -> Option<(f64, f64)> {
         "remindEvery" => (1.0, 240.0),
         "remindFor" => (5.0, 300.0),
         "quietFrom" | "quietTo" => (0.0, 1439.0),
-        "openSize" | "closedSize" | "browserSize" => (70.0, 130.0),
+        "openSize" | "closedSize" | "browserSize" | "browserOpenSize" => (70.0, 130.0),
         "focusMin" => (5.0, 180.0),
         "breakMin" => (1.0, 60.0),
         "longBreakMin" => (5.0, 60.0),
@@ -248,6 +249,10 @@ impl Features {
         for (k, v) in pick(&saved, &defaults) {
             values.insert(k, v);
         }
+        // one size was for both over a browser: it stays the open one's until that has its own
+        if saved.get("browserOpenSize").is_none() {
+            values.insert("browserOpenSize".into(), values["browserSize"].clone());
+        }
         settle(&mut values);
         Features { store, defaults, values }
     }
@@ -292,5 +297,14 @@ mod tests {
         assert_eq!(pick(&json!({ "openLook": "four", "browserSpot": "top", "accent": "red" }), &d).len(), 0);
         assert_eq!(pick(&json!({ "accent": "#12345é" }), &d).len(), 0);
         assert_eq!(pick(&json!({ "openSize": 400, "closedSize": 5, "browserSize": 90 }), &d), *json!({ "openSize": 130.0, "closedSize": 70.0, "browserSize": 90.0 }).as_object().unwrap());
+        // the open one over a browser has the size both had, until it has its own
+        let dir = std::env::temp_dir().join(format!("nova-sizes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let size = |text: &str| {
+            std::fs::write(dir.join("features.json"), text).unwrap();
+            Features::load(Store::new(dir.clone())).get()["browserOpenSize"].as_f64()
+        };
+        assert_eq!((size(r#"{"browserSize":90}"#), size(r#"{"browserSize":90,"browserOpenSize":110}"#)), (Some(90.0), Some(110.0)));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

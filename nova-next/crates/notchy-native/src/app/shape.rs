@@ -3,9 +3,10 @@ use super::*;
 
 impl App {
     /// How big the open island is beside the closed one's scale. All of it goes by this: its three
-    /// pieces, their places, the mouse and the glass. The bar over a browser goes with the closed notch.
+    /// pieces, their places, the mouse and the glass.
     pub(super) fn open_zoom(&self) -> f32 {
-        if self.bar_on() { 1.0 } else if self.tall_on() { tall::zoom(self.home.is_some()) } else { rest(sizes(self.home.is_some())) }
+        let sizes = sizes(self.home.is_some());
+        if self.bar_on() { sizes.1 / sizes.0 } else if self.tall_on() { tall::zoom(self.home.is_some()) } else { rest(sizes) }
     }
     /// How much bigger the island is now for the mouse on it.
     pub(super) fn swollen(&self, now: Instant) -> f32 {
@@ -70,7 +71,7 @@ impl App {
         let ai = self.ai_view.filter(|v| !song || v.state != ai::State::Working);
         (self.m.low, self.m.three, self.m.zoom) = (self.home.is_some() && self.place.pose == Pose::Low, self.three, self.open_zoom());
         let (size, z) = (self.open_size(), self.open_zoom());
-        self.m.bar = if self.bar_on() { Some(crate::scene::bar::size(&self.facts)) } else { self.tall_on().then_some((size.0 * z, size.1 * z, size.2 * z)) };
+        self.m.bar = self.small().then_some((size.0 * z, size.1 * z, size.2 * z));
         let next = if !held && toast && (self.facts.toast.stays || self.card.is_some() || (kept && !self.hover)) {
             Mode::Toast
         } else if !held && self.card.is_some() {
