@@ -51,7 +51,7 @@ impl Scene {
             card("GPU", &percent(load), Some((format!("{}°C", temp.round()), c)), Some(v.bars[1]))?;
         }
         let was = if let system::Boost::Done { was, .. } = &v.boost { Some((format!("was {}", percent(*was)), MINT)) } else { None };
-        card("Memory", &percent(ram), was, Some(v.bars[2]))?;
+        let memory = card("Memory", &percent(if v.pull.is_some() { v.bars[2] } else { ram }), was, Some(v.bars[2]))?;
         if let Some(n) = &v.stats {
             let (l, end, line) = (net.x + 14.0, net.x + net.w - 14.0, net.y + 36.0 - kit.line(small) / 2.0);
             s.text(kit, &format!("↑ {}", system::rate(n.tx)), small, l, line, 0.0, 120.0, false, DIM)?;
@@ -67,10 +67,8 @@ impl Scene {
             let digits = Font { tabular: true, ..font(13.0, 500) };
             self.to_right(kit, s, &format!("{b}%"), digits, x + W, ly - kit.line(digits) / 2.0, 0.0, WHITE)?;
         }
-        let (p, f, busy) = (s.snap_rect(moved(BOOST, x, y)), font(13.0, 700), v.boost == system::Boost::Busy);
-        s.fill(p, 15.0, if busy { MINT.alpha(0.55) } else { MINT })?;
-        s.fill(p, 15.0, white(0.25 * t.hover[Target::Boost.index()]))?;
-        self.middle(kit, s, p, if busy { "..." } else { "Boost" }, f, p.y + 15.0 - kit.line(f) / 2.0, PLAY_INK)?;
+        let bar = Rect::new(memory.x + 14.0, memory.y + 34.0, (memory.w - 28.0) * v.bars[2].clamp(0.0, 1.0), 5.0);
+        self.boost_button(kit, s, s.snap_rect(moved(BOOST, x, y)), bar, 0.0, (font(13.0, 700), PLAY_INK), t.hover[Target::Boost.index()], v)?;
         // what that did, or who uses the microphone or camera
         let [mic, cam] = &v.used;
         let who: Vec<String> = [("Camera", cam), ("Mic", mic)].iter().filter(|(_, u)| !u.is_empty()).map(|(n, u)| format!("{n}: {}", u.join(", "))).collect();

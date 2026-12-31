@@ -57,9 +57,13 @@ pub fn draw(kit: &Kit, s: &Surface, v: &Figures) -> Result<()> {
 }
 
 /// Whether a full-screen program is a game: Windows keeps a list of the ones it saw (`known`: a
-/// program's path, or only its folder's name), and stores have folders of their own.
+/// program's path, or only its folder's name), and stores have folders of their own. The stores' own
+/// windows are in there too, and are none.
 fn is_game(path: &str, known: &[String]) -> bool {
     let path = path.to_lowercase();
+    if [r"\epic games\launcher\", r"\epic games\epic online services\", r"\riot games\riot client\"].iter().any(|n| path.contains(n)) {
+        return false;
+    }
     let folders: Vec<_> = path.split('\\').collect();
     let among = |name: &str| folders[..folders.len() - 1].contains(&name);
     ["games", "steamapps", "epic games", "xboxgames", "riot games"].iter().any(|n| among(n)) || known.iter().any(|k| *k == path || among(k))
@@ -252,7 +256,7 @@ mod tests {
     #[test]
     fn knows_a_game() {
         let known = ["c:\\stuff\\race\\race.exe".to_string(), "grand race v".into()];
-        for (path, game) in [("C:\\Stuff\\Race\\Race.exe", true), ("E:\\Grand Race V\\play.exe", true), ("D:\\Games\\X\\x.exe", true), ("C:\\Program Files (x86)\\Steam\\steamapps\\common\\y\\y.exe", true), ("C:\\Program Files\\Google\\Chrome\\chrome.exe", false), ("C:\\Tools\\games", false)] {
+        for (path, game) in [("C:\\Stuff\\Race\\Race.exe", true), ("E:\\Grand Race V\\play.exe", true), ("D:\\Games\\X\\x.exe", true), ("C:\\Program Files (x86)\\Steam\\steamapps\\common\\y\\y.exe", true), ("C:\\Program Files\\Google\\Chrome\\chrome.exe", false), ("C:\\Tools\\games", false), ("C:\\Program Files (x86)\\Epic Games\\Launcher\\Portal\\Binaries\\Win64\\EpicGamesLauncher.exe", false), ("C:\\Riot Games\\Riot Client\\RiotClientServices.exe", false), ("C:\\Program Files\\Epic Games\\Fortnite\\f.exe", true)] {
             assert_eq!(is_game(path, &known), game, "{path}");
         }
     }

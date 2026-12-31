@@ -25,12 +25,31 @@ pub(super) fn full_bars(s: &Surface, r: Rect, v: &system::View) -> [Rect; 4] {
     })
 }
 
+fn meter_fonts() -> (Font, Font) {
+    (Font { size: 20.0, ..TIME }, Font { tabular: true, ..font(13.0, 400) })
+}
+fn percent(p: f32) -> String {
+    format!("{}%", (p * 100.0).round())
+}
+
 impl Scene {
+    /// The Memory card's number and its button.
+    pub(super) fn memory(&self, kit: &Kit, s: &Surface, r: Rect, v: &system::View, hover: f32) -> Result<()> {
+        let (big, small) = meter_fonts();
+        let pill = boost_pill(r);
+        let (x, y) = (r.x + if v.gpu.is_some() { 345.337 } else { 266.0 }, pill.y + 30.0);
+        // (while it is seen working the number goes down with its bar)
+        let ram = percent(if v.pull.is_some() { v.bars[2] } else { v.stats.as_ref().map_or(0.0, |n| n.ram) });
+        s.text(kit, &ram, big, x, y - 10.9, 0.0, 1000.0, false, WHITE)?;
+        if let system::Boost::Done { was, .. } = &v.boost {
+            s.text(kit, &format!("was {}", percent(*was)), small, x + kit.measure(&ram, big) + 6.0, y - 3.7, 0.0, 1000.0, false, MINT)?;
+        }
+        self.boost_button(kit, s, s.snap_rect(pill), full_bars(s, r, v)[2], 1.0, (font(12.0, 700), Rgba(6.0, 38.0, 27.0, 1.0)), hover, v)
+    }
     pub(super) fn system(&self, kit: &Kit, s: &Surface, r: Rect, v: &system::View, t: &Touch, bars: bool) -> Result<()> {
         let (x, h) = (r.x + 16.0, system_row(r));
         let (name, sub) = (font(12.0, 500), Font { tabular: true, ..font(12.0, 400) });
-        let big = Font { size: 20.0, ..TIME };
-        let small = Font { tabular: true, ..font(13.0, 400) };
+        let (big, small) = meter_fonts();
         // a number with a word after it and its bar; its middle at `y`
         let meter = |x: f32, w: f32, y: f32, h: f32, label: &str, value: String, after: Option<(String, Rgba)>| -> Result<()> {
             panel(kit, s, s.snap_rect(Rect::new(x, y - h / 2.0, w, h)), 16.0)?;
@@ -42,7 +61,6 @@ impl Scene {
             }
             s.fill(s.snap_rect(Rect::new(x, y + 22.5, w, 5.0)), 3.0, white(0.14))
         };
-        let percent = |p: f32| format!("{}%", (p * 100.0).round());
         // the internet, and the battery
         let first = h.max(77.0);
         panel(kit, s, s.snap_rect(Rect::new(x, 54.0, 306.663, first)), 16.0)?;
@@ -63,26 +81,20 @@ impl Scene {
         // the processor, the graphics card, the memory
         let (second, top) = (h.max(71.0), 62.0 + h);
         let y = top + second / 2.0;
-        let (cpu, ram) = v.stats.as_ref().map_or((0.0, 0.0), |n| (n.cpu, n.ram));
+        let cpu = v.stats.as_ref().map_or(0.0, |n| n.cpu);
         let w = if v.gpu.is_some() { 150.663 } else { 230.0 };
         meter(x, w, y, second, "CPU", percent(cpu), None)?;
         if let Some((load, temp)) = v.gpu {
             let c = if temp >= 85.0 { BAD } else if temp >= 75.0 { FAIR } else { DIM };
             meter(x + w + 8.0, w, y, second, "GPU", percent(load), Some((format!("{}°C", temp.round()), c)))?;
         }
-        let was = match &v.boost {
-            system::Boost::Done { was, .. } => Some((format!("was {}", percent(*was)), MINT)),
-            _ => None,
-        };
-        meter(x + 468.0 - w, w, y, second, "Memory", percent(ram), was)?;
-        let (p, f, ink) = (s.snap_rect(boost_pill(r)), font(12.0, 700), Rgba(6.0, 38.0, 27.0, 1.0));
-        let busy = v.boost == system::Boost::Busy;
-        s.fill(p, 11.0, if busy { MINT.alpha(0.55) } else { MINT })?;
-        s.fill(p, 11.0, white(0.25 * t.hover[Target::Boost.index()]))?;
-        let word = if busy { "..." } else { "Boost" };
-        s.text(kit, word, f, p.x + (p.w - kit.measure(word, f)) / 2.0, p.y + 11.0 - kit.line(f) / 2.0, 0.0, 1000.0, false, ink)?;
+        meter(x + 468.0 - w, w, y, second, "Memory", String::new(), None)?;
         for b in full_bars(s, r, v).into_iter().filter(|b| bars && b.w > 0.0) {
             s.fill(b, 3.0, MINT)?;
+        }
+        // (while it works it goes over the still picture with the bars)
+        if bars || v.pull.is_none() {
+            self.memory(kit, s, r, v, t.hover[Target::Boost.index()])?;
         }
 
         // the brightness, and who uses the microphone or camera

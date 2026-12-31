@@ -95,13 +95,25 @@ impl Scene {
     }
 
     /// The System tab's bars over a still picture drawn without them, straight into the pixels as
-    /// the wave is. Gives back the part they are in.
-    pub fn bars(&self, s: &Surface, fr: &Frame, f: &Facts) -> Rect {
+    /// the wave is. Boost at work goes over it too.
+    pub fn bars(&self, kit: &Kit, s: &Surface, fr: &Frame, v: &system::View, hover: f32) -> Result<()> {
         let r = Rect { x: s.snap(fr.room().x), ..fr.room() };
-        for b in full_bars(s, r, &f.sys).into_iter().filter(|b| b.w > 0.0) {
+        for b in full_bars(s, r, v).into_iter().filter(|b| b.w > 0.0) {
             s.pill(b, (3f32.min(b.w / 2.0), 2.5), MINT);
         }
-        Rect::new(r.x + 16.0, 112.0, 468.0, 96.0)
+        if v.pull.is_none() {
+            return Ok(());
+        }
+        s.begin_over(self.bars_box(s, fr, v));
+        let drawn = self.memory(kit, s, r, v, hover);
+        s.pop_box();
+        s.end().and(drawn)
+    }
+    /// The part of the picture that is drawn by `bars`.
+    pub fn bars_box(&self, s: &Surface, fr: &Frame, v: &system::View) -> Rect {
+        let r = Rect { x: s.snap(fr.room().x), ..fr.room() };
+        let all = Rect::new(r.x + 16.0, 112.0, 468.0, 96.0);
+        if v.pull.is_some() { all.with(pull::pull_box(r)) } else { all }
     }
 
     pub(super) fn eq(&self, s: &Surface, x: f32, y: f32, size: (f32, f32, f32), t: Option<f32>, n: usize) -> Result<()> {

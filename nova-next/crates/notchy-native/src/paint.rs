@@ -511,14 +511,18 @@ impl Surface {
             self.rt.Clear(Some(&D2D1_COLOR_F::default()));
         }
     }
-    /// Draws over the picture that is there, in this box only.
-    pub fn begin_in(&self, r: Rect) {
+    /// Draws in this box only, on what is there; pop_box() ends it.
+    pub fn begin_over(&self, r: Rect) {
         unsafe {
             self.rt.BeginDraw();
             self.transform(&Matrix3x2::identity());
             self.rt.PushAxisAlignedClip(&self.snap_rect(r).d2d(), D2D1_ANTIALIAS_MODE_ALIASED);
-            self.rt.Clear(None);
         }
+    }
+    /// The same, with nothing left in it.
+    pub fn begin_in(&self, r: Rect) {
+        self.begin_over(r);
+        unsafe { self.rt.Clear(None) }
     }
     pub fn end(&self) -> Result<()> {
         unsafe {

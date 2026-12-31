@@ -195,9 +195,7 @@ impl App {
         if self.oops_until.is_some_and(|t| now >= t) {
             (self.oops_until, self.facts.oops, self.dirty) = (None, None, true);
         }
-        if self.boost_until.is_some_and(|t| now >= t) {
-            (self.boost_until, self.facts.sys.boost, self.dirty) = (None, system::Boost::Idle, true);
-        }
+        self.boost_ends(now);
         if self.copied_until.is_some_and(|t| now >= t) {
             (self.copied_until, self.facts.copied, self.dirty) = (None, false, true);
         }

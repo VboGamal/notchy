@@ -1,5 +1,5 @@
 // Notchy, Copyright (C) 2026 Ahmad Gamal Eldin. Based on Nova Island, Copyright (C) 2026 AmerTech. GPL v3, see LICENSE.
-//! The System tab: its numbers and Boost.
+//! The System tab: its numbers.
 use super::*;
 
 impl App {
@@ -58,27 +58,5 @@ impl App {
             }
         }
         self.dirty |= was != self.facts.sys && self.mode == Mode::Open && self.facts.tab == 4;
-    }
-
-    /// The Memory card's button.
-    pub(super) fn boost(&mut self) {
-        if self.facts.sys.boost == system::Boost::Busy {
-            return;
-        }
-        // a hidden trial cleans only a folder it was given, and leaves the programs alone
-        let (folder, programs) = if self.trial.hidden { (std::env::var_os("NOTCHY_BOOST_DIR").map(Into::into), false) } else { (crate::boost::temp_folder(), true) };
-        (self.facts.sys.boost, self.boost_until, self.dirty) = (system::Boost::Busy, None, true);
-        self.in_the_back(move || Event::Boosted(crate::boost::run(folder, programs)));
-    }
-
-    pub(super) fn boosted(&mut self, now: Instant, d: crate::boost::Done) {
-        if self.trial.hidden {
-            self.sent.push(format!("boosted {}", d.said));
-        }
-        self.load(now, 2, d.ram);
-        if let Some(n) = &mut self.facts.sys.stats {
-            n.ram = d.ram;
-        }
-        (self.facts.sys.boost, self.boost_until, self.dirty) = (system::Boost::Done { was: d.was, said: d.said }, Some(now + Duration::from_secs(10)), true);
     }
 }

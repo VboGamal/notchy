@@ -31,6 +31,8 @@ pub struct View {
     /// the bars on their way: CPU, graphics card, memory, battery
     pub bars: [f32; 4],
     pub boost: Boost,
+    /// seconds since its press, and since its end: its picture moves
+    pub pull: Option<(f32, Option<f32>)>,
 }
 /// The Memory card's button: its press on the way, or what it did, for a moment.
 #[derive(Clone, Default, Debug, PartialEq)]

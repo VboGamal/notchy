@@ -38,10 +38,15 @@ impl App {
         // over a browser and on a side there is only the whole picture: no part of it is put back alone
         let bar_up = (self.facts.bar.is_some() || self.facts.tall.is_some()) && self.mode == Mode::Open;
         let travels = tool || hops || self.m.moving(now) || self.fade > 0 || self.shaken.is_some();
-        let moving = travels || self.party.is_some();
+        let pulls = self.pull_step(now);
+        // Boost at work goes over a still picture, as the bars do; a moving theme or the upright panel is drawn whole
+        let over = pulls && !bar_up && self.over_fx.is_none() && self.scene.fx.is_none();
+        let moving = travels || self.party.is_some() || pulls && !over;
         // an alert that stands still, with only its rings or its icon on their way: sixty pictures a second show it
         if !travels && moving && self.shown && !self.dirty && self.mode != Mode::Peek && now - self.drawn_at < PARTY_EVERY {
-            self.look = self.look.min(self.drawn_at + PARTY_EVERY);
+            if self.party.is_some() {
+                self.look = self.look.min(self.drawn_at + PARTY_EVERY);
+            }
             return Ok(Due::Later);
         }
         // Landing is a frame of its own: the last one drawn on the move was still on its way, far from
@@ -91,7 +96,7 @@ impl App {
         };
         let meters = self.mode == Mode::Open && self.facts.tab == 4 && !bar_up;
         // where only a button's light landed, its own place is enough
-        let light = landed && self.lit_only && (self.under.is_some() || !(wave || meters));
+        let light = landed && !pulls && self.lit_only && (self.under.is_some() || !(wave || meters));
         self.dirty |= landed && !light;
         // a moving theme goes on under all of it
         let live = self.fx_runs();
@@ -110,8 +115,14 @@ impl App {
             self.drawn_bar = bar;
             return Ok(if wave || live { Due::Wave } else { Due::Later });
         }
-        if meters && !moving && !light && self.shown && !self.dirty && bar != self.drawn_bar && self.under.is_some() {
+        if meters && pulls && !moving && self.shown && !self.dirty && now - self.drawn_at < PARTY_EVERY {
+            return Ok(Due::Later);
+        }
+        if meters && !moving && !light && self.shown && !self.dirty && (bar != self.drawn_bar || pulls) && self.under.is_some() {
             self.draw_wave(now);
+            if pulls {
+                self.film(now, now.elapsed().as_secs_f32() * 1000.0, false)?;
+            }
             self.drawn_bar = bar;
             return Ok(Due::Later);
         }
@@ -155,7 +166,7 @@ impl App {
         // a second of the timer in a still picture: only its own box, in the picture and on the screen
         let still = !bar_up && !moving && !light && self.over_fx.is_none() && self.shown && !self.dirty && !wave && !meters && (self.timer.active() || (self.mode == Mode::Compact && self.facts.ai_shown().is_some())) && self.facts.rec.is_none() && self.facts.face != Face::Ring;
         // a button that lights up: only its own place, the rest of the picture stays
-        let button = (!bar_up && (moving || light) && self.mode == Mode::Open && self.shown && !self.dirty && bar == self.drawn_bar && self.fade == 0 && self.shaken.is_none() && self.party.is_none() && !self.m.travels(now) && self.over_fx.is_none() && self.scene.fx.is_none()).then(|| {
+        let button = (!bar_up && (moving || light) && self.mode == Mode::Open && self.shown && !self.dirty && bar == self.drawn_bar && self.fade == 0 && self.shaken.is_none() && self.party.is_none() && !pulls && !self.m.travels(now) && self.over_fx.is_none() && self.scene.fx.is_none()).then(|| {
             let p = Places::new(&self.kit, fr.room(), &self.facts, &fr.tabs);
             let b = self.m.lit(now).chain(self.lit_last.iter().copied()).map(|i| p.area(i)).reduce(|a, b| a.with(b))?;
             // what moves on its own over the picture is not in it: a box across that is the whole picture's
@@ -213,7 +224,7 @@ impl App {
             }
             self.kit.trim();
             if wave || meters {
-                let r = if meters { self.scene.bars(&self.s, &fr, &Facts { sys: Default::default(), ..self.facts.clone() }) } else if self.mode == Mode::Card { self.scene.time_bar(&self.s, &fr, None) } else { self.scene.wave(&self.kit, &self.s, &fr, &self.facts, None) };
+                let r = if meters { self.scene.bars_box(&self.s, &fr, &self.facts.sys) } else if self.mode == Mode::Card { self.scene.time_bar(&self.s, &fr, None) } else { self.scene.wave(&self.kit, &self.s, &fr, &self.facts, None) };
                 let k = self.s.k;
                 let (left, top) = ((at.0 + (r.x * k) as i32 - 1).clamp(0, self.s.w - 1), (at.1 + (r.y * k) as i32 - 1).clamp(0, self.s.h - 1));
                 // never past the picture's edge
@@ -319,7 +330,8 @@ impl App {
         if self.mode == Mode::Card {
             self.scene.time_bar(&self.s, fr, self.time_left());
         } else if self.mode == Mode::Open && self.facts.tab == 4 {
-            self.scene.bars(&self.s, fr, &self.facts);
+            // (the still picture has none of it, and an error is the next whole picture's to tell)
+            let _ = self.scene.bars(&self.kit, &self.s, fr, &self.facts.sys, self.m.hover[Target::Boost.index()].get(now));
         } else {
             self.scene.wave(&self.kit, &self.s, fr, &self.facts, Some(self.clock(now)));
         }

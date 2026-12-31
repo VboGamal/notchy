@@ -405,7 +405,7 @@ pub fn run(refs: &str, out: &str) -> Result<()> {
     let whole = s.pixels().to_vec();
     scene.draw(&kit, &s, &Frame { wave: None, ..fr }, &f([0.3, 0.2, 0.6, 0.5]), &Touch::default())?;
     let at = std::time::Instant::now();
-    scene.bars(&s, &fr, &f([0.3, 0.2, 0.6, 0.5]));
+    scene.bars(&kit, &s, &fr, &f([0.3, 0.2, 0.6, 0.5]).sys, 0.0)?;
     println!("the bars alone: {:.2} ms, at most {} off", at.elapsed().as_secs_f32() * 1000.0, whole.iter().zip(s.pixels()).map(|(a, b)| a.abs_diff(*b)).max().unwrap());
     // the other looks: open, closed, with a song, and floating
     s.at.set((0, 0));

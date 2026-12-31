@@ -32,6 +32,7 @@ mod recording;
 mod timing;
 mod volume;
 mod notes;
+mod boosting;
 mod numbers;
 mod player;
 mod places;
@@ -923,6 +924,7 @@ struct App {
     install_now: bool,
     /// until when what Boost did is said
     boost_until: Option<Instant>,
+    pull: boosting::Pull,
     /// the still picture under the wave, and where the wave is (device pixels)
     under: Option<(RECT, Vec<u8>)>,
     /// a moving theme: its clock, how old this opening is, how fast it runs, the beat it hears, when
@@ -1256,7 +1258,7 @@ pub fn run(trial: Trial) -> Result<()> {
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, note_h: 0.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), news: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             three, slip: None, wings: None, glide: None, alert: None, glides: false, no_glide: None, glass_wait: None, home: None, bar: bar::Bar::new(), turned: (0, None), mouse: None,
             glass_asked: false, glass_at: None, next_glass: Vec::new(), fade: 0,
-            start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, fx: Moving { t: 3.0, age: 0.0, rate: 0.0, beat: fx::Beat::default(), at: now }, over_fx: None, fx_first: None, lifting: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), layout: HKL::default(), failed: 0,
+            start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, pull: Default::default(), under: None, fx: Moving { t: 3.0, age: 0.0, rate: 0.0, beat: fx::Beat::default(), at: now }, over_fx: None, fx_first: None, lifting: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), layout: HKL::default(), failed: 0,
         };
         app.m.side = app.place.pose.side();
         app.show_side();
@@ -1428,6 +1430,9 @@ impl App {
             }
             if self.bright_due.is_some() {
                 until = until.min(self.bright_sent + BRIGHT_EVERY);
+            }
+            if self.facts.sys.pull.is_some() {
+                until = until.min(self.drawn_at + PARTY_EVERY);
             }
             if self.gliding(now) {
                 until = until.min(self.drawn_at + BARS_EVERY);
@@ -1832,6 +1837,10 @@ impl App {
         // a film on the second display leaves the island on the first
         self.screened = v["fs"] == true && v["fsOn"].as_i64() == Some(unsafe { MonitorFromPoint(POINT { x: self.place.left, y: self.place.top }, MONITOR_DEFAULTTONEAREST) }.0 as i64);
         self.covered = self.full && self.screened;
+        // the notch is back at once: the figures don't stay over it until the next second
+        if !self.full && !self.trial.hidden {
+            self.game = (0, None);
+        }
         let rec = v["rec"] == true;
         self.dirty |= rec != self.recording;
         self.recording = rec;
