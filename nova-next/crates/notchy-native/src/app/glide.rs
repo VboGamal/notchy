@@ -215,7 +215,7 @@ impl App {
         if self.glide.as_ref().is_some_and(|g| g.on) {
             return;
         }
-        if !self.three || self.spot().pose.side() || self.is_line() || theme::moving() || self.recording || self.no_glide {
+        if !self.three || (self.is_line() && !self.spot().pose.side()) || theme::moving() || self.recording || self.no_glide {
             self.glide = None;
             return;
         }
@@ -244,7 +244,7 @@ impl App {
     }
     /// The scale the open island's pictures are made at: its biggest.
     fn glide_k(&self) -> f32 {
-        self.place.k * if self.bar_on() { 1.0 } else { grown(self.open_zoom()) }
+        self.place.k * if self.bar_on() { 1.0 } else if self.spot().pose.side() { self.open_zoom() } else { grown(self.open_zoom()) }
     }
 
     /// What isn't as it will be seen is drawn again.
@@ -325,7 +325,7 @@ impl App {
         let opens = self.mode == Mode::Open || m.open.0[0].get(now) > 0.0 || m.tint.get(now) > 0.0;
         self.glide.is_some()
             && (self.shown || hops)
-            && !(self.covered || self.away || self.recording || self.is_line() || self.press.is_some() || self.mode > Mode::Compact && self.mode != Mode::Open)
+            && !(self.covered || self.away || self.recording || (self.is_line() && !self.spot().pose.side()) || self.press.is_some() || self.mode > Mode::Compact && self.mode != Mode::Open)
             && [&m.toast, &m.card, &m.peek].into_iter().all(gone)
             && !m.pull.moving(now)
             && self.party.is_none()
@@ -344,21 +344,36 @@ impl App {
         let (w, h, r) = (m.w.get(t) * by * k, m.h.get(t) * by * k, m.r.get(t).max(0.0) * by * k);
         let (o, (ax, ay), (wide, tall)) = ((p.x() as f32 - g.at.0 as f32, p.y() as f32 - g.at.1 as f32), p.anchor(), (self.s.w as f32, self.s.h as f32));
         // as spot_in_window, between the pixels
-        let x = o.0 + (ax * k - w / 2.0).clamp(4.0 * k, (wide - w - 4.0 * k).max(4.0 * k));
-        let y = o.1 + if p.pose == Pose::Top { 0.0 } else { (ay * k).clamp(0.0, (tall - h - 6.0 * k).max(0.0)) };
+        let side = p.pose.side();
+        let x = o.0 + match p.pose {
+            Pose::Left => 0.0,
+            Pose::Right => wide - w,
+            _ => (ax * k - w / 2.0).clamp(4.0 * k, (wide - w - 4.0 * k).max(4.0 * k)),
+        };
+        let y = o.1 + match p.pose {
+            Pose::Top => 0.0,
+            Pose::Low => (ay * k).clamp(0.0, (tall - h - 6.0 * k).max(0.0)),
+            _ => (ay * k - h / 2.0).clamp(4.0 * k, (tall - h - 4.0 * k).max(4.0 * k)),
+        };
         // (to another place it goes closed: the open one isn't drawn)
         let (f, mid) = (if g.open.w > 0.0 { g.open } else { Rect::new(0.0, 0.0, w, h) }, x + w / 2.0);
         let big = self.open_zoom() * by * k / self.glide_k();
-        let fold = if bar { 0.0 } else { m.fold.get(t) };
+        let fold = if bar || side { 0.0 } else { m.fold.get(t) };
         let big = big + (w / f.w - big) * fold;
         let words = big * m.open.0[2].get(t);
-        // the bar's words stay in its middle, the open island's hang from its top
-        let down = |z: f32, off: f32| if bar { y + h / 2.0 - (f.y + f.h / 2.0) * z } else { y + off - f.y * z };
-        let across = |z: f32| mid - (f.x + f.w / 2.0) * z;
+        // the bar's words stay in its middle, the open island's hang from its top; on a side they come in with its far end
+        let down = |z: f32, off: f32| if bar || side { y + h / 2.0 - (f.y + f.h / 2.0) * z } else { y + off - f.y * z };
+        let across = |z: f32| match p.pose {
+            Pose::Left => x + w - (f.x + f.w) * z,
+            Pose::Right => x - f.x * z,
+            _ => mid - (f.x + f.w / 2.0) * z,
+        };
         let one = |v: f32| v.clamp(0.0, 1.0);
         let (tint, hops) = (one(m.tint.get(t)), self.hop.is_some() || self.near.moving(t) || self.near.to < 1.0);
-        let shut = if hops { 1.0 } else { one(m.info.0[0].get(t) + m.compact.0[0].get(t)) * (1.0 - tint) };
-        let seen = !hops as u8 as f32;
+        // the thin handle comes when the rest is nearly as thin
+        let thin = if self.line && side { scene::thin(w / k, h / k) } else { 0.0 };
+        let shut = if hops { 1.0 } else if self.line && side { one(thin * 2.0) } else { one(m.info.0[0].get(t) + m.compact.0[0].get(t)) * (1.0 - tint) };
+        let seen = if hops { 0.0 } else { one(2.0 - thin * 2.0) };
         let mut l = [0.0; N];
         let mut put = |i: usize, v: [f32; EACH]| l[i * EACH..][..EACH].copy_from_slice(&v);
         if let Some((v, at)) = self.wings.as_ref().zip(self.wing_at(t, false)) {
@@ -376,11 +391,22 @@ impl App {
         put(COVER, [mid - 8.0 * z, y + h / 2.0 - 8.0 * z, z, z, seen * (1.0 - tint)]);
         put(WORDS, [across(words), down(words, h / 2.0 * (1.0 - m.open.0[2].get(t))), words, words, seen * one(m.open.0[0].get(t))]);
         put(SHUT, [o.0, o.1, 1.0, 1.0, shut]);
-        l[CUT..ALL].copy_from_slice(&[x, y, x + w, y + h, r.min(h / 2.0)]);
+        // (past the edge it is on, so that its corners there are square)
+        let past = 60.0 * k;
+        l[CUT..ALL].copy_from_slice(&[if p.pose == Pose::Left { x - past } else { x }, y, x + w + if p.pose == Pose::Right { past } else { 0.0 }, y + h, r.min(h / 2.0)]);
         let ((dx, dy), alpha, z) = hop_look(p.pose, self.near.get(t));
         let (cx, cy) = (mid, y + h / 2.0);
         l[ALL..].copy_from_slice(&[dx * k + cx * (1.0 - z), dy * k + cy * (1.0 - z), z, z, one(alpha) * self.bar.seen(t)]);
         l
+    }
+
+    /// The corner of the island in its own window while Windows moves it.
+    pub fn glide_at(&self, now: Instant) -> Option<(f32, f32)> {
+        let g = self.glide.as_ref().filter(|g| g.on)?;
+        let (l, p) = (self.glide_look(g, now), self.spot());
+        let w = self.m.w.get(now) * self.swollen(now) * p.k;
+        let left = if p.pose == Pose::Left { l[CUT + 2] - w } else { l[CUT] };
+        Some((left + (g.at.0 - p.x()) as f32, l[CUT + 1] + (g.at.1 - p.y()) as f32))
     }
 
     /// Windows moves it, and draws only what is new in it; when there is something to do again.

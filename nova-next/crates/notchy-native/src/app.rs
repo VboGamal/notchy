@@ -486,7 +486,8 @@ impl Moves {
             [self.w, self.h, self.r] = [size.0, size.1, size.2].map(Anim::new);
         }
         let swells = !open && mode != Mode::Toast && (self.w.to - size.0).abs() == SWELL.0 && (self.h.to - size.1).abs() == SWELL.1;
-        let low = self.bar.is_some();
+        // (on a side nothing is beside it to wait for)
+        let low = self.bar.is_some() || (self.side && self.three);
         let (dur, curve) = if low && opened { (0.42, bar::GLIDE) } else if low && !open && !swells { (0.28, bar::GLIDE) } else if opened && self.three { (0.5, QUART) } else if shuts && !low { (SHUT_FOR, BACK) } else if shuts { (0.28, QUART) } else if swells { (0.16, OUT) } else if shrinking { (0.4, SOFT) } else { (0.5, SPRING) };
         let on = open as u8 as f32;
         // the pieces beside it go first
@@ -2583,7 +2584,12 @@ impl App {
     }
     /// A device pixel of the window in the island's own px, as its words are placed.
     fn inward(&self, x: i32, y: i32) -> (f32, f32) {
-        let (at, unit) = (self.s.at.get(), self.unit(Instant::now()));
+        let now = Instant::now();
+        let (at, unit) = (self.s.at.get(), self.unit(now));
+        // moved by Windows, it isn't where this window's own picture is
+        if let Some((left, top)) = self.glide_at(now) {
+            return ((x as f32 - left) / unit + self.island(now).x, (y as f32 - top) / unit);
+        }
         ((x as f32 - at.0 as f32 - WIN_W / 2.0 * self.s.k) / unit + WIN_W / 2.0, (y - at.1) as f32 / unit)
     }
 

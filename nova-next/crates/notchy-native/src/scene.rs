@@ -28,6 +28,10 @@ pub const TOAST: (f32, f32, f32) = (340.0, 34.0, 17.0);
 pub const CARD_R: f32 = 30.0;
 pub const PEEK: (f32, f32, f32) = (400.0, 78.0, 28.0);
 pub const LINE: (f32, f32, f32) = (120.0, 4.0, 2.0);
+/// How much of a thin line (or a handle on a side) an island this big is: 1 is all of it.
+pub fn thin(w: f32, h: f32) -> f32 {
+    1.0 - ((w.min(h) - 6.0) / 22.0).clamp(0.0, 1.0)
+}
 
 const MINT: Rgba = Rgba(126.0, 240.0, 200.0, 1.0);
 const WHITE: Rgba = Rgba(255.0, 255.0, 255.0, 1.0);
@@ -1809,12 +1813,18 @@ impl Scene {
         }
         if matches!(self.part, Some(Part::Words | Part::Shadow)) {
         } else if fr.is_line {
-            s.fill(shape, fr.r, match &f.sys.used {
+            // its colour comes as it gets thin: on the whole open island it covered the words
+            let thin = thin(fr.w, fr.h);
+            if thin < 1.0 {
+                self.surface(kit, s, sr, shape, fr, (0.0, None))?;
+            }
+            let c = match &f.sys.used {
                 [_, cam] if !cam.is_empty() => GREEN,
                 [mic, _] if !mic.is_empty() => ORANGE,
                 _ if f.mic_off => ALARM,
                 _ => MINT.alpha(0.95),
-            })?;
+            };
+            s.fill(shape, fr.r, c.alpha(thin))?;
         } else {
             let smoke = if f.face == Face::Smoke { closed } else { 0.0 };
             // a song's own colour, while it has the closed notch
