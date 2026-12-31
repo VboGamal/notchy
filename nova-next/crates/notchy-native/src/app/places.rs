@@ -8,7 +8,7 @@ impl App {
         if self.line && !self.place.pose.side() { Place { down: 0.0, pose: Pose::Top, ..self.place } } else { self.place }
     }
 
-    /// The thin line over a browser's tabs.
+    /// The thin line over a browser's tabs, or everywhere when Settings says so.
     pub(super) fn update_line(&mut self, now: Instant) {
         // it is where it belongs that counts, not where it went
         let p = self.home.unwrap_or(self.place);
@@ -18,7 +18,8 @@ impl App {
         let k = p.k;
         let (w, h, _) = if self.mode == Mode::Compact { COMPACT } else { IDLE };
         let (x, y) = (p.x() as f32 + (p.anchor().0 - w / 2.0) * k, p.top as f32 + p.down * k);
-        let want = self.facts.rec.is_none() && self.features.bool("browserLine") && self.browser.is_some_and(|b| x < b.right as f32 && x + w * k > b.left as f32 && y < b.top as f32 + TAB_BAND * k && y + h * k > b.top as f32);
+        let over = |b: RECT| x < b.right as f32 && x + w * k > b.left as f32 && y < b.top as f32 + TAB_BAND * k && y + h * k > b.top as f32;
+        let want = self.facts.rec.is_none() && (self.features.bool("lineAlways") || self.features.bool("browserLine") && self.browser.is_some_and(over));
         let there = self.hop.map_or(self.line || self.home.is_some(), |h| h.away);
         if !self.steady.due(now, want, there) || self.hop.is_some() {
             return;
@@ -41,6 +42,7 @@ impl App {
     pub(super) fn over_browser(&self, p: Place) -> Option<Place> {
         let at = POINT { x: p.left + p.width / 2, y: p.top };
         match self.features.get()["browserSpot"].as_str() {
+            _ if self.features.bool("lineAlways") => None,
             Some("line") => None,
             // it was put somewhere there
             _ if let Some(put) = self.browser_place() => Some(put),
@@ -178,10 +180,11 @@ impl App {
 
     pub(super) fn go_to(&mut self, to: Place) {
         let was = std::mem::replace(&mut self.place, to);
-        if was.k != to.k {
+        let size = to.size();
+        // (the same scale can still need another window: a bigger open island there, or a side's height)
+        if was.k != to.k || was.size() != size {
             // to or from a browser on the same display only the size is another: the song stays
             // shortcut: its cover keeps the pixels it had until the next song
-            let size = to.size();
             let made = if was.left == to.left && was.width == to.width && self.card.is_none() { Kit::new(to.k).and_then(|kit| Surface::new(&kit, size.0, size.1, to.k).map(|s| (kit, s))).ok() } else { None };
             match made {
                 Some((kit, s)) => {

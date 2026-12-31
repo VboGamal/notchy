@@ -1480,7 +1480,7 @@ impl App {
     /// Settings changed something.
     fn settle(&mut self, now: Instant) {
         let found_by_itself = self.features.bool("autoLocation");
-        let spot = |f: &Features| (f.bool("browserLine"), f.get()["browserSpot"].clone());
+        let spot = |f: &Features| ((f.bool("browserLine"), f.bool("lineAlways")), f.get()["browserSpot"].clone());
         let was = spot(&self.features);
         self.features = Features::load(Store::new(self.dir.clone()));
         let moves = spot(&self.features) != was;

@@ -56,6 +56,8 @@
     'See-through over the browser': 'شفافة فوق المتصفح',
     'At the bottom': 'تحت',
     'On the side': 'على الجنب',
+    'Always a thin line': 'خط رفيع طول الوقت',
+    'The closed notch hides everywhere; rest on the line at the top for a second': 'النوتش المقفولة بتختفي في كل مكان، اقف على الخط اللي فوق ثانية وتفتح',
     'Goes above the taskbar; click it or rest on it for a second': 'بتنزل فوق شريط المهام، دوس عليها أو اقف عليها ثانية',
     'A thin handle on the left edge; click it or rest on it for a second': 'خط رفيع على الشمال، دوس عليه أو اقف عليه ثانية',
     'A thin line over the tabs; rest on it for a second': 'خط رفيع فوق التابات، اقف عليه ثانية',

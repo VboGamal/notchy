@@ -60,6 +60,7 @@ pub fn defaults() -> Map<String, Value> {
         ("closedTheme", json!(false)), // Notchy: the closed notch wears the theme too (off: black under all of them)
         ("closedSong", json!("full")), // Notchy: a song on the closed notch
         ("openLook", json!("three")),  // Notchy: the open island is three pieces side by side, or one card
+        ("lineAlways", json!(false)),  // Notchy: the closed notch is the thin line everywhere, not only over a browser
         ("browserSpot", json!("bottom")), // Notchy: where it goes from over a browser's tabs (browserLine)
         ("accent", json!("#7ef0c8")),  // Notchy: its colour, the brand's mint or the user's
         ("openSize", json!(100)),      // Notchy: how big the open island is, percent
