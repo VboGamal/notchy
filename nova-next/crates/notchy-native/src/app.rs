@@ -1148,7 +1148,9 @@ pub fn run(trial: Trial) -> Result<()> {
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst, lpszClassName: class, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
         let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT, class, w!("Notchy native"), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst), None)?;
         // Ctrl+Alt+I, unless the current Notchy runs and has it
-        let _ = RegisterHotKey(Some(hwnd), 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'I' as u32);
+        if !trial.hidden {
+            let _ = RegisterHotKey(Some(hwnd), 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'I' as u32);
+        }
 
         let (tx, rx) = channel();
         let window = hwnd.0 as isize;
