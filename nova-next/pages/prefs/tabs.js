@@ -1,4 +1,4 @@
-// my version (Notchy): Settings as eight tabs along the top. The rows are moved, not rebuilt, so their
+// my version (Notchy): Settings as nine tabs along the top. The rows are moved, not rebuilt, so their
 // listeners stay. The pages keep their ids (prefs.js, the search and the app go by them): island is
 // the Notch tab, themes-page is Appearance, connections is Updates. What no tab takes stays in #old.
 (() => {
@@ -85,7 +85,7 @@
     island: '<svg viewBox="0 0 24 24"><path d="M2 5h20M5 5v5a4 4 0 0 0 4 4h6a4 4 0 0 0 4-4V5"/></svg>',
     connections: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4L3 9.5M3 4v5.5h5.5M4 13a8 8 0 0 0 14.3 4l2.7-2.5M21 20v-5.5h-5.5"/></svg>',
   };
-  const NAMES = { general: 'General', 'themes-page': 'Appearance', island: 'Notch', widgets: 'Widgets', faith: 'Prayer & Dhikr', matches: 'Matches', alerts: 'Alerts & Privacy', connections: 'Updates' };
+  const NAMES = { general: 'General', 'themes-page': 'Appearance', island: 'Notch', widgets: 'Widgets', faith: 'Prayer & Dhikr', matches: 'Matches', alerts: 'Alerts & Privacy', connections: 'Updates', help: 'Support' };
   const side = $('.side');
   for (const [id, name] of Object.entries(NAMES)) {
     const a = $(`.side a[data-page="${id}"]`);

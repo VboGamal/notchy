@@ -184,6 +184,11 @@ impl Settings {
                 })));
                 return None;
             }
+            "feedback-send" => {
+                let dir = self.dir.clone();
+                self.later(id, move || json!(crate::feedback::send(&dir, &arg)));
+                return None;
+            }
             "update-state" => return Some(json!({ "ready": null })),
             "plugins-list" => return Some(json!({ "plugins": [], "error": "" })),
             "dl-folders" => return Some(json!([])),

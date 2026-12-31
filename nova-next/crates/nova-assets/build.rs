@@ -486,6 +486,41 @@ const PATCHES: &[(&str, &str, &str)] = &[
   matchPictures: (leagues, ids) => ipcRenderer.invoke('match-pictures', { leagues, ids }),
   teamNames: () => ipcRenderer.invoke('team-names'),
 "##),
+    // Notchy: Settings › Support, the ways to give and a word to the maker (pages/prefs/support.js)
+    ("prefs/index.html", r##"      <a href="#alerts" data-page="alerts">"##, r##"      <a href="#help" data-page="help"><svg viewBox="0 0 24 24"><path d="M12 20.5C5 15.5 3 12 3 8.8A4.8 4.8 0 0 1 12 6.6a4.8 4.8 0 0 1 9 2.2c0 3.2-2 6.7-9 11.7Z"/></svg>Support</a>
+      <a href="#alerts" data-page="alerts">"##),
+    ("prefs/index.html", r##"      <!-- ALERTS & PRIVACY -->
+"##, r##"      <section id="help" class="page">
+        <h1>Support</h1>
+        <div class="group">
+          <h2>Support Notchy<small>The app is free, and giving is up to you</small></h2>
+          <div class="card">
+            <div class="row"><div class="txt"><b>InstaPay</b><small data-no-i18n dir="ltr">ahmed.gamal121@instapay</small></div><button class="btn" data-copy="ahmed.gamal121@instapay">Copy</button></div>
+            <div class="row"><div class="txt"><b>PayPal</b><small data-no-i18n dir="ltr">ahmad.m.gamaleldeen@gmail.com</small></div><button class="btn" data-copy="ahmad.m.gamaleldeen@gmail.com">Copy</button></div>
+          </div>
+        </div>
+        <div class="group">
+          <h2>Tell us<small>It goes to the maker of the app</small></h2>
+          <div class="card" id="fb">
+            <div class="seg" role="radiogroup" aria-label="What is it?"><button role="radio" data-fb="bug" aria-checked="true">A problem</button><button role="radio" data-fb="idea" aria-checked="false">An idea</button></div>
+            <textarea id="fb-text" rows="5" maxlength="4000" placeholder="What happened?" aria-label="What happened?"></textarea>
+            <input type="text" id="fb-reply" maxlength="200" placeholder="Your email or phone, if you want an answer" aria-label="Your email or phone, if you want an answer" autocomplete="off" spellcheck="false">
+            <label><input type="checkbox" class="sw" id="fb-about" checked><span>Send the version and the last error with it</span></label>
+            <div class="fb-end"><small id="fb-said" role="status"></small><button class="btn accent" id="fb-send">Send</button></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ALERTS & PRIVACY -->
+"##),
+    ("prefs/index.html", r##"  <script src="adhan.js"></script>
+"##, r##"  <script src="adhan.js"></script>
+  <script src="support.js"></script>
+"##),
+    ("prefs/preload.js", r##"  adhan: () => ipcRenderer.invoke('adhan-get'),
+"##, r##"  adhan: () => ipcRenderer.invoke('adhan-get'),
+  feedback: (v) => ipcRenderer.invoke('feedback-send', v),
+"##),
     // my version, named Notchy
     ("index.html", "  <title>Nova Island</title>\n", "  <title>Notchy</title>\n"),
     ("prefs/index.html", "<title>Nova Island Settings</title>", "<title>Notchy Settings</title>"),
