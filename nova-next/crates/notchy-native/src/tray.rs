@@ -40,6 +40,8 @@ pub fn add(hwnd: HWND, dir: &std::path::Path) {
     unsafe {
         d.hIcon = LoadImageW(None, &HSTRING::from(path.as_path()), IMAGE_ICON, 16, 16, LR_LOADFROMFILE).map(|h| HICON(h.0)).unwrap_or_default();
         let _ = Shell_NotifyIconW(NIM_ADD, &d);
+        // (the taskbar has a copy)
+        let _ = DestroyIcon(d.hIcon);
     }
 }
 

@@ -1623,6 +1623,10 @@ impl Scene {
     pub fn set_glass(&mut self, g: Option<Vec<u8>>) {
         self.set_glass_of(g, WIN_W as usize, WIN_H as usize);
     }
+    pub fn take_glass(&mut self) -> Option<Vec<u8>> {
+        self.glass_bmp = None;
+        self.glass.take().map(|g| g.px)
+    }
     /// The glass of a window that isn't the island's, in its size.
     pub fn set_glass_of(&mut self, g: Option<Vec<u8>>, w: usize, h: usize) {
         self.glass = g.map(|px| Pixels { w, h, px });

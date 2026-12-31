@@ -16,6 +16,7 @@ use windows::{
     },
 };
 
+const AGAIN: Duration = Duration::from_secs(2);
 const SUFFIX: &str = " - VLC media player";
 
 pub struct Vlc {
@@ -23,6 +24,7 @@ pub struct Vlc {
     pub title: String,
     pid: u32,
     heard_at: Option<Instant>,
+    looked: Option<Instant>,
 }
 
 struct Search {
@@ -55,12 +57,17 @@ unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
 
 impl Vlc {
     pub fn new() -> Vlc {
-        Vlc { window: HWND::default(), title: String::new(), pid: 0, heard_at: None }
+        Vlc { window: HWND::default(), title: String::new(), pid: 0, heard_at: None, looked: None }
     }
 
     /// Fills window/title; false when VLC isn't running or has nothing open. Hidden windows count:
     /// VLC minimized to the tray hides its main window.
     pub fn find(&mut self) -> bool {
+        // not there: every window is gone through again only now and then
+        if self.window.is_invalid() && self.looked.is_some_and(|t| t.elapsed() < AGAIN) {
+            return false;
+        }
+        self.looked = Some(Instant::now());
         let mut s = Search { found: HWND::default(), title: String::new(), pid: self.pid };
         unsafe {
             let _ = EnumWindows(Some(each), LPARAM(&mut s as *mut Search as isize));

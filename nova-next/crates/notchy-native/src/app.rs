@@ -876,7 +876,6 @@ struct App {
 
     glass_asked: bool,
     glass_at: Option<Instant>,
-    front_glass: Vec<u8>,
     next_glass: Vec<u8>,
     fade: u8,
 
@@ -991,7 +990,16 @@ fn temperature(dir: &Path) -> Option<String> {
     Some(format!("{}°", weather(dir)?["temp"].as_f64()?.round()))
 }
 fn weather(dir: &Path) -> Option<Value> {
-    let v: Value = serde_json::from_slice(&std::fs::read(dir.join("weather-cache.json")).ok()?).ok()?;
+    // read again only when it was written: it is asked for every 5 s, and is new twice an hour
+    thread_local!(static READ: std::cell::RefCell<Option<(PathBuf, std::time::SystemTime, Value)>> = const { std::cell::RefCell::new(None) });
+    let file = dir.join("weather-cache.json");
+    let at = std::fs::metadata(&file).ok()?.modified().ok()?;
+    let v = READ.with_borrow_mut(|r| {
+        if r.as_ref().is_none_or(|r| r.0 != file || r.1 != at) {
+            *r = Some((file.clone(), at, serde_json::from_slice(&std::fs::read(&file).ok()?).ok()?));
+        }
+        r.as_ref().map(|r| r.2.clone())
+    })?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as f64;
     (now - v["at"].as_f64()? < 3.0 * 3600e3).then(|| v["weather"].clone())
 }
@@ -1215,7 +1223,7 @@ pub fn run(trial: Trial) -> Result<()> {
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, note_h: 0.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), news: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             three, wings: None, glide: None, alert: None, glides: false, no_glide: false, glass_wait: None, home: None, bar: bar::Bar::new(), turned: (0, None), mouse: None,
-            glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
+            glass_asked: false, glass_at: None, next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, fx: Moving { t: 3.0, age: 0.0, rate: 0.0, beat: fx::Beat::default(), at: now }, over_fx: None, fx_first: None, lifting: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), layout: HKL::default(), failed: 0,
         };
         app.m.side = app.place.pose.side();
@@ -2433,10 +2441,9 @@ impl App {
                     if let Some(g) = &mut self.glide {
                         (g.fresh[0], g.wings) = (false, [false; 2]);
                     }
-                    if self.front_glass.is_empty() || !self.clear() {
-                        self.front_glass = g;
+                    if self.scene.no_glass() || !self.clear() {
                         self.fade = 0;
-                        self.scene.set_glass(Some(self.front_glass.clone()));
+                        self.scene.set_glass(Some(g));
                         self.dirty |= self.clear() || (theme::now().is_some() && !theme::black_closed());
                     } else {
                         self.next_glass = g;
@@ -3320,11 +3327,9 @@ impl App {
         self.glide = None;
         self.kit = Kit::new(self.place.k)?;
         self.s = Surface::new(&self.kit, self.place.size().0, self.place.size().1, self.place.k)?;
-        let card = self.scene.take_card();
+        let (card, glass) = (self.scene.take_card(), self.scene.take_glass());
         self.scene = Scene::new();
-        if !self.front_glass.is_empty() {
-            self.scene.set_glass(Some(self.front_glass.clone()));
-        }
+        self.scene.set_glass(glass);
         // the cover at the new scale comes with the song, asked for as new
         self.song = Song::default();
         (self.dirty, self.shown) = (true, false);
@@ -4078,14 +4083,15 @@ impl App {
         }
         if self.fade > 0 {
             let last = self.fade == 1;
-            for (a, b) in self.front_glass.iter_mut().zip(&self.next_glass) {
+            let mut glass = self.scene.take_glass();
+            for (a, b) in glass.iter_mut().flatten().zip(&self.next_glass) {
                 *a = if last { *b } else { ((*a as u16 + *b as u16 + 1) / 2) as u8 };
             }
             self.fade -= 1;
             if last {
                 self.next_glass = Vec::new();
             }
-            self.scene.set_glass(Some(self.front_glass.clone()));
+            self.scene.set_glass(glass);
         }
         if self.mode == Mode::Open {
             // the light box follows the open tab while it widens
