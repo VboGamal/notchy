@@ -926,9 +926,11 @@ impl Surface {
         // past the corners and the blur every column (and row) of the middle is the same one: the
         // shadow is worked out for a box without them, then they are put back
         let side = radius.max(br) * k + m + s.spread.abs() * k + 2.0;
-        let cut = |len: f32| (len * k - 2.0 * side - 4.0).max(0.0) as usize;
-        let (dx, dy) = (cut(b.w), cut(b.h));
-        let (cx, cy) = ((b.x * k + side - x0).max(0.0) as usize + 1, (b.y * k + side - y0).max(0.0) as usize + 1);
+        let from = (b.x * k + side - x0, b.y * k + side - y0);
+        let (cx, cy) = (from.0.max(0.0) as usize + 1, from.1.max(0.0) as usize + 1);
+        // (a box that runs off the picture is worked out as it is: its middle may not all be there)
+        let cut = |len: f32, from: f32, c: usize, all: usize| Some((len * k - 2.0 * side - 4.0).max(0.0) as usize).filter(|d| from >= 0.0 && c + d < all).unwrap_or(0);
+        let (dx, dy) = (cut(b.w, from.0, cx, w), cut(b.h, from.1, cy, h));
         let small = |r: Rect| Rect { w: r.w - dx as f32 / k, h: r.h - dy as f32 / k, ..r };
         let (b, inner, full, w, h) = (small(b), small(r), (w, h), w - dx, h - dy);
         let cover = |r: Rect, radius: f32| {
@@ -982,6 +984,23 @@ fn cover(r: Rect, radius: f32, square: bool, k: f32, x: f32, y: f32, row: &mut [
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A box that runs off the picture ended the app (2.5.0: the side panel in too short a window).
+    #[test]
+    fn a_shadow_may_run_off_the_picture() {
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
+        let kit = Kit::new(1.25).unwrap();
+        let s = Surface::new(&kit, 400, 240, 1.25).unwrap();
+        let look = |blur| Shadow { y: 12.0, blur, spread: 0.0, color: Rgba(0.0, 0.0, 0.0, 0.4) };
+        for at in (-40..40).map(|i| i as f32 * 9.7) {
+            for size in [30.0, 180.0, 420.0, 900.0] {
+                for blur in [4.0, 32.0] {
+                    s.shadow(&kit, Rect::new(20.0, at, 200.0, size), 24.0, false, look(blur)).unwrap();
+                    s.shadow(&kit, Rect::new(at, 20.0, size, 100.0), 24.0, false, look(blur)).unwrap();
+                }
+            }
+        }
+    }
 
     /// Windows 10 has no Segoe UI Variable: it ended the app at its first word (2.0.0 to 2.2.4).
     #[test]
