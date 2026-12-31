@@ -1223,6 +1223,20 @@ mod tests {
         assert!(g.with(&json!({ "teams": [] })).teams.is_empty());
     }
 
+    /// Several teams from both feeds, asked for as the app does.
+    #[test]
+    #[ignore]
+    fn real_teams() {
+        let mut g = Matches::default();
+        g.follow(Follow::default().with(&json!({ "on": true, "teams": [{ "id": "83", "name": "Barcelona" }, { "id": "382", "name": "Manchester City" }, { "id": "x8200", "name": "Al Ahly" }] })));
+        let (now, at) = (std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as f64, std::time::Instant::now());
+        let n = g.order(now, false).unwrap().run();
+        println!("{:?}: coming {:?}, today {:?}, {} crests", at.elapsed(), n.coming.iter().map(|c| (&c.0, c.1.len())).collect::<Vec<_>>(), n.today.as_ref().map(|l| l.len()), n.crests.len());
+        g.news(n, now);
+        let v = g.view(now, "Africa/Cairo").expect("the tab");
+        v.rows.iter().for_each(|r| println!("{} {} {} - {}", r.day, r.hour, r.of.sides[0].name, r.of.sides[1].name));
+        assert!(["83", "382", "x8200"].iter().all(|t| v.rows.iter().any(|r| r.of.has(t))));
+    }
     /// Two teams, a league's day and a bell: one list, and nothing asked for twice.
     #[test]
     fn two_teams_are_one_list() {
