@@ -253,6 +253,7 @@ const BRIGHT_EVERY: Duration = Duration::from_millis(150);
 const FX_EVERY: Duration = Duration::from_millis(33);
 const FX_SPARING: Duration = Duration::from_millis(50);
 const FX_ENTRY: f32 = 2.5;
+const PARTY_EVERY: Duration = Duration::from_millis(16);
 const BARS_EVERY: Duration = Duration::from_millis(33);
 const HOT: f32 = 85.0; // °C
 const BLINK: Duration = Duration::from_millis(530);
@@ -686,6 +687,8 @@ struct App {
     wings: Option<wings::Wings>,
     /// Windows moves it: with what, whether it does now, and never on a computer that can't
     glide: Option<glide::Glide>,
+    /// the last alert, banner or card, while it goes
+    alert: Option<glide::Big>,
     glides: bool,
     no_glide: bool,
     /// since when it waits for its glass to open
@@ -1128,6 +1131,7 @@ pub fn run(trial: Trial) -> Result<()> {
                         open = None;
                         continue;
                     }
+                    (_, Some(_)) if glide::MOVES.load(Relaxed) => continue,
                     (_, Some((s, n))) => {
                         *n += 1;
                         if !behind.changed(grab::strip(s.r, behind.side), grab::front()) {
@@ -1210,7 +1214,7 @@ pub fn run(trial: Trial) -> Result<()> {
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, screened: false, aside: false, inside: None, pace: Pace::default(), lit_last: Vec::new(), lit_only: false, look: now, closing: false, far: true, line: false, steady: Steady::default(), hop: None, near: Anim::new(1.0), shift: ((0.0, 0.0), 1.0, 1.0), browser: None, full: true, covered: true, recording: false, take: None, phone: None, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, note_h: 0.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), news: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
-            three, wings: None, glide: None, glides: false, no_glide: false, glass_wait: None, home: None, bar: bar::Bar::new(), turned: (0, None), mouse: None,
+            three, wings: None, glide: None, alert: None, glides: false, no_glide: false, glass_wait: None, home: None, bar: bar::Bar::new(), turned: (0, None), mouse: None,
             glass_asked: false, glass_at: None, front_glass: Vec::new(), next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, fx: Moving { t: 3.0, age: 0.0, rate: 0.0, beat: fx::Beat::default(), at: now }, over_fx: None, fx_first: None, lifting: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), layout: HKL::default(), failed: 0,
         };
@@ -1289,11 +1293,13 @@ impl App {
                 let done = self.event(e);
                 self.carry_on(done)?;
             }
-            let now = Instant::now();
+            let mut now = Instant::now();
             if now >= self.look {
                 // (it brings the next look nearer when it waits for something)
                 self.look = now + Duration::from_millis(600);
                 self.poll(now);
+                // what that took is not taken from the moves
+                now = Instant::now();
                 if self.shown {
                     self.look = self.look.min(now + Duration::from_millis(if self.far { 100 } else { 40 }));
                 }
@@ -1314,6 +1320,9 @@ impl App {
                     (self.facts.time, self.facts.temp, self.dirty) = (time, temp, true);
                 }
                 self.show_side();
+                if self.shown {
+                    self.glide_make();
+                }
             }
             if now >= second {
                 second = now + Duration::from_secs(1);
@@ -2744,7 +2753,7 @@ impl App {
             self.hatch();
         }
         if self.inside.is_some() && self.mode <= Mode::Compact {
-            self.glide_ready(now);
+            self.glide_ready(now, self.mode);
         } else {
             self.glide_rests();
         }
@@ -2806,7 +2815,7 @@ impl App {
             self.out_at = Some(now);
             // it closes in a moment: nothing is left to draw then
             if self.mode == Mode::Open {
-                self.glide_ready(now);
+                self.glide_ready(now, self.mode);
             }
             self.slide = None;
             (self.seek, self.down) = (None, None);
@@ -3804,9 +3813,11 @@ impl App {
             Mode::Idle
         };
         let next = if next == Mode::Open && self.mode <= Mode::Compact && self.glass_late(now) { self.mode } else { next };
-        let now = if next == Mode::Open && self.mode <= Mode::Compact {
-            self.hatch();
-            self.glide_ready(now);
+        let now = if next > Mode::Compact && self.mode <= Mode::Compact {
+            if next == Mode::Open {
+                self.hatch();
+            }
+            self.glide_ready(now, next);
             // what that took is not taken from the move
             Instant::now()
         } else { now };
@@ -3848,11 +3859,19 @@ impl App {
                 self.party = Some(now);
             }
         }
-        let own = if next == Mode::Card { (card::WIDTH, self.card_h, CARD_R) } else if self.m.side && !matches!(self.facts.toast.note, Note::Phone | Note::Update) { SIDE_TOAST } else { self.facts.toast.room() };
+        if next > Mode::Compact && next != Mode::Open {
+            self.alert = Some(self.big_of(next));
+        }
+        let own = self.own_size(next);
         self.m.shape(now, next, self.shrinking, self.is_line(), self.song.has || (next == Mode::Peek && self.goal_shown()), own, (self.facts.toast.note == Note::Prayer || self.facts.toast.lost(), self.facts.toast.clear()), (self.facts.marks(), self.facts.sys.used.iter().any(|u| !u.is_empty())));
         // the dot comes once the notch has closed, so it is seen to come
         let dot = self.news && next < Mode::Toast;
         self.m.news.go(now, dot as u8 as f32, if dot { 0.4 } else { 0.16 }, if dot { 0.25 } else { 0.0 }, if dot { SPRING } else { OUT });
+    }
+
+    /// The alert's or the card's.
+    fn own_size(&self, mode: Mode) -> (f32, f32, f32) {
+        if mode == Mode::Card { (card::WIDTH, self.card_h, CARD_R) } else if self.m.side && !matches!(self.facts.toast.note, Note::Phone | Note::Update) { SIDE_TOAST } else { self.facts.toast.room() }
     }
 
     /// Its glass isn't there yet: it opens with it, a moment later, and is never seen black first.
@@ -3969,7 +3988,13 @@ impl App {
         }
         // over a browser there is only the whole picture: no part of it is put back alone
         let bar_up = self.facts.bar.is_some() && self.mode == Mode::Open;
-        let moving = tool || hops || self.m.moving(now) || self.fade > 0 || self.shaken.is_some() || self.party.is_some();
+        let travels = tool || hops || self.m.moving(now) || self.fade > 0 || self.shaken.is_some();
+        let moving = travels || self.party.is_some();
+        // an alert that stands still, with only its rings or its icon on their way: sixty pictures a second show it
+        if !travels && moving && self.shown && !self.dirty && self.mode != Mode::Peek && now - self.drawn_at < PARTY_EVERY {
+            self.look = self.look.min(self.drawn_at + PARTY_EVERY);
+            return Ok(Due::Later);
+        }
         // Landing is a frame of its own: the last one drawn on the move was still on its way, far from
         // the end after a stall, and would stay on the screen.
         let landed = std::mem::replace(&mut self.moved, moving) && !moving;
@@ -4282,14 +4307,7 @@ impl App {
             is_line: self.is_line(),
             shadow: m.shadow.get(now),
             tint: m.tint.get(now),
-            look: match self.mode {
-                Mode::Open | Mode::Peek => Look::Open,
-                Mode::Toast if self.facts.toast.clear() => Look::Note,
-                Mode::Toast if self.facts.toast.lost() => Look::Lost,
-                Mode::Card => Look::Card,
-                Mode::Toast if self.facts.toast.note == Note::Prayer => Look::Alert,
-                _ => Look::Closed,
-            },
+            look: self.look_of(self.mode),
             carded: m.carded.get(now),
             glow: m.glow.get(now),
             info: m.info.get(now),
@@ -4316,6 +4334,17 @@ impl App {
             dot: m.dot.get(now),
             party: self.party.map(|t| (now - t).as_secs_f32()),
             mark: self.facts.marks() > 0 && self.mode < Mode::Toast && !self.is_line() && !self.m.side,
+        }
+    }
+
+    fn look_of(&self, mode: Mode) -> Look {
+        match mode {
+            Mode::Open | Mode::Peek => Look::Open,
+            Mode::Toast if self.facts.toast.clear() => Look::Note,
+            Mode::Toast if self.facts.toast.lost() => Look::Lost,
+            Mode::Card => Look::Card,
+            Mode::Toast if self.facts.toast.note == Note::Prayer => Look::Alert,
+            _ => Look::Closed,
         }
     }
 

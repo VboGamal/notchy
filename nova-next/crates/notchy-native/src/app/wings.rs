@@ -208,7 +208,8 @@ impl App {
     pub fn wing_areas(&self) -> Vec<(HWND, RECT)> {
         let Some((v, at)) = self.wings.as_ref().zip(self.wing_spots(Instant::now(), true)) else { return vec![] };
         v.both.iter().zip(at).map(|(one, (p, _))| (one.hwnd, RECT { left: p.x, top: p.y, right: p.x + one.s.w, bottom: p.y + one.s.h })).collect()
-    }    pub fn wing_glass(&mut self, all: Vec<Vec<u8>>) {
+    }
+    pub fn wing_glass(&mut self, all: Vec<Vec<u8>>) {
         if let Some(v) = self.wings.as_mut().filter(|_| all.len() == 2) {
             // shortcut: a new picture is there at once, where the island's own fades in; fade it too if that is ever seen
             for (one, px) in v.both.iter_mut().zip(all) {
@@ -257,7 +258,8 @@ impl App {
         if glides {
             return Ok(false);
         }
-        let Some((v, spots)) = self.wings.as_mut().zip(spots) else { return Ok(false) };        let show = v.show.get(now);
+        let Some((v, spots)) = self.wings.as_mut().zip(spots) else { return Ok(false) };
+        let show = v.show.get(now);
         if !on && !v.show.moving(now) && show <= 0.0 {
             // kept while the mouse is there: it is about to open
             if self.inside.is_none() || !self.facts.wide || self.covered || self.away {
@@ -302,7 +304,8 @@ impl App {
                 out
             };
             let (size, zero) = (SIZE { cx: one.s.w, cy: one.s.h }, POINT::default());
-            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: ((show * 1.4).clamp(0.0, 1.0) * 255.0) as u8, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };            let info = UPDATELAYEREDWINDOWINFO { cbSize: std::mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32, pptDst: &at, psize: &size, hdcSrc: from.dc, pptSrc: &zero, pblend: &blend, dwFlags: ULW_ALPHA, ..Default::default() };
+            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: ((show * 1.4).clamp(0.0, 1.0) * 255.0) as u8, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
+            let info = UPDATELAYEREDWINDOWINFO { cbSize: std::mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32, pptDst: &at, psize: &size, hdcSrc: from.dc, pptSrc: &zero, pblend: &blend, dwFlags: ULW_ALPHA, ..Default::default() };
             unsafe {
                 let _ = UpdateLayeredWindowIndirect(one.hwnd, &info);
                 if !self.trial.hidden && !IsWindowVisible(one.hwnd).as_bool() {

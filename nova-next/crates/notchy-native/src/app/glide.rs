@@ -9,6 +9,8 @@ use windows::Win32::Graphics::{DirectComposition::*, Dwm::{DwmSetWindowAttribute
 const CLASS: windows::core::PCWSTR = w!("NotchyGlide");
 /// The window it is seen in, for the thread that takes the glass: left out of the picture like the island's own.
 pub static HOST: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+/// It moves now: what is behind it is not looked at again until it is there.
+pub static MOVES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Long after every move is over.
 const AFTER: Duration = Duration::from_secs(10);
 const STEP: f32 = 1.0 / 120.0;
@@ -42,7 +44,17 @@ impl Drop for Plate {
         let _ = unsafe { DestroyWindow(self.hwnd) };
     }
 }
+/// What it opens as: the open island, or an alert, the next song's banner or the card at their own size.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Big {
+    pub mode: Mode,
+    size: (f32, f32, f32),
+    look: scene::Look,
+    /// glass and a full shadow; the other alerts are black
+    clear: bool,
+}
 pub struct Glide {
+    what: Option<Big>,
     pub host: HWND,
     // (Windows lets go of them in this order, before the windows)
     root: Plate,
@@ -74,6 +86,7 @@ type Made = (Place, (i32, i32), f32, Option<(f32, i32)>, bool);
 impl Drop for Glide {
     fn drop(&mut self) {
         HOST.store(0, Relaxed);
+        MOVES.store(false, Relaxed);
         let _ = unsafe { DestroyWindow(self.host) };
     }
 }
@@ -91,6 +104,11 @@ fn show(hwnd: HWND, s: &Surface, at: Option<POINT>, alpha: u8) {
     let (size, zero) = (SIZE { cx: s.w, cy: s.h }, POINT::default());
     let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: alpha, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
     let _ = unsafe { UpdateLayeredWindow(hwnd, None, at.as_ref().map(|p| p as *const POINT), Some(&size), Some(s.dc), Some(&zero), COLORREF(0), Some(&blend), ULW_ALPHA) };
+}
+
+/// A trial's is beside the screen, where its picture can still be taken.
+fn left(at: (i32, i32), hidden: bool) -> i32 {
+    if hidden { at.0 - 9000 } else { at.0 }
 }
 
 /// A cubic through `v`, one value every STEP: its four numbers for the piece after `i`.
@@ -127,6 +145,7 @@ fn way(dev: &IDCompositionDevice, v: &[f32]) -> Result<Option<IDCompositionAnima
 }
 
 impl Glide {
+    /// Seven windows take 35 ms to make: they are made before the mouse comes, and kept.
     fn new(made: Made, size: (i32, i32), at: (i32, i32), hidden: bool) -> Result<Glide> {
         unsafe {
             let inst = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -135,8 +154,7 @@ impl Glide {
                 RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst, lpszClassName: CLASS, ..Default::default() });
             });
             let dev: IDCompositionDevice = DCompositionCreateDevice(None::<&IDXGIDevice>)?;
-            // a trial's is beside the screen, where its picture can still be taken
-            let x = if hidden { at.0 - 9000 } else { at.0 };
+            let x = left(at, hidden);
             let host = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, CLASS, w!(""), WS_POPUP, x, at.1, size.0, size.1, None, None, Some(inst), None)?;
             HOST.store(host.0 as isize, Relaxed);
             grab::join(host);
@@ -168,8 +186,14 @@ impl Glide {
             }
             target.SetRoot(&root.v)?;
             let now = Instant::now();
-            Ok(Glide { host, root, clip, plates, _target: target, dev, made, at, open: Rect::default(), fresh: [false; 3], wings: [false; 2], wing_k: [1.0; 2], on: false, over: false, lag: Duration::ZERO, until: now, drawn: now, end: [0.0; N] })
+            Ok(Glide { what: None, host, root, clip, plates, _target: target, dev, made, at, open: Rect::default(), fresh: [false; 3], wings: [false; 2], wing_k: [1.0; 2], on: false, over: false, lag: Duration::ZERO, until: now, drawn: now, end: [0.0; N] })
         }
+    }
+
+    /// For another place, or other pieces.
+    fn settle(&mut self, made: Made, size: (i32, i32), at: (i32, i32), hidden: bool) {
+        let _ = unsafe { SetWindowPos(self.host, None, left(at, hidden), at.1, size.0, size.1, SWP_NOZORDER | SWP_NOACTIVATE) };
+        (self.made, self.at, self.what, self.wings) = (made, at, None, [false; 2]);
     }
 
     /// Sends it on its way: `v`, one picture's values every STEP.
@@ -206,10 +230,11 @@ impl Glide {
 
 impl App {
     /// The mouse is about to open it, or it is open: its pictures are made and kept as they will be seen.
-    pub fn glide_ready(&mut self, now: Instant) {
+    pub fn glide_ready(&mut self, now: Instant, mode: Mode) {
         self.glide_make();
-        if self.glide.as_ref().is_some_and(|g| !g.on) {
-            if self.glide_pictures(now).is_err() {
+        if self.glide.as_ref().is_some_and(|g| !g.on) && !self.only_line() {
+            let big = if mode > Mode::Compact { self.big_of(mode) } else { self.big(now) };
+            if self.glide_pictures(now, big).is_err() {
                 self.glide = None;
             }
         }
@@ -219,18 +244,23 @@ impl App {
         if self.glide.as_ref().is_some_and(|g| g.on) {
             return;
         }
-        if !self.three || (self.is_line() && !self.spot().pose.side()) || theme::moving() || self.recording || self.no_glide {
+        if self.recording || self.no_glide {
             self.glide = None;
+            return;
+        }
+        if self.only_line() {
             return;
         }
         let made = self.glide_for();
         if self.glide.as_ref().is_none_or(|g| g.made != made) {
-            self.glide = None;
             let (p, (w, h)) = (self.spot(), self.s_size());
             // room for all three windows
             let (mut l, mut t, mut r, mut b) = (p.x(), p.y(), p.x() + w, p.y() + h);
             for (_, a) in self.wing_areas() {
                 (l, t, r, b) = (l.min(a.left), t.min(a.top), r.max(a.right), b.max(a.bottom));
+            }
+            if let Some(g) = &mut self.glide {
+                return g.settle(made, (r - l, b - t), (l, t), self.trial.hidden);
             }
             match Glide::new(made, (r - l, b - t), (l, t), self.trial.hidden) {
                 Ok(g) => self.glide = Some(g),
@@ -239,6 +269,10 @@ impl App {
             }
         }
     }
+    /// The thin line at the top or the bottom draws itself.
+    fn only_line(&self) -> bool {
+        self.is_line() && !self.spot().pose.side()
+    }
     fn s_size(&self) -> (i32, i32) {
         (self.s.w, self.s.h)
     }
@@ -246,28 +280,54 @@ impl App {
         let bar = self.bar_on().then(|| bar::size(&self.facts).0);
         (self.spot(), self.s_size(), bar.unwrap_or(self.open_zoom()), self.wings.as_ref().map(|v| v.size()), bar.is_some())
     }
-    /// The scale the open island's pictures are made at: its biggest.
-    fn glide_k(&self) -> f32 {
-        self.place.k * if self.bar_on() { 1.0 } else if self.spot().pose.side() { self.open_zoom() } else { grown(self.open_zoom()) }
+    pub fn big_of(&self, mode: Mode) -> Big {
+        let size = match mode {
+            Mode::Peek => PEEK,
+            Mode::Card | Mode::Toast => self.own_size(mode),
+            _ if self.bar_on() => bar::size(&self.facts),
+            _ => OPEN,
+        };
+        Big { mode, size, look: self.look_of(mode), clear: mode != Mode::Toast || self.facts.toast.clear() }
+    }
+    /// What is seen of it now, or was last while that goes.
+    fn big(&self, now: Instant) -> Big {
+        let fades = |f: &Fade| f.0[0].get(now) > 0.0 || f.0[0].moving(now);
+        match self.alert {
+            _ if self.mode > Mode::Compact => self.big_of(self.mode),
+            Some(b) if [&self.m.toast, &self.m.peek, &self.m.card].into_iter().any(fades) => b,
+            _ => self.big_of(Mode::Open),
+        }
+    }
+    /// The scale its pictures are made at: the open island's biggest.
+    fn glide_k(&self, big: Big) -> f32 {
+        self.place.k * if big.mode != Mode::Open || self.bar_on() { 1.0 } else if self.spot().pose.side() { self.open_zoom() } else { grown(self.open_zoom()) }
     }
 
     /// What isn't as it will be seen is drawn again.
-    fn glide_pictures(&mut self, now: Instant) -> Result<()> {
+    fn glide_pictures(&mut self, now: Instant, big: Big) -> Result<()> {
+        if let Some(g) = self.glide.as_mut().filter(|g| g.what != Some(big)) {
+            (g.what, g.fresh) = (Some(big), [false; 3]);
+        }
+        if theme::moving() && matches!(big.mode, Mode::Open | Mode::Peek) && self.glide.as_ref().is_some_and(|g| !g.fresh[0]) {
+            self.stage(now);
+        }
         for (i, part) in [(0, Part::Glass), (1, Part::Words), (2, Part::Shadow)] {
             if self.glide.as_ref().is_some_and(|g| !g.fresh[i]) {
-                self.glide_draw(now, part)?;
+                self.glide_draw(now, part, big)?;
                 if let Some(g) = &mut self.glide {
                     g.fresh[i] = true;
                 }
             }
         }
-        self.glide_wings(now)
+        if big.mode == Mode::Open { self.glide_wings(now) } else { Ok(()) }
     }
-    fn glide_draw(&mut self, now: Instant, part: Part) -> Result<()> {
-        let (w, h, r) = if self.bar_on() { bar::size(&self.facts) } else { OPEN };
-        let fr = Frame { w, h, r, inner: 1.0, outer: 1.0, whole: false, tint: 1.0, shadow: 1.0, look: scene::Look::Open, carded: 0.0, glow: self.song.has as u8 as f32, info: Layer::OUT, compact: Layer::OUT, toast: Layer::OUT, card: Layer::OUT, peek: Layer::OUT, open: Layer::IN, is_line: false, mark: false, party: None, dots: Dots::Open, ..self.frame(now, Some(self.clock(now))) };
+    fn glide_draw(&mut self, now: Instant, part: Part, big: Big) -> Result<()> {
+        let ((w, h, r), on, opens) = (big.size, big.clear as u8 as f32, big.mode == Mode::Open);
+        let layer = |m: Mode| if big.mode == m { Layer::IN } else { Layer::OUT };
+        let glow = (big.mode == Mode::Card || matches!(big.look, scene::Look::Alert | scene::Look::Lost) || (big.mode >= Mode::Peek && self.song.has) || (big.mode == Mode::Peek && self.goal_shown())) as u8 as f32;
+        let fr = Frame { w, h, r, inner: 1.0, outer: 1.0, whole: false, tint: on, shadow: on, look: big.look, carded: (big.mode == Mode::Card) as u8 as f32, glow, info: Layer::OUT, compact: Layer::OUT, toast: layer(Mode::Toast), card: layer(Mode::Card), peek: layer(Mode::Peek), open: layer(Mode::Open), is_line: false, mark: false, party: self.party.filter(|_| !opens).map(|t| (now - t).as_secs_f32()), dots: if big.mode == Mode::Toast { Dots::Toast } else { Dots::Open }, ..self.frame(now, Some(self.clock(now))) };
         let which = match part { Part::Glass => GLASS, Part::Words => WORDS, Part::Shadow => SHADOW };
-        let open = self.glide_picture(now, &fr, self.glide_k(), Some(part), which)?;
+        let open = self.glide_picture(now, &fr, self.glide_k(big), Some(part), which)?;
         if let Some(g) = &mut self.glide {
             g.open = open;
         }
@@ -326,24 +386,31 @@ impl App {
         let m = &self.m;
         let gone = |f: &Fade| f.0[0].to == 0.0 && !f.0[0].moving(now);
         let hops = self.hop.is_some() || self.near.moving(now);
-        let opens = self.mode == Mode::Open || m.open.0[0].get(now) > 0.0 || m.tint.get(now) > 0.0;
+        let big = self.big(now);
+        let opens = self.mode > Mode::Compact || m.open.0[0].get(now) > 0.0 || m.tint.get(now) > 0.0 || big.mode != Mode::Open;
         self.glide.is_some()
             && (self.shown || hops)
-            && !(self.covered || self.away || self.recording || (self.is_line() && !self.spot().pose.side()) || self.press.is_some() || self.mode > Mode::Compact && self.mode != Mode::Open)
-            && [&m.toast, &m.card, &m.peek].into_iter().all(gone)
+            && !(self.covered || self.away || self.recording || self.only_line() || self.press.is_some())
+            // one of them turns into another only as the island draws it
+            && [(&m.open, Mode::Open), (&m.toast, Mode::Toast), (&m.card, Mode::Card), (&m.peek, Mode::Peek)].into_iter().all(|(f, mode)| mode == big.mode || gone(f))
             && !m.pull.moving(now)
-            && self.party.is_none()
+            && (self.party.is_none() || self.mode > Mode::Compact && self.mode != Mode::Open)
+            // (the effect of a moving theme goes on under the open island: only the way there is Windows')
+            && (!theme::moving() || hops || m.w.moving(now) || m.h.moving(now) || self.glide.as_ref().is_some_and(|g| g.on))
             && self.shaken.is_none()
             && !self.bar.with_tool()
             && if hops { !opens && !m.w.moving(now) } else {
                 // (it is seen a little later than its values are there)
-                self.glide.as_ref().is_some_and(|g| g.on && now < g.until) || opens && ([m.w, m.h, m.r, m.grow, m.tint, m.shadow].iter().chain(&m.open.0).chain(&m.info.0).chain(&m.compact.0).any(|a| a.moving(now)) || self.wings.as_ref().is_some_and(|v| v.travels(now)))
+                self.glide.as_ref().is_some_and(|g| g.on && now < g.until) || opens && ([m.w, m.h, m.r, m.grow, m.tint, m.shadow].iter().chain(&m.open.0).chain(&m.info.0).chain(&m.compact.0).chain(&m.toast.0).chain(&m.card.0).chain(&m.peek.0).any(|a| a.moving(now)) || self.wings.as_ref().is_some_and(|v| v.travels(now)))
             }
     }
 
     /// All of it at `t`, in the host's own device pixels.
     fn glide_look(&self, g: &Glide, t: Instant) -> Look {
-        let (m, p, bar) = (&self.m, self.spot(), self.bar_on());
+        let (m, p, what) = (&self.m, self.spot(), g.what.unwrap_or(self.big_of(Mode::Open)));
+        let alert = what.mode != Mode::Open;
+        let bar = self.bar_on() && !alert;
+        let layer = match what.mode { Mode::Toast => &m.toast, Mode::Card => &m.card, Mode::Peek => &m.peek, _ => &m.open };
         let (k, by) = (p.k, self.swollen(t));
         let (w, h, r) = (m.w.get(t) * by * k, m.h.get(t) * by * k, m.r.get(t).max(0.0) * by * k);
         let (o, (ax, ay), (wide, tall)) = ((p.x() as f32 - g.at.0 as f32, p.y() as f32 - g.at.1 as f32), p.anchor(), (self.s.w as f32, self.s.h as f32));
@@ -361,12 +428,12 @@ impl App {
         };
         // (to another place it goes closed: the open one isn't drawn)
         let (f, mid) = (if g.open.w > 0.0 { g.open } else { Rect::new(0.0, 0.0, w, h) }, x + w / 2.0);
-        let big = self.open_zoom() * by * k / self.glide_k();
-        let fold = if bar || side { 0.0 } else { m.fold.get(t) };
+        let big = if alert { 1.0 } else { self.open_zoom() } * by * k / self.glide_k(what);
+        let fold = if bar || side || alert || !self.three { 0.0 } else { m.fold.get(t) };
         let big = big + (w / f.w - big) * fold;
-        let words = big * m.open.0[2].get(t);
+        let words = big * layer.0[2].get(t);
         // the bar's words stay in its middle, the open island's hang from its top; on a side they come in with its far end
-        let down = |z: f32, off: f32| if bar || side { y + h / 2.0 - (f.y + f.h / 2.0) * z } else { y + off - f.y * z };
+        let down = |z: f32, off: f32| if bar || side || alert { y + h / 2.0 - (f.y + f.h / 2.0) * z } else { y + off - f.y * z };
         let across = |z: f32| match p.pose {
             Pose::Left => x + w - (f.x + f.w) * z,
             Pose::Right => x - f.x * z,
@@ -388,12 +455,13 @@ impl App {
             }
         }
         let (sx, sy) = (w / f.w, h / f.h);
-        put(SHADOW, [x - f.x * sx, y - f.y * sy, sx, sy, seen * one(m.shadow.get(t))]);
-        put(GLASS, [across(big), down(big, 0.0), big, big, seen]);
+        put(SHADOW, [x - f.x * sx, y - f.y * sy, sx, sy, seen * if what.clear { one(m.shadow.get(t)) } else { 1.0 }]);
+        // the old look and the alerts have a rim, which goes with the edge
+        put(GLASS, if alert || !self.three { [x - f.x * sx, y - f.y * sy, sx, sy, seen] } else { [across(big), down(big, 0.0), big, big, seen] });
         // (a small black picture, far bigger: its soft edges are outside the cut)
         let z = f.w.max(f.h) / 4.0;
-        put(COVER, [mid - 8.0 * z, y + h / 2.0 - 8.0 * z, z, z, seen * (1.0 - tint)]);
-        put(WORDS, [across(words), down(words, h / 2.0 * (1.0 - m.open.0[2].get(t))), words, words, seen * one(m.open.0[0].get(t))]);
+        put(COVER, [mid - 8.0 * z, y + h / 2.0 - 8.0 * z, z, z, if what.clear && (theme::now().is_none() || theme::black_closed()) { seen * (1.0 - tint) } else { 0.0 }]);
+        put(WORDS, [across(words), down(words, h / 2.0 * (1.0 - layer.0[2].get(t))), words, words, seen * one(layer.0[0].get(t))]);
         put(SHUT, [o.0, o.1, 1.0, 1.0, shut]);
         // (past the edge it is on, so that its corners there are square)
         let past = 60.0 * k;
@@ -417,9 +485,20 @@ impl App {
     pub fn glide(&mut self, now: Instant) -> Result<Due> {
         let hops = self.hop.is_some() || self.near.moving(now);
         // to its other place: nothing of it is seen there yet
-        if self.glide.as_ref().is_none_or(|g| g.made != self.glide_for()) {
-            self.glide = None;
+        let made = self.glide_for();
+        if self.glide.as_ref().is_none_or(|g| g.made != made) {
+            if let Some(g) = &mut self.glide {
+                g.on = false;
+            }
             self.glide_make();
+        }
+        let big = self.big(now);
+        // the effect went on since; or it is another alert now
+        if let Some(g) = self.glide.as_mut().filter(|g| !g.on && theme::moving()) {
+            g.fresh[0] = false;
+        }
+        if !hops && self.glide.as_ref().is_some_and(|g| !g.on || g.what != Some(big)) {
+            self.glide_pictures(now, big)?;
         }
         let Some(g) = &self.glide else {
             self.dirty = true;
@@ -428,11 +507,8 @@ impl App {
         let (starts, end) = (!g.on, self.glide_look(g, now + AFTER));
         let turned = starts || end.iter().zip(&g.end).any(|(a, b)| (a - b).abs() > 1e-3);
         if starts {
-            if !hops {
-                self.glide_pictures(now)?;
-            }
             // before it opens the closed one is the picture on the screen
-            if self.mode == Mode::Open {
+            if self.mode > Mode::Compact {
                 if let Some(g) = self.glide.as_ref().filter(|_| self.s.k == self.place.k) {
                     show(g.plates[SHUT].hwnd, &self.s, None, 255);
                 }
@@ -441,7 +517,7 @@ impl App {
             small.pixels_mut().chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[0, 0, 0, 255]));
             show(self.glide.as_ref().unwrap().plates[COVER].hwnd, &small, None, 255);
         }
-        if turned && self.mode != Mode::Open {
+        if turned && self.mode <= Mode::Compact {
             self.glide_shut(now)?;
         }
         if turned {
@@ -465,16 +541,20 @@ impl App {
             self.glide_starts(now)?;
         }
         // what lights up or is another word now
-        let lights = self.m.lit(now).next().is_some() || self.m.view.moving(now) || self.m.tabs.iter().flatten().any(|a| a.moving(now));
+        let lights = self.m.lit(now).next().is_some() || self.m.view.moving(now) || self.m.tabs.iter().flatten().any(|a| a.moving(now)) || self.party.is_some() || (big.mode == Mode::Toast && self.m.level.moving(now));
+        let made = self.fx_first.as_ref().is_some_and(|f| f.is_finished());
         let lit = self.wings.as_ref().is_some_and(|v| v.lights(now));
         let g = self.glide.as_mut().unwrap();
-        if self.mode == Mode::Open && !starts && now - g.drawn >= AGAIN && (self.dirty || lights || lit) {
+        if self.mode > Mode::Compact && !starts && now - g.drawn >= AGAIN && (self.dirty || lights || lit || made) {
+            g.fresh[0] &= !made;
             g.fresh[1] &= !(self.dirty || lights);
+            // (the rings of an alert that matters are around it)
+            g.fresh[2] &= self.party.is_none() || big.look == scene::Look::Note;
             if self.dirty || lit {
                 g.wings = [false; 2];
             }
             (g.drawn, self.dirty) = (now, false);
-            self.glide_pictures(now)?;
+            self.glide_pictures(now, big)?;
         }
         let g = self.glide.as_ref().unwrap();
         self.look = self.look.min(if lights || lit { g.drawn + AGAIN } else { g.until });
@@ -483,9 +563,10 @@ impl App {
 
     /// It is seen in place of the island's own windows, which only take the mouse until the end.
     fn glide_starts(&mut self, now: Instant) -> Result<()> {
-        let (there, opens) = (self.wing_spots(now, true), self.mode == Mode::Open);
+        let (there, opens) = (self.wing_spots(now, true), self.mode > Mode::Compact);
         let g = self.glide.as_mut().unwrap();
         (g.on, g.over, g.drawn) = (true, false, now);
+        MOVES.store(true, Relaxed);
         unsafe {
             let _ = SetLayeredWindowAttributes(g.host, COLORREF(0), 255, LWA_ALPHA);
             let _ = SetWindowPos(g.host, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -519,16 +600,21 @@ impl App {
         let all = RECT { left: 0, top: 0, right: self.s.w, bottom: self.s.h };
         if let Some(g) = &mut self.glide {
             (g.on, g.over) = (false, true);
+            MOVES.store(false, Relaxed);
             (self.dirty, self.reach) = (true, all);
             if let Some(v) = &mut self.wings {
                 v.again();
             }
         }
     }
-    /// Closed, with no mouse near it and nowhere to go, it keeps none of this.
+    /// Closed, with no mouse near it and nowhere to go, it keeps none of its pictures.
     pub fn glide_rests(&mut self) {
-        if self.mode <= Mode::Compact && self.inside.is_none() && self.hop.is_none() && self.glide.as_ref().is_some_and(|g| !g.on) {
-            self.glide = None;
+        if self.mode <= Mode::Compact && self.inside.is_none() && self.hop.is_none() {
+            let Some(g) = self.glide.as_mut().filter(|g| !g.on && !g.over && g.what.is_some()) else { return };
+            if let Ok(none) = Surface::new(&self.kit, 1, 1, 1.0) {
+                g.plates.iter().for_each(|p| show(p.hwnd, &none, None, 255));
+            }
+            (g.what, g.wings) = (None, [false; 2]);
         }
     }
     /// That picture is there: the moved ones go.

@@ -1803,7 +1803,7 @@ impl Scene {
         if (only.is_none() || self.plate.is_none()) && self.part.is_none_or(|p| p == Part::Shadow) {
             self.shadows(kit, s, sr, shape, fr)?;
         }
-        if let Some(t) = fr.party.filter(|_| fr.peek.opacity <= 0.0 && !(f.toast.clear() && fr.toast.opacity > 0.0)) {
+        if let Some(t) = fr.party.filter(|_| self.part.is_none_or(|p| p == Part::Shadow) && fr.peek.opacity <= 0.0 && !(f.toast.clear() && fr.toast.opacity > 0.0)) {
             self.rings(kit, s, shape, fr.r, f, fr.toast, t)?;
         }
         if fr.pose == Pose::Low && !fr.is_line && self.part.is_none_or(|p| p == Part::Shadow) && look.is_some_and(|t| t.ears) {
@@ -1831,11 +1831,11 @@ impl Scene {
             let hue = (f.face == Face::Colour && !f.taken() && !f.timer.notch && !fr.pose.side()).then(|| hue(&self.art.small)).flatten().map(|c| (c, fr.compact.opacity.min(1.0)));
             self.surface(kit, s, sr, shape, fr, (smoke, hue))?;
         }
+        if f.toast.clear() && fr.toast.opacity > 0.0 && theme::now().is_none() && !fr.pose.side() && self.part.is_none_or(|p| p == Part::Glass) {
+            Self::note_glass(kit, s, sr, shape, fr.r, &f.toast, fr.toast.opacity.min(1.0))?;
+        }
         if matches!(self.part, Some(Part::Glass | Part::Shadow)) {
             return s.end();
-        }
-        if f.toast.clear() && fr.toast.opacity > 0.0 && theme::now().is_none() && !fr.pose.side() {
-            Self::note_glass(kit, s, sr, shape, fr.r, &f.toast, fr.toast.opacity.min(1.0))?;
         }
         s.push_clip(kit, shape, fr.r)?;
         for (layer, which) in [(fr.info, 0), (fr.compact, 1), (fr.toast, 2), (fr.card, 3), (fr.open, 4), (fr.peek, 5)] {
