@@ -181,9 +181,22 @@ impl App {
         self.toast(now, Toast { note, label: label.into(), value: format!("{p}%"), level, ..Default::default() }, ms);
     }
 
-    /// A new copy: to the list, and what it is.
-    pub(super) fn copied(&mut self, now: Instant) {
-        let text = nova_sys::clip::read_text();
+    /// A new copy is read aside: the app it is from may take its time to give it.
+    pub(super) fn read_copy(&self) {
+        let (tx, hwnd, k, pic) = (self.tx.clone(), self.hwnd.0 as isize, self.place.k, self.features.bool("screenshotToast"));
+        std::thread::spawn(move || {
+            let send = |e| {
+                let _ = tx.send(e);
+                let _ = unsafe { PostMessageW(Some(HWND(hwnd as *mut _)), WAKE, WPARAM(0), LPARAM(0)) };
+            };
+            send(Event::Copied(nova_sys::clip::read_text()));
+            let Some(img) = pic.then(nova_sys::clip::read_image).flatten().filter(|i| i.0 > 0 && i.1 > 0) else { return };
+            let tall = img.1 > img.0;
+            send(Event::Shot(small(img, (22.0 * k).round() as usize, (40.0 * k).round() as usize), tall));
+        });
+    }
+    /// To the list, and what it is.
+    pub(super) fn copied(&mut self, now: Instant, text: String) {
         let news = !text.is_empty() && !self.lists.is_known(&text);
         if !self.features.bool("clipboardHistory") {
             self.lists.known(text.clone());
@@ -194,15 +207,6 @@ impl App {
             if let Ok(Some(v)) = smartclip::classify(&text) {
                 self.smart(now, &v);
             }
-        }
-        if self.features.bool("screenshotToast") {
-            let (tx, hwnd, k) = (self.tx.clone(), self.hwnd.0 as isize, self.place.k);
-            std::thread::spawn(move || {
-                let Some(img) = nova_sys::clip::read_image().filter(|i| i.0 > 0 && i.1 > 0) else { return };
-                let tall = img.1 > img.0;
-                let _ = tx.send(Event::Shot(small(img, (22.0 * k).round() as usize, (40.0 * k).round() as usize), tall));
-                let _ = unsafe { PostMessageW(Some(HWND(hwnd as *mut _)), WAKE, WPARAM(0), LPARAM(0)) };
-            });
         }
     }
 

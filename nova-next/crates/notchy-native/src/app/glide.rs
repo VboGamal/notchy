@@ -244,7 +244,7 @@ impl App {
         if self.glide.as_ref().is_some_and(|g| g.on) {
             return;
         }
-        if self.recording || self.no_glide {
+        if self.recording || self.no_glide.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
             self.glide = None;
             return;
         }
@@ -264,8 +264,11 @@ impl App {
             }
             match Glide::new(made, (r - l, b - t), (l, t), self.trial.hidden) {
                 Ok(g) => self.glide = Some(g),
-                // shortcut: without it the island draws its moves itself, as before; it is not tried again until the next start
-                Err(_) => self.no_glide = true,
+                // the island draws its moves itself for a minute
+                Err(_) => {
+                    self.no_glide = Some(Instant::now());
+                    let _ = unsafe { DestroyWindow(HWND(HOST.swap(0, Relaxed) as *mut _)) };
+                }
             }
         }
     }
@@ -294,7 +297,8 @@ impl App {
         let fades = |f: &Fade| f.0[0].get(now) > 0.0 || f.0[0].moving(now);
         match self.alert {
             _ if self.mode > Mode::Compact => self.big_of(self.mode),
-            Some(b) if [&self.m.toast, &self.m.peek, &self.m.card].into_iter().any(fades) => b,
+            // (until the box is closed too)
+            Some(b) if [&self.m.toast, &self.m.peek, &self.m.card].into_iter().any(fades) || self.glide.as_ref().is_some_and(|g| g.on && g.what == Some(b)) => b,
             _ => self.big_of(Mode::Open),
         }
     }
@@ -440,7 +444,7 @@ impl App {
             _ => mid - (f.x + f.w / 2.0) * z,
         };
         let one = |v: f32| v.clamp(0.0, 1.0);
-        let (tint, hops) = (one(m.tint.get(t)), self.hop.is_some() || self.near.moving(t) || self.near.to < 1.0);
+        let (tint, hops) = (one(m.tint.get(t)), g.what.is_none() || self.hop.is_some() || self.near.moving(t) || self.near.to < 1.0);
         // the thin handle comes when the rest is nearly as thin
         let thin = if self.line && side { scene::thin(w / k, h / k) } else { 0.0 };
         let shut = if hops { 1.0 } else if self.line && side { one(thin * 2.0) } else { one(m.info.0[0].get(t) + m.compact.0[0].get(t)) * (1.0 - tint) };
@@ -460,7 +464,10 @@ impl App {
         put(GLASS, if alert || !self.three { [x - f.x * sx, y - f.y * sy, sx, sy, seen] } else { [across(big), down(big, 0.0), big, big, seen] });
         // (a small black picture, far bigger: its soft edges are outside the cut)
         let z = f.w.max(f.h) / 4.0;
-        put(COVER, [mid - 8.0 * z, y + h / 2.0 - 8.0 * z, z, z, if what.clear && (theme::now().is_none() || theme::black_closed()) { seen * (1.0 - tint) } else { 0.0 }]);
+        put(COVER, [mid - 8.0 * z, y + h / 2.0 - 8.0 * z, z, z, if what.clear && (theme::now().is_none() || theme::black_closed()) { seen * (1.0 - tint) } else if matches!(what.look, scene::Look::Alert | scene::Look::Lost) {
+            // black until its light comes
+            seen * (1.0 - one(m.glow.get(t)))
+        } else { 0.0 }]);
         put(WORDS, [across(words), down(words, h / 2.0 * (1.0 - layer.0[2].get(t))), words, words, seen * one(layer.0[0].get(t))]);
         put(SHUT, [o.0, o.1, 1.0, 1.0, shut]);
         // (past the edge it is on, so that its corners there are square)
@@ -497,7 +504,8 @@ impl App {
         if let Some(g) = self.glide.as_mut().filter(|g| !g.on && theme::moving()) {
             g.fresh[0] = false;
         }
-        if !hops && self.glide.as_ref().is_some_and(|g| !g.on || g.what != Some(big)) {
+        // (one that landed closed needs none)
+        if !hops && self.glide.as_ref().is_some_and(|g| !g.on || g.what != Some(big) && (g.what.is_some() || self.mode > Mode::Compact)) {
             self.glide_pictures(now, big)?;
         }
         let Some(g) = &self.glide else {

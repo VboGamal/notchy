@@ -171,6 +171,8 @@ enum Event {
     Boosted(crate::boost::Done),
     /// a copied picture, and that it is taller than wide
     Shot(Pixels, bool),
+    /// the text just copied
+    Copied(String),
     Numbers(system::Told),
     /// None: the screen behind is the same as last time
     /// the island's, then the ones of the two pieces beside it
@@ -690,7 +692,8 @@ struct App {
     /// the last alert, banner or card, while it goes
     alert: Option<glide::Big>,
     glides: bool,
-    no_glide: bool,
+    /// it couldn't be made then
+    no_glide: Option<Instant>,
     /// since when it waits for its glass to open
     glass_wait: Option<Instant>,
     /// where it belongs, while it is out of a browser's way
@@ -1153,7 +1156,8 @@ pub fn run(trial: Trial) -> Result<()> {
                 let areas: Vec<_> = [(s.r, s.size)].into_iter().chain(s.wings.iter().map(|w| (w.1, w.2))).collect();
                 let new = grab::behind(&own, &areas, s.origin, s.k);
                 let made = new.filter(|all| {
-                    let key: Vec<u8> = all.iter().flatten().step_by(997).copied().collect();
+                    // (pieces made again have none, whatever is behind them)
+                    let key: Vec<u8> = s.wings.iter().flat_map(|w| w.0.to_ne_bytes()).chain(all.iter().flatten().step_by(997).copied()).collect();
                     let changed = key != last;
                     last = key;
                     changed
@@ -1222,7 +1226,7 @@ pub fn run(trial: Trial) -> Result<()> {
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, screened: false, aside: false, inside: None, pace: Pace::default(), lit_last: Vec::new(), lit_only: false, look: now, closing: false, far: true, line: false, steady: Steady::default(), hop: None, near: Anim::new(1.0), shift: ((0.0, 0.0), 1.0, 1.0), browser: None, full: true, covered: true, recording: false, take: None, phone: None, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
             dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, note_h: 0.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), news: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
-            three, wings: None, glide: None, alert: None, glides: false, no_glide: false, glass_wait: None, home: None, bar: bar::Bar::new(), turned: (0, None), mouse: None,
+            three, wings: None, glide: None, alert: None, glides: false, no_glide: None, glass_wait: None, home: None, bar: bar::Bar::new(), turned: (0, None), mouse: None,
             glass_asked: false, glass_at: None, next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, under: None, fx: Moving { t: 3.0, age: 0.0, rate: 0.0, beat: fx::Beat::default(), at: now }, over_fx: None, fx_first: None, lifting: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), layout: HKL::default(), failed: 0,
         };
@@ -1870,6 +1874,7 @@ impl App {
                 // out of the video from its first picture
                 grab::hide(self.hwnd, true);
                 self.wings.iter().for_each(|v| v.hide());
+                self.glide_stops();
                 self.glide = None;
                 self.take = Some(t);
             }
@@ -2432,6 +2437,7 @@ impl App {
             Event::Update(n) => self.update_news(Instant::now(), n),
             Event::Boosted(d) => self.boosted(Instant::now(), d),
             Event::Service(what, v) => self.service(Instant::now(), &what, &v),
+            Event::Copied(text) => self.copied(Instant::now(), text),
             Event::Shot(p, tall) => self.shot(Instant::now(), p, tall),
             Event::Glass(g) => {
                 self.glass_asked = false;
@@ -2544,7 +2550,7 @@ impl App {
             // private copies (from password managers) are never read, and a trial reads none
             let new = self.copies.replace(n).is_some_and(|was| was != n) && v["clipPriv"] != true && !self.trial.hidden;
             if new {
-                self.copied(now);
+                self.read_copy();
             }
         }
         self.keyboard(now, v);
@@ -3309,6 +3315,7 @@ impl App {
                 (self.place, self.home, self.line, self.wings) = (Place::load(&self.dir), None, false, None);
                 self.land();
                 self.rescale()?;
+                self.reshape();
             }
             WM_DROPFILES => {
                 let files = dropped(m.wParam);
@@ -3464,15 +3471,19 @@ impl App {
         }
         if was.pose != to.pose {
             // another shape: at once, as the window jumps with it
-            let side = to.pose.side();
-            if was.pose.side() != side {
-                self.m = Moves { side, ..Moves::new() };
-                (self.mode, self.active, self.hover, self.pinned) = (Mode::Idle, false, false, false);
-                self.show_side();
-            }
+            self.reshape();
             self.dirty = true;
         }
         self.come();
+    }
+    /// On a side it has another shape, and starts closed.
+    fn reshape(&mut self) {
+        let side = self.place.pose.side();
+        if self.m.side != side {
+            self.m = Moves { side, ..Moves::new() };
+            (self.mode, self.active, self.hover, self.pinned) = (Mode::Idle, false, false, false);
+            self.show_side();
+        }
     }
 
     fn keep_place(&self) {
@@ -3817,12 +3828,18 @@ impl App {
         } else {
             Mode::Idle
         };
+        if next != Mode::Open {
+            self.glass_wait = None;
+        }
         let next = if next == Mode::Open && self.mode <= Mode::Compact && self.glass_late(now) { self.mode } else { next };
         let now = if next > Mode::Compact && self.mode <= Mode::Compact {
             if next == Mode::Open {
                 self.hatch();
             }
-            self.glide_ready(now, next);
+            // (under a full-screen game none of it is seen)
+            if self.shown {
+                self.glide_ready(now, next);
+            }
             // what that took is not taken from the move
             Instant::now()
         } else { now };
