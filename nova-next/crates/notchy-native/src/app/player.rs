@@ -95,6 +95,10 @@ impl App {
     }
 
     pub(super) fn command(&mut self, c: String) {
+        // a press on pause ends the wait for the next song
+        if ["next", "prev", "toggle"].contains(&c.as_str()) {
+            self.between.skipped(Instant::now(), self.song.playing && c != "toggle");
+        }
         if self.trial.hidden {
             self.sent.push(c);
         } else {

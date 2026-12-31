@@ -298,7 +298,7 @@ impl App {
                     let body = if m.lParam.0 == 1 { "This message is much longer than the island is wide, so it moves slowly from its start to its end while it is read" } else { "See you at seven" };
                     self.service(now, "app-notify", &json!({ "id": 1, "app": "WhatsApp", "title": "Sara", "body": body, "more": 0, "icon": "", "rgb": [37, 211, 102] }));
                 }
-                18 => self.system_line(&json!({ "has": true, "title": format!("Song {}", m.lParam.0), "artist": "Someone", "app": "Spotify.exe", "playing": true, "dur": 200.0 }))?,
+                18 => self.system_line(&json!({ "has": m.lParam.0 != 0, "title": format!("Song {}", m.lParam.0), "artist": "Someone", "app": "Spotify.exe", "playing": true, "dur": 200.0 }))?,
                 19 => self.service(now, "network", &json!({ "link": "wifi", "internet": m.lParam.0 != 0, "prev": { "link": "wifi", "internet": m.lParam.0 == 0 } })),
                 20 => self.system_line(&json!({ "has": self.song.has, "title": self.song.title, "artist": self.song.by, "app": self.song.app, "kl": m.lParam.0 }))?,
                 21 => {
