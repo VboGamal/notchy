@@ -464,7 +464,8 @@ impl App {
         put(GLASS, if alert || !self.three { [x - f.x * sx, y - f.y * sy, sx, sy, seen] } else { [across(big), down(big, 0.0), big, big, seen] });
         // (a small black picture, far bigger: its soft edges are outside the cut)
         let z = f.w.max(f.h) / 4.0;
-        put(COVER, [mid - 8.0 * z, y + h / 2.0 - 8.0 * z, z, z, if what.clear && (theme::now().is_none() || theme::black_closed()) { seen * (1.0 - tint) } else if matches!(what.look, scene::Look::Alert | scene::Look::Lost) {
+        let black = theme::now().is_none() || theme::black_closed();
+        put(COVER, [mid - 8.0 * z, y + h / 2.0 - 8.0 * z, z, z, if !black { 0.0 } else if what.clear { seen * (1.0 - tint) } else if matches!(what.look, scene::Look::Alert | scene::Look::Lost) {
             // black until its light comes
             seen * (1.0 - one(m.glow.get(t)))
         } else { 0.0 }]);
@@ -565,7 +566,8 @@ impl App {
             self.glide_pictures(now, big)?;
         }
         let g = self.glide.as_ref().unwrap();
-        self.look = self.look.min(if lights || lit { g.drawn + AGAIN } else { g.until });
+        // (its end may be past while something not seen still moves)
+        self.look = self.look.min(if lights || lit { g.drawn + AGAIN } else { g.until.max(now + Duration::from_millis(8)) });
         Ok(Due::Later)
     }
 

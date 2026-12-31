@@ -1688,6 +1688,10 @@ impl Scene {
     pub fn card_text(&self) -> String {
         self.card.as_ref().map_or(String::new(), |c| if c.item.from.is_empty() { c.plain.clone() } else { format!("{}\n{}", c.plain, c.item.from) })
     }
+    pub fn take_art(&mut self) -> Art {
+        self.art_bmp = [None, None];
+        std::mem::take(&mut self.art)
+    }
     pub fn set_art(&mut self, a: Art) {
         self.art = a;
         self.art_bmp = [None, None];

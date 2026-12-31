@@ -3314,8 +3314,8 @@ impl App {
             MOVED => {
                 (self.place, self.home, self.line, self.wings) = (Place::load(&self.dir), None, false, None);
                 self.land();
-                self.rescale()?;
                 self.reshape();
+                self.rescale()?;
             }
             WM_DROPFILES => {
                 let files = dropped(m.wParam);
@@ -3334,10 +3334,11 @@ impl App {
         self.glide = None;
         self.kit = Kit::new(self.place.k)?;
         self.s = Surface::new(&self.kit, self.place.size().0, self.place.size().1, self.place.k)?;
-        let (card, glass) = (self.scene.take_card(), self.scene.take_glass());
+        let (card, glass, art) = (self.scene.take_card(), self.scene.take_glass(), self.scene.take_art());
         self.scene = Scene::new();
         self.scene.set_glass(glass);
-        // the cover at the new scale comes with the song, asked for as new
+        // the cover at the new scale comes with the song, asked for as new: until then the song is drawn with this one
+        self.scene.set_art(art);
         self.song = Song::default();
         (self.dirty, self.shown) = (true, false);
         // a card that is there stays, its words made for the new scale
@@ -3988,6 +3989,9 @@ impl App {
                 self.set_touch(false);
                 self.set_active(now, false);
                 (self.hover, self.pinned, self.out_at) = (false, false, None);
+                // nothing is kept for its moves while a game runs
+                self.glide_stops();
+                self.glide = None;
                 unsafe {
                     let _ = ShowWindow(self.hwnd, SW_HIDE);
                 }
