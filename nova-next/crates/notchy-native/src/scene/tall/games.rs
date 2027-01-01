@@ -47,15 +47,35 @@ pub(super) fn parts(kit: &Kit, v: &matches::View) -> Vec<(Target, Rect)> {
     if v.leagues {
         l.push((Target::Table(1), Rect::new(0.0, 186.0, wide(kit, "Table"), 26.0)));
     }
-    if v.opens.first() == Some(&true) {
-        l.push((Target::Game(0), end(big_said(v), 186.0)));
+    if let Some(r) = big(v) {
+        if r.opens {
+            l.push((Target::Game(0), end(big_said(v), 186.0)));
+        }
+        if r.can_ring() {
+            l.push((Target::Game(1), Rect::new((W - 26.0) / 2.0, 186.0, 26.0, 26.0)));
+        }
     }
-    l.extend(seen(v).filter(|(i, _)| v.opens.get(1 + i) == Some(&true)).map(|(i, b)| (Target::Row(i), b)));
+    for (n, r, b) in seen(v) {
+        if r.can_ring() {
+            l.push((Target::RowEnd(n), bell_at(b)));
+        }
+        if r.opens {
+            l.push((Target::Row(n), b));
+        }
+    }
     l
 }
-fn seen(v: &matches::View) -> impl Iterator<Item = (usize, Rect)> {
-    let from = v.at.min(v.rows.len().saturating_sub(ROWS));
-    (from..v.rows.len().min(from + ROWS)).map(move |i| (i, Rect::new(0.0, 220.0 + (i - from) as f32 * (ROW_H + 4.0), W, ROW_H)))
+fn big(v: &matches::View) -> Option<&matches::Row> {
+    v.big_row().map(|i| &v.rows[i])
+}
+/// The rows in sight, each with its place among the shown ones.
+fn seen(v: &matches::View) -> Vec<(usize, &matches::Row, Rect)> {
+    let all = v.shown(true);
+    let from = v.at.min(all.len().saturating_sub(ROWS));
+    all.into_iter().enumerate().skip(from).take(ROWS).map(|(n, i)| (n, &v.rows[i], Rect::new(0.0, 220.0 + (n - from) as f32 * (ROW_H + 4.0), W, ROW_H))).collect()
+}
+fn bell_at(b: Rect) -> Rect {
+    Rect::new(b.x + b.w - BELL_W - 6.0, b.y + (b.h - BELL_W) / 2.0, BELL_W, BELL_W)
 }
 fn league(kit: &Kit, t: &matches::Table) -> Rect {
     Rect::new(0.0, 80.0, (kit.measure(t.name, LEAGUE) + if t.many { 34.0 } else { 14.0 }).min(W), 26.0)
@@ -74,6 +94,8 @@ impl Scene {
         for (target, p) in parts(kit, v) {
             match target {
                 Target::Row(_) => s.fill(s.snap_rect(moved(p, x, y)), 13.0, white(0.09 * t.hover[target.index()]))?,
+                Target::RowEnd(_) => {}
+                Target::Game(1) => self.bell_button(kit, s, moved(p, x, y), big(v).is_some_and(|r| r.bell), t.hover[target.index()])?,
                 _ => self.switch(kit, s, moved(p, x, y), if target == Target::Table(1) { "Table" } else { big_said(v) }, t.hover[target.index()])?,
             }
         }
@@ -93,12 +115,17 @@ impl Scene {
         self.middle(kit, s, b, &m.league, font(11.0, 500), b.y + 10.0, quiet())?;
         self.middle(kit, s, b, &said, big, b.y + 54.0 - kit.line(big) / 2.0, WHITE)?;
         self.middle(kit, s, b, under, font(12.0, 600), b.y + 106.0, c)?;
-        for (i, b) in seen(v) {
-            let ((m, when), b) = (&v.rows[i], s.snap_rect(moved(b, x, y)));
+        for (place, r, b) in seen(v) {
+            let (m, b) = (&r.of, s.snap_rect(moved(b, x, y)));
             s.fill(b, 13.0, white(0.07))?;
+            let mut end = b.x + b.w - 11.0;
+            if r.can_ring() {
+                self.bell_button(kit, s, bell_at(b), r.bell, t.hover[Target::RowEnd(place).index()])?;
+                end = bell_at(b).x - 7.0;
+            }
             // the day over the hour
             let (a, z) = match m.stage {
-                Stage::Soon => when.rsplit_once(", ").map_or((when.clone(), String::new()), |(d, h)| (d.into(), h.into())),
+                Stage::Soon => (r.day.clone(), r.hour.clone()),
                 Stage::Live => (m.sides[0].score.to_string(), m.sides[1].score.to_string()),
                 Stage::Over => (m.sides[0].score.to_string(), m.sides[1].score.to_string()),
             };
@@ -108,8 +135,8 @@ impl Scene {
             for (n, said) in [a, z].iter().enumerate() {
                 let mid = b.y + 11.5 + 19.0 * n as f32;
                 self.crest(s, &m.sides[n].id, b.x + 9.0, mid - CREST / 2.0, false)?;
-                self.say(kit, s, &m.sides[n].name, name, b.x + 34.0, mid - kit.line(name) / 2.0, W - 34.0 - 20.0 - room, WHITE)?;
-                self.to_right(kit, s, said, f, b.x + b.w - 11.0, mid - kit.line(f) / 2.0, 0.0, c)?;
+                self.say(kit, s, &m.sides[n].name, name, b.x + 34.0, mid - kit.line(name) / 2.0, end - b.x - 34.0 - 8.0 - room, WHITE)?;
+                self.to_right(kit, s, said, f, end, mid - kit.line(f) / 2.0, 0.0, c)?;
             }
         }
         Ok(())
@@ -229,7 +256,7 @@ impl Scene {
                 }
                 matches::Line::Place(p) => p,
             };
-            let own = p.id == table.team;
+            let own = table.teams.contains(&p.id);
             if own {
                 s.fill(b, 9.0, MINT.alpha(0.14))?;
             }

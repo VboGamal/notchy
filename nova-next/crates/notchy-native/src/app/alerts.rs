@@ -16,6 +16,8 @@ pub enum Act {
     Phone(Vec<(PathBuf, u64)>),
     App(u32),
     Missed,
+    /// this match's elevens
+    Lineup(String),
 }
 
 /// A notification on one line.
@@ -451,6 +453,7 @@ impl App {
                     n.open(id);
                 }
             }
+            Act::Lineup(id) => self.open_lineups(now, id),
             Act::Missed => {
                 self.pinned = true;
                 self.select(now, if self.facts.inbox.is_some() { ALERTS } else { 6 });

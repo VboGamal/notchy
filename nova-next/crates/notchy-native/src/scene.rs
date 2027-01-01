@@ -7,6 +7,9 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 mod icons;
 mod tab_matches;
+mod schedule;
+mod next_match;
+mod pitch;
 mod tab_prayer;
 mod tab_timer;
 mod tab_sound;
@@ -19,7 +22,9 @@ mod toasts;
 mod cards;
 mod skin;
 use icons::*;
-pub use tab_matches::*;
+use tab_matches::*;
+pub use schedule::*;
+pub use next_match::*;
 pub use tab_timer::*;
 pub use tab_sound::*;
 use shut::*;
@@ -275,6 +280,9 @@ pub enum Note {
     /// a meeting soon, and one that starts
     Meet,
     MeetNow,
+    /// a followed match soon, and who plays in it is known
+    Kickoff,
+    Lineup,
     /// a copied address, colour, sum, long text, picture
     Link,
     Color,
@@ -320,6 +328,8 @@ pub struct Toast {
     pub full: bool,
     /// the address for the phone's camera
     pub code: Option<qr::Code>,
+    /// the two teams of a line-up
+    pub ids: [String; 2],
     /// what came from the phone
     pub kind: Kind,
 }
@@ -346,7 +356,7 @@ impl Toast {
         match self.note {
             Note::App => (self.size.0, self.size.1, 28.0),
             Note::Phone if self.code.is_some() => CODE_CARD,
-            Note::Phone | Note::Update => CAME,
+            Note::Phone | Note::Update | Note::Lineup => CAME,
             _ => TOAST,
         }
     }
@@ -358,9 +368,9 @@ impl Toast {
     pub fn lost(&self) -> bool {
         self.note == Note::NetOff && self.value.is_empty()
     }
-    /// A notification is made of the open island's glass; the other alerts are black.
+    /// A notification and a line-up are made of the open island's glass; the other alerts are black.
     pub fn clear(&self) -> bool {
-        self.note == Note::App
+        matches!(self.note, Note::App | Note::Lineup)
     }
     fn arabic(&self) -> bool {
         rtl(if self.body.is_empty() { &self.title } else { &self.body })
@@ -433,7 +443,7 @@ impl Default for Touch {
         Self { hover: [0.0; TARGETS], press: [0.0; TARGETS] }
     }
 }
-pub const TARGETS: usize = 95;
+pub const TARGETS: usize = 107;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
     Tab(usize), // 0 Media .. 6 Clipboard, 7 Matches
@@ -476,7 +486,7 @@ pub enum Target {
     Clear,
     /// "Send and receive", with the phone
     Phone,
-    /// 0 the big match, 1 and 2 the rows in sight; in an opened one 3 back, 4 its lineups
+    /// 0 the upright panel's big match, 1 its bell; in an opened one 3 back, 4 its lineups
     Game(usize),
     Back,
     FullPin,
@@ -491,6 +501,8 @@ pub enum Target {
     FormAdd,
     /// the Matches tab's buttons, as matches.rs numbers them
     Table(usize),
+    /// whose matches the list shows, as matches::View counts them
+    Chip(usize),
 }
 impl Target {
     pub fn index(self) -> usize {
@@ -541,6 +553,7 @@ impl Target {
             Target::Boost => 85,
             Target::Keep => 92,
             Target::Hush => 94,
+            Target::Chip(i) => 95 + i.min(11),
         }
     }
 }
@@ -783,16 +796,20 @@ pub struct Scene {
     pic: Option<Pixels>,
     /// a long notification's words, drawn once
     /// the clubs' pictures, in the notch and larger
-    crests: std::collections::HashMap<String, [Pixels; 2]>,
+    crests: std::collections::HashMap<String, [Pixels; 3]>,
     /// the icons of the apps in the Alerts tab, each once
     apps: std::collections::HashMap<String, Pixels>,
     /// where a layer on its way in or out is drawn first
     aside: Option<Surface>,
 }
 
-/// A club's picture in the notch and in a row, and the larger one, CSS px.
+/// A club's picture in the notch and in a row, on a small card, in the pieces and on the next match, CSS px.
 const CREST: f32 = 19.0;
+const CREST_MID: f32 = 28.0;
 const CREST_BIG: f32 = 48.0;
+const CREST_HERO: f32 = 66.0;
+/// The sizes it is kept in.
+const CRESTS: [f32; 3] = [CREST, CREST_MID, CREST_HERO];
 
 /// Where the open island's parts are, for drawing and for the mouse.
 pub struct Places {
@@ -819,6 +836,10 @@ pub struct Places {
     ramadan: Vec<String>,
     /// the Timer tab's buttons, once it is open
     presets: Vec<(Target, Rect)>,
+    /// what a button with no place of its own changes
+    rest: Rect,
+    /// the open island's height
+    high: f32,
 }
 
 const TIME: Font = Font { size: 14.0, weight: 600, spacing: 0.0, tabular: true, mono: false };
@@ -887,7 +908,12 @@ impl Places {
         let progress = top + 46.875 + lyric;
         let c = progress + 26.0;
         let cx = bx + bw / 2.0;
+        let high = open_size(f).1;
+        // (the big match's buttons are in the top row too)
+        let from = if roomy(f) { 10.0 } else { 47.0 };
         Places {
+            rest: Rect::new(left - 16.0, from, OPEN.0, high - from),
+            high,
             presets: if f.tab == 2 { timer_parts(kit, r) } else { vec![] },
             tabs,
             seg,
@@ -932,7 +958,7 @@ impl Places {
         let own = (0..TABS).find(|t| is(Target::Tab(*t))).map(|t| self.tabs[t].inset(-2.0));
         let own = own.or(is(Target::Settings).then(|| self.gear.inset(-2.0))).or(is(Target::Keep).then(|| self.keep.inset(-2.0))).or(is(Target::Hush).then(|| self.hush.inset(-2.0)));
         let own = own.or_else(|| [Target::Prev, Target::Toggle, Target::Next].into_iter().zip(self.ctl).find(|(t, _)| is(*t)).map(|(_, b)| b.inset(-26.0)));
-        own.or_else(|| self.presets.iter().find(|(t, _)| is(*t)).map(|(_, b)| b.inset(-4.0))).unwrap_or(Rect::new(self.seg.x - 16.0, 47.0, OPEN.0, OPEN.1 - 47.0))
+        own.or_else(|| self.presets.iter().find(|(t, _)| is(*t)).map(|(_, b)| b.inset(-4.0))).unwrap_or(self.rest)
     }
 
     pub fn hit(&self, kit: &Kit, f: &Facts, x: f32, y: f32) -> Option<Target> {
@@ -956,7 +982,11 @@ impl Places {
             if v.game.is_some() {
                 return None;
             }
-            let hit = table_parts(kit, self.art.x, v).into_iter().find(|(_, b)| b.has(x, y)).map(|(t, _)| t);
+            if v.table.is_none() {
+                let l = if roomy(f) { next_parts(kit, self.art.x, v) } else { list_parts(kit, self.art.x, v) };
+                return l.into_iter().find(|(_, b)| b.has(x, y)).map(|(t, _)| t);
+            }
+            let hit = table_parts(kit, self.art.x, v, self.high).into_iter().find(|(_, b)| b.has(x, y)).map(|(t, _)| t);
             // one league has nothing to choose from
             return hit.filter(|t| *t != Target::Table(2) || v.table.as_ref().is_some_and(|t| t.many));
         }
@@ -1190,7 +1220,7 @@ impl Scene {
     /// A club's picture; one that can't be read is left out.
     pub fn set_crest(&mut self, kit: &Kit, id: &str, bytes: &[u8], k: f32) {
         let at = |side: f32| kit.decode_square(bytes, (side * k).round() as u32).unwrap_or_default();
-        self.crests.insert(id.into(), [at(CREST), at(CREST_BIG)]);
+        self.crests.insert(id.into(), CRESTS.map(at));
     }
     /// A team's short name in the look the user chose, where its crest may not be shown.
     pub fn set_name(&mut self, id: &str, b: &matches::Badge, k: f32) {
@@ -1198,7 +1228,7 @@ impl Scene {
             let (n, px) = names::draw(names::chosen(), &b.short, b.colors.map(|c| [c.0, c.1, c.2]), side * k);
             Pixels { w: n, h: n, px }
         };
-        self.crests.insert(id.into(), [at(CREST), at(CREST_BIG)]);
+        self.crests.insert(id.into(), CRESTS.map(at));
     }
     /// The names are drawn again, in another look.
     pub fn forget_names(&mut self) {
@@ -1206,10 +1236,14 @@ impl Scene {
     }
     fn crest(&self, s: &Surface, id: &str, x: f32, y: f32, big: bool) -> Result<()> {
         let side = if big { CREST_BIG } else { CREST };
+        self.crest_in(s, id, Rect::new(x, y, side, side))
+    }
+    fn crest_in(&self, s: &Surface, id: &str, Rect { x, y, w: side, .. }: Rect) -> Result<()> {
+        let kept = CRESTS.iter().position(|c| side <= *c).unwrap_or(CRESTS.len() - 1);
         // a name's drawing reaches past its place
         let past = if cfg!(feature = "store") { side * (names::WIDE - 1.0) / 2.0 } else { 0.0 };
         let (x, y, side) = (x - past, y - past, side + 2.0 * past);
-        match self.crests.get(id).map(|c| &c[big as usize]).filter(|p| !p.px.is_empty()) {
+        match self.crests.get(id).map(|c| &c[kept]).filter(|p| !p.px.is_empty()) {
             Some(p) => {
                 s.image(&s.bitmap(p)?, s.snap_rect(Rect::new(x, y, side, side)), 1.0);
                 Ok(())
@@ -1406,7 +1440,7 @@ impl Scene {
             let q = if which == 4 { fr.inner } else { fr.outer };
             let whole = r;
             let all = which == 4 && fr.whole && !fr.pose.side();
-            let (w, h) = if all { (OPEN.0, OPEN.1) } else { (fr.w / q, fr.h / q) };
+            let (w, h) = if all { (OPEN.0, open_size(f).1) } else { (fr.w / q, fr.h / q) };
             let own = Frame { w, h, r: fr.r / q, outer: 1.0, inner: 1.0, ..fr.clone() };
             let (fr, r) = if q == 1.0 && !all { (fr, r) } else { (&own, Rect { x: s.snap(own.rect().x), ..own.rect() }) };
             let black = which < 3 && theme::black_closed() && !(which == 2 && f.toast.clear());
@@ -1508,6 +1542,7 @@ impl Scene {
             }
             1 if side => self.side_compact(kit, s, r, fr, f),
             2 if matches!(f.toast.note, Note::Phone | Note::Update) => self.from_phone(kit, s, r, &f.toast),
+            2 if f.toast.note == Note::Lineup => self.lineup_out(kit, s, r, &f.toast),
             2 if side => self.side_toast(kit, s, r, f),
             0 => {
                 closed::dot(s, r.x + r.w - closed::DOT_IN, r.y + r.h / 2.0, f.dot)?;
@@ -1615,7 +1650,8 @@ impl Scene {
     #[allow(clippy::too_many_arguments)]
     fn tab(&mut self, kit: &Kit, s: &Surface, r: Rect, p: &Places, fr: &Frame, f: &Facts, t: &Touch) -> Result<()> {
         if f.tab == MATCHES {
-            return f.matches.as_ref().map_or(Ok(()), |v| if let Some(g) = &v.game { self.game(kit, s, r, v, g, t) } else if let Some(t_) = &v.table { self.standings(kit, s, r, v, t_, t) } else { self.matches(kit, s, r, v, t) });
+            let high = open_size(f).1;
+            return f.matches.as_ref().map_or(Ok(()), |v| if let Some(g) = &v.game { self.game(kit, s, r, v, g, t, high) } else if let Some(t_) = &v.table { self.standings(kit, s, r, v, t_, t, high) } else if roomy(f) { self.next_match(kit, s, r, v, t) } else { self.schedule(kit, s, r, v, t) });
         }
         if f.tab == 1 {
             return self.prayer(kit, s, r, p, f);

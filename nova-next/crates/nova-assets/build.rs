@@ -452,7 +452,7 @@ const PATCHES: &[(&str, &str, &str)] = &[
     ("prefs/index.html", "  <script src=\"update-check.js\"></script>\n", "  <script src=\"update-check.js\"></script>\n  <script src=\"notchy-text.js\"></script>\n  <script src=\"looks.js\"></script>\n  <script src=\"tabs.js\"></script>\n"),
     // Notchy: the location by internet address can be turned off (a city picked by hand still works)
     ("prefs/index.html", "<div class=\"row\"><div class=\"txt\"><b>City</b>", "<label class=\"row\"><b>Find my location automatically</b><input type=\"checkbox\" class=\"sw\" data-feature=\"autoLocation\"></label>\n            <div class=\"row\"><div class=\"txt\"><b>City</b>"),
-    // my version: Settings › Matches, the team and the leagues to follow (pages/prefs/matches.js)
+    // my version: Settings › Matches, the teams and the leagues to follow (pages/prefs/matches.js)
     ("prefs/index.html", r##"      <a href="#alerts" data-page="alerts">"##, r##"      <a href="#matches" data-page="matches"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="m12 7 4.5 3.3-1.7 5.2H9.2l-1.7-5.2zM12 7V2.6M16.5 10.3l4.4-1.4M14.8 15.5l2.8 4.2M9.2 15.5l-2.8 4.2M7.5 10.3 3.1 8.9"/></svg>Matches</a>
       <a href="#alerts" data-page="alerts">"##),
     ("prefs/index.html", r##"      <!-- ALERTS & PRIVACY -->
@@ -461,9 +461,22 @@ const PATCHES: &[(&str, &str, &str)] = &[
         <div class="group">
           <div class="card">
             <label class="row"><b>Follow matches</b><input type="checkbox" class="sw" id="mt-on"></label>
-            <div class="row mt-more"><img id="mt-pic" width="28" height="28" alt=""><div class="txt mt-team"><b id="mt-name" data-no-i18n></b><small>Your team</small></div><button class="btn" id="mt-change">Change</button></div>
+          </div>
+        </div>
+        <div class="group mt-more">
+          <h2>My teams</h2>
+          <div class="card">
+            <div id="mt-teams"></div>
+            <div class="row"><button class="btn" id="mt-add">Add a team</button></div>
             <div class="row field" id="mt-find" hidden><input type="text" id="mt-q" placeholder="Club or national team, in English (Egypt's clubs in Arabic too)" spellcheck="false" autocomplete="off" maxlength="60"><button class="btn" id="mt-go">Search</button></div>
             <div class="loc-results" id="mt-results" hidden></div>
+          </div>
+        </div>
+        <div class="group mt-more">
+          <h2>Match alerts</h2>
+          <div class="card">
+            <div class="row"><div class="txt"><b>Tell me before the match</b></div><div class="mt-says" id="mt-before" role="radiogroup" aria-label="Tell me before the match"><button class="mt-say" role="radio" value="5">5 min</button><button class="mt-say" role="radio" value="10">10 min</button><button class="mt-say" role="radio" value="30">30 min</button><button class="mt-say" role="radio" value="60">1 hour</button></div></div>
+            <label class="row"><div class="txt"><b>Sound with the alert</b><small>Without it the alert shows quietly</small></div><input type="checkbox" class="sw" id="mt-sound"></label>
           </div>
         </div>
         <div class="group mt-more">

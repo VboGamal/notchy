@@ -26,6 +26,7 @@ use crate::{ai, call, closed::Face, fx, game, inbox, theme, banners, blur, setti
 
 mod reminders;
 mod goals;
+mod match_alerts;
 mod faces;
 mod notices;
 mod recording;
@@ -119,6 +120,10 @@ fn set_sizes(f: &Features) -> bool {
 /// and over a browser the bar with a tool open.
 fn window_grows(sizes: (f32, f32), docked: bool) -> f32 {
     if docked { sizes.1 / sizes.0 } else { rest(sizes) }.max(1.0)
+}
+/// How high the window is for the highest tab of the three pieces, with the mouse on it.
+fn highest(sizes: (f32, f32)) -> f32 {
+    crate::scene::HIGH * grown(rest(sizes)) + 32.0
 }
 /// The open island's scale beside the closed one's.
 fn rest((closed, open): (f32, f32)) -> f32 {
@@ -432,6 +437,8 @@ struct Moves {
     low: bool,
     /// the bar it opens as there
     bar: Option<(f32, f32, f32)>,
+    /// how high it opens as the wide island: more for some tabs
+    high: f32,
     /// it opens as three pieces; the one card moves as it always did
     three: bool,
     /// the open island's scale at rest
@@ -480,7 +487,7 @@ struct Moves {
 impl Moves {
     fn new() -> Moves {
         let z = Anim::new(0.0);
-        Moves { side: false, low: false, bar: None, three: false, zoom: 1.0, grow: z, fold: z, touched: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, pull: z, ring: z, level: z, loads: [z; 4], news: z, dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
+        Moves { side: false, low: false, bar: None, high: OPEN.1, three: false, zoom: 1.0, grow: z, fold: z, touched: false, w: Anim::new(IDLE.0), h: Anim::new(IDLE.1), r: Anim::new(IDLE.2), shadow: z, tint: z, glow: z, info: Fade::new(Layer::IN), compact: Fade::new(Layer::OUT), toast: Fade::new(Layer::OUT), card: Fade::new(Layer::OUT), open: Fade::new(Layer::OUT), peek: Fade::new(Layer::OUT), carded: z, tabs: tab_looks(0).map(|l| [l.gap, l.room, l.name, l.ink].map(Anim::new)), thumb: [Anim::new(3.0), Anim::new(86.0)], view: Anim::new(1.0), art: z, art_glow: z, gear: z, pull: z, ring: z, level: z, loads: [z; 4], news: z, dot: Anim::new(1.0), hover: [z; TARGETS], press: [z; TARGETS] }
     }
     /// Where everything goes for this mode (style.css's transitions). `own`: the alert's or the card's size.
     fn shape(&mut self, now: Instant, mode: Mode, shrinking: bool, line: bool, song: bool, own: (f32, f32, f32), (alert, clear): (bool, bool), (marks, dots): (u8, bool)) {
@@ -488,7 +495,7 @@ impl Moves {
         let touched = self.touched && mode <= Mode::Compact && !line;
         let size = match mode {
             // (the page keeps another size here, wider and lower: this one is what its tabs were made for)
-            Mode::Open => self.bar.unwrap_or((OPEN.0 * self.zoom, OPEN.1 * self.zoom, OPEN.2 * self.zoom)),
+            Mode::Open => self.bar.unwrap_or((OPEN.0 * self.zoom, self.high * self.zoom, OPEN.2 * self.zoom)),
             Mode::Card | Mode::Toast => own,
             Mode::Peek => PEEK,
             _ if line && self.side => EDGE,
@@ -662,8 +669,8 @@ impl Place {
                 Pose::Low => down.clamp(0.0, (work.1 - 40.0).max(0.0)),
                 _ => down.clamp(work.0 + HALF.1, (work.1 - HALF.1).max(work.0 + HALF.1)),
             };
-            // (on a side it opens higher than wide)
-            let least = if pose.side() && !theme::classic() { tall::window(docked).1 } else { 0.0 };
+            // (on a side it opens higher than wide, and some tabs of the wide one are higher)
+            let least = if pose.side() && !theme::classic() { tall::window(docked).1 } else if !docked && !theme::classic() { highest(sizes) } else { 0.0 };
             Place { left: mi.rcMonitor.left, top: mi.rcMonitor.top, width, k, mid: if pose == Pose::Top && mid.abs() < 40.0 { 0.0 } else { mid.clamp(-room, room) }, down, pose, work, win: (WIN_W * window_grows(sizes, docked), (WIN_H * window_grows(sizes, docked)).max(least)) }
         }
     }
@@ -843,6 +850,8 @@ struct App {
     calendar: Option<std::sync::Arc<Calendar>>,
     meetings: Meetings,
     matches: Matches,
+    /// goals not shown yet: two at once come one after the other
+    goals: std::collections::VecDeque<(matches::Match, matches::Goal)>,
     zone: String,
     /// keeps prayer-cache.json, which the desktop's widgets read
     times_file: Option<std::sync::Arc<nova_services::prayer::Prayer>>,
@@ -1250,6 +1259,7 @@ pub fn run(trial: Trial) -> Result<()> {
         prayer::H24.store(features.bool("clock24"), std::sync::atomic::Ordering::Relaxed);
         let facts = Facts { face: Face::parse(features.get()["closedLook"].as_str().unwrap_or("")), played: Played::parse(features.get()["closedSong"].as_str().unwrap_or("")), time: clock(), temp: temperature(&dir), alerts: features.bool("prayerAlerts"), hush: features.bool("notifyMuted"), inbox: listed(&features).then(Default::default), ..Default::default() };
         let mut known = Matches::default();
+        known.alerts = crate::match_alerts::Alerts::load(&Store::new(dir.clone()));
         known.follow(matches::Follow::load(&Store::new(dir.clone())));
         // a new version is looked for a minute after start
         let first_look = Duration::from_secs(if trial.hidden { 2 } else { 60 });
@@ -1260,7 +1270,7 @@ pub fn run(trial: Trial) -> Result<()> {
             song: Song::default(), song_at: now, play_lock: None, between: Default::default(), facts, vol_until: now, vol_known: false, lines: Vec::new(), seek: None, down: None, over: None,
             mode: Mode::Idle, shrinking: false, active: false, hover: false, out_at: None, pinned: false, screened: false, aside: false, inside: None, pace: Pace::default(), lit_last: Vec::new(), lit_only: false, look: now, closing: false, far: true, line: false, steady: Steady::default(), hop: None, near: Anim::new(1.0), shift: ((0.0, 0.0), 1.0, 1.0), browser: None, full: true, covered: true, recording: false, take: None, phone: None, front: 0, shown: false,
             days: timer::load(&dir), timer: Timer::default(), alarm: None, shaken: None, party: None, ai: ai::Ai::new(), ai_view: None, ai_rings: false, game: (0, None),
-            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, zone: nova_prayer::icu::default_zone(), times_file: None, act: None, note_h: 0.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), news: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
+            dir, features, prayer: None, looked: now_ms() - 60e3, toast_until: None, adhan: None, cal_url: String::new(), calendar: None, meetings: Meetings::default(), matches: known, goals: Default::default(), zone: nova_prayer::icu::default_zone(), times_file: None, act: None, note_h: 0.0, heard: Heard::default(), focused: false, held_back: 0, count: Default::default(), news: false, notes: None, ctx, weather, dots, peek_until: None, bag: Vec::new(), remind_at: 0.0, card: None, card_h: 140.0, card_cursor: (0.0, 0.0), counted: now, copied_until: None, oops_until: None, popping: false, away: false, press: None, touch: false, swipe: None, roll: Roll(0, now), rest: None, vol_shown: None, grab: (0.0, 0.0), leave: false,
             three, slip: None, wings: None, glide: None, alert: None, glides: false, no_glide: None, glass_wait: None, home: None, bar: bar::Bar::new(), turned: (0, None), mouse: None,
             glass_asked: false, glass_at: None, next_glass: Vec::new(), fade: 0,
             start: now, dirty: true, moved: false, update: None, update_at: now + first_look, ask_at: now, updating: false, install_now: false, boost_until: None, pull: Default::default(), under: None, fx: Moving { t: 3.0, age: 0.0, rate: 0.0, beat: fx::Beat::default(), at: now }, over_fx: None, fx_first: None, lifting: None, drawn_bar: (0, 0), drawn_at: now, reach: RECT::default(), layout: HKL::default(), failed: 0,
@@ -1626,6 +1636,8 @@ impl App {
         self.look_for_update(now);
         self.tell_count(now);
         self.meet(now, ms);
+        self.next_goal(now);
+        self.tell_matches(now, ms);
         // apps that sent their first notification since: their pop-ups off too
         if (ms / 60e3) as u64 != (first / 60e3) as u64 && self.features.bool("appNotify") {
             self.pop_ups(true);
@@ -1711,8 +1723,8 @@ impl App {
             Event::Numbers(n) => self.number(Instant::now(), n),
             Event::Sound(t) => self.told(Instant::now(), t),
             Event::Matches(n) => {
-                let g = self.matches.news(n, now_ms());
-                self.show_goal(Instant::now(), g);
+                let l = self.matches.news(n, now_ms());
+                self.show_goals(Instant::now(), l);
             }
             Event::Record(n) => self.recorded(Instant::now(), n),
             Event::Phone(n) => self.phoned(Instant::now(), n),
@@ -1906,6 +1918,7 @@ mod tests {
                     for by in [window_grows((c, o), false), window_grows((c, o), true)] {
                         assert!(OPEN.0 * zoom + 64.0 <= WIN_W * by && OPEN.1 * zoom + 32.0 <= WIN_H * by, "{c} {o}");
                     }
+
                     // and the bar over a browser, with a tool above it
                     let (z, by) = (o / c, window_grows((c, o), true));
                     assert!(OPEN.0 * z + 64.0 <= WIN_W * by && (crate::scene::bar::LIFT + crate::scene::bar::H) * z + 6.0 <= WIN_H * by, "{c} {o}");
@@ -1913,6 +1926,8 @@ mod tests {
             }
         }
         assert_eq!(window_grows((100.0, 100.0), false), 1.0);
+        // the highest tab makes no bigger window for those who changed nothing
+        assert!(highest((100.0, 100.0)) <= WIN_H);
     }
     #[test]
     fn a_swipe_is_one_song() {

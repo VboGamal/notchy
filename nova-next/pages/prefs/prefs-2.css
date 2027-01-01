@@ -92,7 +92,13 @@ html.i18n-wait body { visibility: hidden; }
 /* Matches */
 #matches img { flex: none; object-fit: contain; }
 #matches img:not([src]) { visibility: hidden; }
-.mt-team { flex: 1; }
+#mt-teams .row { gap: 10px; }
+#mt-teams b { flex: 1; min-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mt-says { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.mt-say, .mt-drop { padding: 6px 10px; border: 0; border-radius: 9px; background: rgba(127, 127, 127, .16); color: inherit; font: inherit; font-size: 12px; cursor: pointer; opacity: .6; }
+.mt-say[aria-pressed="true"], .mt-say[aria-checked="true"] { background: rgba(79, 214, 168, .24); color: #7ef0c8; opacity: 1; }
+.mt-drop { padding: 6px 9px; background: none; font-size: 14px; }
+.mt-say:hover, .mt-drop:hover, .mt-say:focus-visible, .mt-drop:focus-visible { opacity: 1; }
 #mt-results button { align-items: center; }
 #mt-results button span { margin-inline-start: auto; }
 #mt-leagues { grid-template-columns: repeat(3, minmax(0, 1fr)); }

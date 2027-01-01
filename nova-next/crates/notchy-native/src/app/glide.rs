@@ -394,6 +394,8 @@ impl App {
             // one of them turns into another only as the island draws it
             && [(&m.open, Mode::Open), (&m.toast, Mode::Toast), (&m.card, Mode::Card), (&m.peek, Mode::Peek)].into_iter().all(|(f, mode)| mode == big.mode || gone(f))
             && !m.pull.moving(now)
+            // (another tab may be higher: its picture and the one before it are of two heights)
+            && !(self.mode == Mode::Open && m.h.moving(now) && !m.w.moving(now))
             && (self.party.is_none() || self.mode > Mode::Compact && self.mode != Mode::Open)
             // (the effect of a moving theme goes on under the open island: only the way there is Windows')
             && (!theme::moving() || hops || m.w.moving(now) || m.h.moving(now) || self.glide.as_ref().is_some_and(|g| g.on))

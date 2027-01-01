@@ -59,12 +59,16 @@ fn it_answers_through_anything() {
         let mouse = [(960, 8), (960, 900), (700, 60), (1200, 100), (4, 540), (160, 425), (960, 1062)];
         let mut browser = 0;
         for _ in 0..100 {
-            let (msg, what, n) = match any(13) {
+            let (msg, what, n) = match any(17) {
                 0..=7 => { let (x, y) = mouse[any(7) as usize]; (TRY, 33, x + 65536 * y) }
                 8 => { browser = 1 - browser; (TRY, 32, browser) }
                 9 => (TRY, 17, 0),
                 10 => (TRY, 12, any(100) as isize),
                 11 => (TRY, 18, any(9) as isize),
+                // a made-up match with its goals, its alerts, and its tab
+                12 => (TRY, 23, any(4) as isize),
+                13 => (TRY, 34, any(2) as isize),
+                14 => (TRY, 24, 0),
                 _ => (MOVED, 0, 0),
             };
             app.tell(msg, what, n);
