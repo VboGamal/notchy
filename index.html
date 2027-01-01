@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<title>Notchy, a notch for Windows</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Notchy is a free notch for the top of your Windows screen: your music, live matches, prayer times, timers, sound and your phone's files.">
+<meta name="theme-color" content="#07120e">
+<link rel="icon" href="img/icon.png">
+<link rel="preload" href="fonts/unbounded-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/site.css">
+<link rel="stylesheet" href="css/notch.css">
+<link rel="stylesheet" href="css/desk.css">
+</head>
+<body>
+<a class="skip" href="#end" data-t="skip">Skip to download</a>
+<canvas id="ink" aria-hidden="true"></canvas>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="cv" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#15123f"/><stop offset=".65" stop-color="#53308a"/><stop offset="1" stop-color="#d8707a"/></linearGradient></defs></svg>
+
+<div id="stage">
+  <section class="plate" id="left" aria-label="Your day"></section>
+  <section class="plate" id="right" aria-label="Tools"></section>
+  <section class="plate" id="center" aria-label="Notchy, open"></section>
+  <button id="shut" aria-label="Open Notchy">5:49 PM</button>
+</div>
+
+<nav aria-label="Page">
+  <a class="brand" href="#top">notchy</a>
+  <a class="wide" href="#music" data-t="nav1">Features</a>
+  <a class="wide" href="#try" data-t="nav2">Try it</a>
+  <a class="wide" href="#dark" data-t="nav3">Looks</a>
+  <button id="lang" lang="ar">العربية</button>
+  <a class="get" href="#end" data-t="get">Download</a>
+</nav>
+
+<main id="top">
+  <section class="hero">
+    <div class="hold" data-from="-1" data-to="0">
+      <h1 data-t="h0">Hello from up here</h1>
+      <div class="say">
+        <p data-t="p0">Notchy is a notch for Windows. Scroll, and the drop shows you what it does.</p>
+        <p class="get-it"><a class="btn" href="https://apps.microsoft.com/detail/9N3QXT9D59BF" data-t="store">Get it from Microsoft Store</a>
+        <a class="btn line" href="https://github.com/VboGamal/notchy/releases/latest/download/Notchy.exe" data-t="git">Download from GitHub</a></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="feature" id="music"><div class="hold" data-from="1" data-to="2">
+    <h2 data-t="h1">Music</h2><p data-t="p1">The song that is playing, with its cover, its controls and the words line by line.</p><p class="note" data-t="n1">Lyrics are in the GitHub version only.</p></div></section>
+  <section class="feature" id="matches"><div class="hold" data-from="3" data-to="4">
+    <h2 data-t="h2">Matches</h2><p data-t="p2">The next match big, and the ones after it below. Press a match for the line-ups, and choose a bell for each one.</p><p class="note" data-t="n2">New in the next version. Club crests are on GitHub only.</p></div></section>
+  <section class="feature night" id="prayer"><div class="hold" data-from="5" data-to="6">
+    <h2 data-t="h3">Prayer</h2><p data-t="p3">The day's times for your city, with an alert before the adhan and at it, and dhikr, du'a and verses.</p></div></section>
+  <section class="feature" id="phone"><div class="hold" data-from="7" data-to="8">
+    <h2 data-t="h4">Your phone</h2><p data-t="p4">Scan a code, with nothing to install. Photos, files and text go both ways over your own Wi-Fi.</p></div></section>
+
+  <section id="try"><div class="hold" data-from="9" data-to="9">
+    <h2 data-t="h5">Touch it, it opens</h2><p class="big" data-t="p5">Three pieces: your day, the tab you chose, and all the tools. This one works, so press anything.</p><p class="small" data-t="p5b">The tab you chose, with all the tools under it. This one works, so press anything.</p><button class="btn" id="fold" aria-pressed="false"><span class="o" data-t="fold">Close it</span><span class="c" data-t="unfold">Open it</span></button></div></section>
+
+  <div id="dark">
+    <section class="places">
+      <div class="lead"><h2 data-t="h8">Clear glass, over your own desktop</h2><p data-t="p8">What is behind Notchy shows through it, and its edges bend the light. Change the wallpaper and the glass changes too.</p></div>
+      <div class="picks" id="shows"><button data-show="song" aria-pressed="true" data-t="k1">Your song</button><button data-show="goal" data-t="k2">A goal</button><button data-show="lines" data-t="k3">Line-ups</button><button data-show="note" data-t="k4">A notification</button><button data-show="game" data-t="k5">In a game</button><button data-show="boost" data-t="k6">Boost</button><button data-show="phone" data-t="k7">From your phone</button></div>
+      <div id="said" aria-live="polite">
+        <p data-for="song" data-t="q1">The cover, the words line by line, and the buttons. Your day on one side and every tool on the other.</p>
+        <p data-for="goal" data-t="q2" hidden>Your team scores, and it crosses the top of the screen in the team's colours, whatever you are doing.</p>
+        <p data-for="lines" data-t="q3" hidden>Both line-ups on the pitch, with the cards, and the goals one press away. <em class="soon">This look: next version</em></p>
+        <p data-for="note" data-t="q4" hidden>It comes down in glass, and one press opens it.</p>
+        <p data-for="game" data-t="q5" hidden>The notch hides. Only the frames a second and the temperatures stay, and they cover nothing.</p>
+        <p data-for="boost" data-t="q6" hidden>The programs behind give their memory back to Windows, and you see how much. <em class="soon">This animation: next version</em></p>
+        <p data-for="phone" data-t="q7" hidden>Point the camera at the code. Photos, files and text come over your own Wi-Fi, with nothing to install.</p>
+      </div>
+      <div id="desk" dir="ltr" data-mode="desk" data-wall="ember"></div>
+      <div class="edge"><h3 data-t="h12">It fits any edge</h3><p data-t="p12">Drag it. It snaps to the nearest edge, and opens in the shape that suits the place.</p></div>
+      <div class="controls">
+        <div class="walls" id="walls"><button data-wall="ember" aria-pressed="true" aria-label="Orange wallpaper"></button><button data-wall="tide" aria-label="Blue wallpaper"></button><button data-wall="orchid" aria-label="Pink wallpaper"></button></div>
+        <div class="picks" id="where"><button data-mode="desk" aria-pressed="true" data-t="w1">Desktop</button><button data-mode="web" data-t="w2">Over a browser</button></div>
+        <div class="picks" id="edges"><button data-edge="top" data-t="e1">Top</button><button data-edge="left" data-t="e2">Left</button><button data-edge="right" data-t="e3">Right</button><button data-edge="bottom" data-t="e4">Bottom</button></div>
+        <label class="switch"><input type="checkbox" id="thin"><i></i><span data-t="thin">Always a thin line</span></label>
+        <p class="soon" id="thinsoon" data-t="thin2">The thin line everywhere comes with the next version. Over a browser it is there today.</p>
+      </div>
+      <ul class="facts3">
+        <li data-t="s1"><b>Two places</b>One for the desktop and one over a browser. It remembers both.</li>
+        <li data-t="s2"><b>In a full-screen game</b>It hides, and leaves only the frames a second and the temperatures.</li>
+        <li data-t="s4"><b>Four sizes</b>Open and closed, on the desktop and over a browser.</li>
+      </ul>
+    </section>
+
+    <section class="looks">
+      <div class="desk"><img id="look" src="img/look-eyes.webp" width="480" height="104" alt="The closed notch in the look you chose"></div>
+      <div class="cols"><div><h2 data-t="h6">Nine faces when it is closed</h2><p data-t="p6">Choose one in Settings. Whichever it is, your song and new notifications still show on it.</p>
+        <label class="switch"><input type="checkbox" id="song"><i></i><span data-t="song">Play a song</span></label></div>
+      <div id="looks" class="picks" dir="ltr">
+        <button data-look="classic">Classic</button><button data-look="eyes" aria-pressed="true">Eyes</button><button data-look="cat">Cat</button>
+        <button data-look="ring">Progress ring</button><button data-look="sound">Sound line</button><button data-look="match">Match day</button>
+        <button data-look="smoke">Smoked glass</button><button data-look="colour">Song colour</button><button data-look="black">Plain black</button></div></div>
+    </section>
+
+    <section class="themes" id="themebox" data-theme="electric">
+      <h2 data-t="h7">Themes that move with the song</h2><p data-t="p7">Six of them, beside the clear glass and the quiet ones.</p>
+      <img id="theme" src="img/theme-electric.webp" width="1140" height="596" alt="The open notch in the theme you chose" loading="lazy">
+      <div id="themes" class="picks" dir="ltr"><button data-theme="electric" aria-pressed="true">Electric</button><button data-theme="chrome">Liquid chrome</button><button data-theme="blackhole">Black hole</button><button data-theme="neon">Neon city</button><button data-theme="flares">Flares</button><button data-theme="balls">Melting balls</button></div>
+    </section>
+
+    <section class="small-things">
+      <h2 data-t="h9">And the small things</h2>
+      <ul>
+        <li data-t="l1"><b>Timer and focus</b>Timers, focus sessions and countdowns to your own days</li>
+        <li data-t="l2"><b>Sound</b>The volume of every app, the speaker, and a mute for the mic</li>
+        <li data-t="l3"><b>System</b>Internet speed, battery, processor, memory and brightness</li>
+        <li data-t="l4"><b>Boost</b>Programs behind give memory back to Windows, and old temp files go</li>
+        <li data-t="l5"><b>Screen recording</b>All of the screen or a part, with or without sound. <kbd>Ctrl + Alt + R</kbd></li>
+        <li data-t="l6"><b>Quick notes</b>From anywhere. <kbd>Ctrl + Alt + N</kbd></li>
+        <li data-t="l7"><b>Clipboard</b>The last things you copied, one click from being copied again</li>
+        <li data-t="l8"><b>Notifications</b>All in one tab, and a green dot until you have seen them</li>
+        <li data-t="l9"><b>Claude Code</b>Working, waiting for you, or done</li>
+        <li data-t="l10"><b>The mouse</b>Turn the wheel for the volume, drag for the next song</li>
+        <li data-t="l11"><b>Light</b>About 30 MB of memory while it is closed</li>
+        <li data-t="l13"><b>Pin</b>Keeps the notch open until you press it again</li>
+        <li data-t="l14"><b>Mute</b>One press on the bell, and other apps' notifications stay quiet</li>
+        <li data-t="l15"><b>Support</b>A tab in Settings to send a problem or an idea, or to support Notchy. <em class="soon">Next version</em></li>
+        <li data-t="l12"><b>YouTube mini player</b>In the GitHub version only</li>
+      </ul>
+    </section>
+  </div>
+
+  <section id="end">
+    <div class="hold" data-from="11" data-to="12">
+      <div><h2 data-t="h10">Goodnight from up here</h2><p data-t="p10">Notchy is free and open source, for Windows 10 and 11.</p></div>
+      <div class="ways">
+        <div><a class="btn" href="https://apps.microsoft.com/detail/9N3QXT9D59BF" data-t="store">Get it from Microsoft Store</a><p data-t="d1">Windows opens it without a warning. It leaves out lyrics, YouTube and club crests.</p></div>
+        <div><a class="btn line" href="https://github.com/VboGamal/notchy/releases/latest/download/Notchy.exe" data-t="git">Download from GitHub</a><p data-t="d2">Every feature, and new versions come here first. Windows may ask the first time: press <b>More info</b>, then <b>Run anyway</b>.</p></div>
+      </div>
+    </div>
+    <footer>
+      <p class="links"><a href="https://github.com/VboGamal/notchy#privacy" data-t="f1">Privacy</a><a href="https://github.com/VboGamal/notchy" data-t="f2">Source code</a><a href="https://github.com/VboGamal/notchy/blob/main/LICENSE" data-t="f3">Licence</a><a href="https://github.com/VboGamal/notchy/issues" data-t="f4">Report a problem</a></p>
+      <p data-t="f5">No account and no server of its own. The privacy page lists every site it talks to, and why.</p>
+      <p data-t="f6">Changes © 2026 Ahmad Gamal Eldin. Notchy is a modified version of <a href="https://github.com/nova-tech-kit/nova-island">Nova Island</a>, © 2026 AmerTech, under the GPL v3, and is not made or endorsed by AmerTech. Club crests and the names of clubs and leagues belong to their owners. Everything on the screens here is sample content.</p>
+    </footer>
+  </section>
+</main>
+<script type="module" src="js/page.js"></script>
+</body>
+</html>
