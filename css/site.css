@@ -83,7 +83,7 @@ nav .get{background:var(--mint);color:var(--deep);font-weight:600}nav .get:hover
 /* ---- upright screens: ink above, words below ---- */
 @media (max-aspect-ratio:108/100){
   .hero .hold,.feature .hold{flex-direction:column;justify-content:flex-end;align-items:flex-start;padding-bottom:88px;gap:12px}
-  .hero h1,.hero .say{width:100%;max-width:none}.hero h1{max-width:8em}.hero .say{gap:16px}
+  .hero .note{display:none}  .hero h1,.hero .say{width:100%;max-width:none}.hero h1{max-width:8em}.hero .say{gap:16px}
   .feature .hold>*,.feature .hold h2{max-width:34em}
   .feature .hold{padding-bottom:max(104px,13svh)}
   #try .hold{padding-bottom:84px;gap:5px}#fold{min-height:44px;padding:2px 20px;font-size:15px}#try .big{display:none}#try .small{display:block;font-size:16px;line-height:1.4}
