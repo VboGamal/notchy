@@ -22,8 +22,8 @@ small: about 30 MB of memory and close to no processor time while it is closed.
 
 | | |
 |---|---|
-| <img src="docs/matches.png" alt="A live match"><br>**Live matches.** The score, the minute and an alert at every goal. Follow one team and the leagues you like. | <img src="docs/table.png" alt="The standings of a league"><br>**Standings.** The whole table of each league you follow, 13 to choose from and the Egyptian one among them, with your team marked. |
-| <img src="docs/events.png" alt="The goals, cards and changes of a match"><br>**What happened.** Open a match for its goals, cards and changes by the minute. | <img src="docs/lineups.png" alt="The two elevens"><br>**Lineups.** Who plays, their numbers and the formation. |
+| <img src="docs/matches.png" alt="A live match"><br>**Live matches.** The score, the minute and an alert at every goal. Follow several teams and the leagues you like, and turn the bell on or off for each match: before it starts, at a goal, and when the line-ups are out. New in 2.5.1. | <img src="docs/table.png" alt="The standings of a league"><br>**Standings.** The whole table of each league you follow, 13 to choose from and the Egyptian one among them, with your team marked. |
+| <img src="docs/events.png" alt="The goals, cards and changes of a match"><br>**What happened.** Open a match for its goals, cards and changes by the minute. | <img src="docs/lineups.png" alt="The two elevens"><br>**Line-ups.** Who plays, their numbers and the formation, on a pitch. |
 | <img src="docs/clipboard.png" alt="The Clipboard tab"><br>**Clipboard.** The last things you copied, one click from being copied again. | <img src="docs/prayer.png" alt="The day's prayer times"><br>**Prayer times.** The day's times, an alert before and at the adhan, and dhikr, du'a and Qur'an verses. |
 | <img src="docs/timer.png" alt="A focus session"><br>**Timer.** Timers, focus sessions and countdowns to your own days. | <img src="docs/sound.png" alt="The volume of each app"><br>**Sound.** The volume of every app, the speaker and the microphone in use, and a mute key. |
 | <img src="docs/system.png" alt="The computer's numbers"><br>**System.** Internet speed, battery, processor, graphics card, memory and brightness. | <img src="docs/notes.png" alt="Quick notes"><br>**Notes.** A quick note from anywhere with Ctrl + Alt + N. |
@@ -121,7 +121,8 @@ notifications still show on it.
 
 ### Settings
 
-Eight tabs along the top. New in 2.2.3.
+Nine tabs along the top. The last, **Support**, is new in 2.5.1: ways to support Notchy if you like (it stays free), and a
+place to write about a problem or an idea.
 
 <img src="docs/settings.png" alt="The closed looks and the themes in Settings">
 
@@ -142,7 +143,7 @@ To stop being asked, turn off **Tell me about new versions** in Settings.
 
 ## Privacy
 
-Notchy has no account, no server of its own, and sends nothing about you anywhere. It reaches only what its
+Notchy has no account, no server of its own, and sends nothing about you unless you write to us (the last line below). It reaches only what its
 features need:
 
 - the weather and your rough place when none is saved: open-meteo.com, geojs.io, ipapi.co, ipwho.is
@@ -151,6 +152,8 @@ features need:
 - the mini player: YouTube, when you open it
 - whether the internet works: Microsoft's own check
 - whether there is a newer version, once a day: this repository's releases on GitHub
+- what you write in Settings, **Support**, only when you press **Send**: a Google Form. With it go your contact, if you
+  type one, and the version, the Windows build and the last error, unless you turn that off
 
 What Claude Code is doing is read from the small state file it keeps on your PC: its state and the time, nothing of
 your conversations. Nothing of it is sent or saved, and it can be turned off in Settings.
